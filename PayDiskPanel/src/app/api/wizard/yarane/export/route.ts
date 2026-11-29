@@ -5,9 +5,11 @@ import {
   parseYaraneExportIbnScope,
   yaraneExportFilename,
   yaraneExportMime,
+} from "@/lib/lab/yarane-export";
+import {
   YARANE_EXPORT_FORMATS,
   type YaraneExportFormat,
-} from "@/lib/lab/yarane-export";
+} from "@/lib/yarane/export-formats";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -37,8 +39,34 @@ export async function GET(req: Request) {
 
   const filename = yaraneExportFilename(trId, format, ibnScope);
   const mime = yaraneExportMime(format);
-  const encoder = new TextEncoder();
 
+  // Real Excel workbook — binary buffer (not streamed text).
+  if (format === "financial-doc") {
+    try {
+      const { buildYaraneFinancialDocXlsx, yaraneFinancialDocFilename } =
+        await import("@/lib/lab/yarane-financial-doc");
+      const buf = await buildYaraneFinancialDocXlsx(trId, ibnScope);
+      const xlsxName = yaraneFinancialDocFilename(trId, ibnScope);
+      return new Response(new Uint8Array(buf), {
+        status: 200,
+        headers: {
+          "Content-Type": mime,
+          "Content-Disposition": `attachment; filename="${xlsxName}"`,
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+          "Content-Length": String(buf.length),
+        },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return new Response(JSON.stringify({ ok: false, message: msg }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+  }
+
+  const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       try {

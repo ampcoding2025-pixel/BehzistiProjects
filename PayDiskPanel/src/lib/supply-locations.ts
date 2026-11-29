@@ -77,3 +77,22 @@ export const ACTIVE_SUPPLY_LOCATIONS = RAW.filter(
 export function getSupplyLocation(id: number) {
   return RAW.find((s) => s.id === id);
 }
+
+/**
+ * Financial-doc template routing: توانبخشی.xls (grade/category bands)
+ * vs clickviewformat.xls (children / other).
+ */
+export function isTavanbakhshiSupply(id: number): boolean {
+  const s = getSupplyLocation(id);
+  if (!s) return false;
+  const title = s.titleFa || "";
+  const keyword = s.keyword || "";
+  if (/فرزندان|کودکان و نوجوانان/i.test(title)) return false;
+  if (/YaraneKoodakan|farzandan/i.test(keyword)) return false;
+  if (/توانبخشی/.test(title)) return true;
+  if (/حرفه‌?آموزی|کارگاه تولیدی/.test(title)) return true;
+  if (/^(rozaneh|YaraneShabane|Khadamat|Moraghebat|Hemayati|CBR)/i.test(keyword)) {
+    return true;
+  }
+  return false;
+}

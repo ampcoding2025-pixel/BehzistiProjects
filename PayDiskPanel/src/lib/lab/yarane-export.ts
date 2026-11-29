@@ -3,11 +3,14 @@ import { once } from "events";
 import path from "path";
 import { getReadPool, sql } from "@/lib/db/pool";
 import {
-  MOSTAMARI_EXPORT_FORMATS,
-  MOSTAMARI_EXPORT_IBN_SCOPES,
-  type MostamariExportFormat,
-  type MostamariExportIbnScope,
-} from "@/lib/mostamari/export-formats";
+  YARANE_EXPORT_FORMATS,
+  YARANE_EXPORT_IBN_SCOPES,
+  type YaraneExportFormat,
+  type YaraneExportIbnScope,
+} from "@/lib/yarane/export-formats";
+
+export type { YaraneExportFormat, YaraneExportIbnScope };
+export { YARANE_EXPORT_FORMATS, YARANE_EXPORT_IBN_SCOPES };
 
 /** Armaghan ListExporMarakez BCP target folder. */
 export function yaraneDisketteUncRoot(): string {
@@ -16,12 +19,6 @@ export function yaraneDisketteUncRoot(): string {
     String.raw`\\sqlcluster\MSSQLSERVER\Docs\Documents\Diskette`
   );
 }
-
-export type YaraneExportFormat = MostamariExportFormat;
-export type YaraneExportIbnScope = MostamariExportIbnScope;
-
-export const YARANE_EXPORT_FORMATS = MOSTAMARI_EXPORT_FORMATS;
-export const YARANE_EXPORT_IBN_SCOPES = MOSTAMARI_EXPORT_IBN_SCOPES;
 
 const BATCH = 3000;
 
@@ -63,7 +60,11 @@ export const YARANE_ARMAGHAN_LIST_SELECT = `
   ssc.CenterSubCatagoryTitle AS Category
 `;
 
-function csvEscape(v: unknown, format: YaraneExportFormat, col: Col): string {
+function csvEscape(
+  v: unknown,
+  format: Exclude<YaraneExportFormat, "financial-doc">,
+  col: Col,
+): string {
   let s = v == null ? "" : String(v);
   // Armaghan wraps values in double-quotes via QUOTENAME(..., char(34))
   if (col === "NID" && s && (format === "csv-excel" || format === "csv")) {
@@ -77,12 +78,15 @@ function csvEscape(v: unknown, format: YaraneExportFormat, col: Col): string {
   return `"${s.replace(/"/g, '""')}"`;
 }
 
-function rowLine(row: Record<string, unknown>, format: YaraneExportFormat): string {
+function rowLine(
+  row: Record<string, unknown>,
+  format: Exclude<YaraneExportFormat, "financial-doc">,
+): string {
   const sep = format === "tsv" ? "\t" : ",";
   return COLS.map((c) => csvEscape(row[c], format, c)).join(sep);
 }
 
-function headerLine(format: YaraneExportFormat): string {
+function headerLine(format: Exclude<YaraneExportFormat, "financial-doc">): string {
   const sep = format === "tsv" ? "\t" : ",";
   // Armaghan writes English header names (FirstName, LastName, …)
   return COLS.map((c) => (format === "tsv" ? c : `"${c}"`)).join(sep);
@@ -123,13 +127,25 @@ export async function* iterateYaranePayListExport(
     throw new Error("TransactionId نامعتبر");
   }
   const scope = normalizeIbnScope(ibnScope);
+
+  if (format === "financial-doc") {
+    // Binary .xlsx is served by the export route via buildYaraneFinancialDocXlsx.
+    // Text iterator kept only as a fallback TSV dump.
+    const { iterateYaraneFinancialDocExport } = await import(
+      "@/lib/lab/yarane-financial-doc"
+    );
+    yield* iterateYaraneFinancialDocExport(trId, scope);
+    return;
+  }
+
   const scopePred = ibnScopeSql(scope);
   const pool = await getReadPool();
 
   if (format === "csv" || format === "csv-excel") {
     yield "\uFEFF";
   }
-  yield `${headerLine(format)}\r\n`;
+  const listFormat = format as Exclude<YaraneExportFormat, "financial-doc">;
+  yield `${headerLine(listFormat)}\r\n`;
 
   let offset = 0;
   for (;;) {
@@ -166,7 +182,7 @@ export async function* iterateYaranePayListExport(
     if (!rows.length) break;
     let chunk = "";
     for (const row of rows) {
-      chunk += `${rowLine(row, format)}\r\n`;
+      chunk += `${rowLine(row, listFormat)}\r\n`;
     }
     yield chunk;
     if (rows.length < BATCH) break;

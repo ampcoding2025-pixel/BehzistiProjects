@@ -140,6 +140,8 @@ type Body = {
   sayahLimit?: number;
   /** sheba_deviations: force fresh Sayah (ignore server cache) */
   refreshSayah?: boolean;
+  /** cancel: also delete transaction header (default true) */
+  deleteHeader?: boolean;
 };
 
 export async function POST(req: Request) {

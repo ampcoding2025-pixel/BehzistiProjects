@@ -18,12 +18,14 @@ import {
   type YaraneDocType,
 } from "@/lib/wizard/yarane-types";
 import {
-  MOSTAMARI_EXPORT_FORMATS,
   MOSTAMARI_EXPORT_IBN_SCOPES,
   suggestMostamariExport,
-  type MostamariExportFormat,
   type MostamariExportIbnScope,
 } from "@/lib/mostamari/export-formats";
+import {
+  YARANE_EXPORT_FORMATS,
+  type YaraneExportFormat,
+} from "@/lib/yarane/export-formats";
 import { UiSelect } from "@/components/UiSelect";
 
 type Family = "yarane" | "mostamari" | null;
@@ -154,7 +156,7 @@ export function YaraneWizard() {
   /** all | deviations — list filter */
   const [listIbnScope, setListIbnScope] = useState<"all" | "deviations">("all");
   const [exportFormat, setExportFormat] =
-    useState<MostamariExportFormat>("csv-excel");
+    useState<YaraneExportFormat>("csv-excel");
   const [exportBusy, setExportBusy] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [approved, setApproved] = useState(false);
@@ -425,7 +427,11 @@ export function YaraneWizard() {
     const data = await post("create", {
       title: defaultTitle,
       date,
-      description: selectedType.titleFa,
+      // Description column is nvarchar(100) — long titleFa causes SQL truncation.
+      description: (selectedType.shortFa || selectedType.titleFa || "").slice(
+        0,
+        100,
+      ),
       supplyLocationId: selectedType.supplyLocationId,
     });
     if (!data) return;
@@ -680,7 +686,7 @@ export function YaraneWizard() {
   }
 
   function startDisketteDownload(
-    format: MostamariExportFormat,
+    format: YaraneExportFormat,
     ibnScope: MostamariExportIbnScope,
   ) {
     if (!canDownloadDiskette || !trId) return;
@@ -1289,7 +1295,7 @@ export function YaraneWizard() {
               <p className="text-[var(--ink-soft)]">
                 پیشنهاد:{" "}
                 <strong>
-                  {MOSTAMARI_EXPORT_FORMATS.find(
+                  {YARANE_EXPORT_FORMATS.find(
                     (f) => f.id === exportAdvice.format,
                   )?.labelFa || exportAdvice.format}
                 </strong>
@@ -1310,7 +1316,7 @@ export function YaraneWizard() {
 
             <fieldset className="space-y-2">
               <legend className="text-sm font-semibold">قالب فایل</legend>
-              {MOSTAMARI_EXPORT_FORMATS.map((f) => {
+              {YARANE_EXPORT_FORMATS.map((f) => {
                 const suggested = f.id === exportAdvice.format;
                 return (
                   <label

@@ -103,6 +103,7 @@ class DidbanRepository:
             region_id=filt.region_id,
             subject_group_id=filt.subject_group_id,
             department_id=filt.department_id,
+            subject_id=filt.subject_id,
         )
         where, params = build_cookie_where(work, self.settings.didban_default_cookie_type_id)
 

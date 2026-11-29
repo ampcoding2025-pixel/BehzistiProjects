@@ -220,6 +220,9 @@ class ChiefOrchestrator:
         }
 
     def investigate(self, kpi_id: str, filt: PeriodFilter, *, use_llm: bool = True) -> dict[str, Any]:
+        from app.semantic.kpi_registry import preferred_chart_for
+        from app.services.related_kpis import discover_related_kpis
+
         overview = self.overview(filt)
         kpi = next((k for k in overview["kpis"] if k["id"] == kpi_id), None)
         if kpi is None:
@@ -248,6 +251,12 @@ class ChiefOrchestrator:
                 kpi = result.outputs.get("kpi") or kpi
                 ctx.kpi = kpi
 
+        # Prefer agent-discovered related KPIs (with whyRelated); fallback to service.
+        related_kpis = ctx.shared.get("relatedKpis") or discover_related_kpis(
+            kpi_id, overview.get("kpis") or []
+        )
+        ctx.shared["relatedKpis"] = related_kpis
+
         questions = answer_investigative_questions(ctx.shared, kpi, overview)
         ctx.shared["investigativeQuestions"] = questions
 
@@ -274,6 +283,7 @@ class ChiefOrchestrator:
                 "evaluation": ctx.shared.get("evaluation"),
                 "process": process,
                 "statistical": statistical,
+                "relatedKpis": related_kpis,
                 "investigativeQuestions": questions,
                 "managementReport": report.to_dict(),
                 "investigationPlan": plan,
@@ -287,6 +297,8 @@ class ChiefOrchestrator:
                 "orchestrator": "ChiefAIAnalyst",
                 "investigationPlan": plan,
                 "planRationale": self._plan_rationale(kpi, plan),
+                "relatedKpis": related_kpis,
+                "preferredChart": preferred_chart_for(kpi_id),
                 "stages": ["detect", "investigate", "discover", "explain", "recommend", "learn"],
                 "governance": {
                     "specialistsQueryDbIndependently": False,
@@ -294,6 +306,7 @@ class ChiefOrchestrator:
                     "recommendationsFrom": "improvement+chief",
                 },
             },
+            "relatedKpis": related_kpis,
             "agentTrace": [r.to_dict() for r in trace],
             "investigativeQuestions": questions,
             "managementReport": report.to_dict(),
@@ -336,8 +349,10 @@ class ChiefOrchestrator:
             "investigative_questions",
             "period_comparison",
             "pareto_contribution",
+            "discover_related_kpis",
             "hypothesis_generation_no_causation",
             "ishikawa_fishbone_map",
+            "related_kpi_root_cause_bones",
             "improvement_proposals_gated",
             "pdca_learn_baseline_post",
         ]
@@ -412,6 +427,13 @@ class ChiefOrchestrator:
             why_bits.append(
                 f"از نظر جغرافیایی، «{regions[0].get('name')}» حدود {fa_percent(regions[0].get('share_percent'))} "
                 f"از شکایت‌های دوره را به خود اختصاص داده است."
+            )
+        related = [r for r in (ctx.shared.get("relatedKpis") or []) if not r.get("isPrimary")]
+        if related:
+            names = "، ".join(f"«{r.get('label')}»" for r in related[:3])
+            why_bits.append(
+                f"عامل KPI برای ریشه‌یابی، شاخص‌های مرتبط {names} را نیز پیشنهاد کرده است "
+                f"(خانواده معنایی، یال تشخیصی، یا هم‌حرکتی نامطلوب)."
             )
         if why_bits:
             why = (

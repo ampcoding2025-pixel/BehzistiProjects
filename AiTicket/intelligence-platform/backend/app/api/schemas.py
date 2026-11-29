@@ -16,6 +16,7 @@ class FilterParams(BaseModel):
     region_id: int | None = Field(default=None, alias="regionId")
     subject_group_id: int | None = Field(default=None, alias="subjectGroupId")
     department_id: int | None = Field(default=None, alias="departmentId")
+    subject_id: int | None = Field(default=None, alias="subjectId")
 
     model_config = {"populate_by_name": True}
 
@@ -30,6 +31,7 @@ class InvestigateRequest(BaseModel):
     region_id: int | None = Field(default=None, alias="regionId")
     subject_group_id: int | None = Field(default=None, alias="subjectGroupId")
     department_id: int | None = Field(default=None, alias="departmentId")
+    subject_id: int | None = Field(default=None, alias="subjectId")
     use_llm: bool = Field(default=True, alias="useLlm")
     persist: bool = True
 
@@ -92,6 +94,7 @@ class AutonomousScanRequest(BaseModel):
     region_id: int | None = Field(default=None, alias="regionId")
     subject_group_id: int | None = Field(default=None, alias="subjectGroupId")
     department_id: int | None = Field(default=None, alias="departmentId")
+    subject_id: int | None = Field(default=None, alias="subjectId")
     auto_investigate: bool = Field(default=False, alias="autoInvestigate")
     use_llm: bool = Field(default=False, alias="useLlm")
     max_investigations: int = Field(default=3, ge=0, le=10, alias="maxInvestigations")
@@ -129,4 +132,5 @@ def filter_from_params(p: FilterParams | InvestigateRequest) -> Any:
         region_id=p.region_id,
         subject_group_id=p.subject_group_id,
         department_id=p.department_id,
+        subject_id=getattr(p, "subject_id", None),
     )

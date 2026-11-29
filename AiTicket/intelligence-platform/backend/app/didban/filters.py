@@ -19,6 +19,7 @@ class PeriodFilter:
     region_id: int | None = None
     subject_group_id: int | None = None
     department_id: int | None = None
+    subject_id: int | None = None
 
     def resolve_range(self) -> tuple[date | None, date | None, str]:
         """Return inclusive from/to and Persian-friendly Latin label."""
@@ -88,6 +89,9 @@ def build_cookie_where(
     if filt.department_id is not None:
         clauses.append(f"{alias}.DepartmentId = ?")
         params.append(filt.department_id)
+    if filt.subject_id is not None:
+        clauses.append(f"{alias}.SubjectId = ?")
+        params.append(filt.subject_id)
     if filt.region_id is not None:
         clauses.append(
             f"""EXISTS (

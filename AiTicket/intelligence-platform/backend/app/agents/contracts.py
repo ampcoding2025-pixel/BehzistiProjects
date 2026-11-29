@@ -28,7 +28,13 @@ AGENT_CONTRACTS: dict[str, AgentContract] = {
         name="KPI Performance Analyst",
         role="Monitor KPIs vs targets/history; quantify deviations; Pareto contribution",
         may_recommend=False,
-        allowed_tools=("get_target", "contribution", "d1x_monthly_series", "d1x_subject_drill"),
+        allowed_tools=(
+            "get_target",
+            "contribution",
+            "d1x_monthly_series",
+            "d1x_subject_drill",
+            "discover_related_kpis",
+        ),
         status="live",
     ),
     "statistical": AgentContract(

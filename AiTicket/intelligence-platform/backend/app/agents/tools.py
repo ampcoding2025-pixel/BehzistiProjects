@@ -71,6 +71,18 @@ class ApprovedAnalyticalTools:
     def dimension_catalog(self, dimension: str, *, limit: int = 500) -> dict[str, Any]:
         return self._repo.dimension_catalog(dimension, limit=limit)
 
+    def discover_related_kpis(
+        self,
+        primary_kpi_id: str,
+        overview_kpis: list[dict[str, Any]],
+        *,
+        max_related: int = 6,
+    ) -> list[dict[str, Any]]:
+        """Rank sibling KPIs useful for diagnosing the primary KPI (root-cause context)."""
+        from app.services.related_kpis import discover_related_kpis
+
+        return discover_related_kpis(primary_kpi_id, overview_kpis, max_related=max_related)
+
     # --- Evaluation Analyst ---
     def list_plans(self, kpi_id: str | None = None) -> list[dict[str, Any]]:
         return self._app.list_plans(kpi_id)

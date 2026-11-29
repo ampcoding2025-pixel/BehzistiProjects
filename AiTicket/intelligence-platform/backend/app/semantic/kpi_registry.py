@@ -49,3 +49,25 @@ def default_targets_from_registry() -> list[dict[str, Any]]:
 
 def kpi_metric_map() -> dict[str, str]:
     return {k["id"]: k["metricKey"] for k in list_kpi_defs() if k.get("metricKey")}
+
+
+def related_kpi_ids(kpi_id: str) -> list[str]:
+    """Primary KPI first, then registry-related siblings (same family)."""
+    primary = get_kpi_def(kpi_id)
+    if not primary:
+        return [kpi_id]
+    related = [str(x) for x in (primary.get("relatedKpis") or []) if x and str(x) != kpi_id]
+    family = primary.get("family")
+    if family:
+        for row in list_kpi_defs():
+            rid = str(row.get("id") or "")
+            if not rid or rid == kpi_id or rid in related:
+                continue
+            if row.get("family") == family:
+                related.append(rid)
+    return [kpi_id, *related]
+
+
+def preferred_chart_for(kpi_id: str) -> str:
+    row = get_kpi_def(kpi_id) or {}
+    return str(row.get("preferredChart") or "contribution")

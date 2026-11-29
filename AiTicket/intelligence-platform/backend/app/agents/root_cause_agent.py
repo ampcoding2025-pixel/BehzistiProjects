@@ -23,6 +23,7 @@ class RootCauseAnalystAgent(BaseAgent):
         volume = ctx.shared.get("volume") or {}
         process = ctx.shared.get("process") or {}
         statistical = ctx.shared.get("statistical") or {}
+        related_kpis = ctx.shared.get("relatedKpis") or []
         kpi = ctx.kpi or {}
 
         findings: list[Finding] = []
@@ -260,6 +261,43 @@ class RootCauseAnalystAgent(BaseAgent):
                     if i == 1 and share is not None and float(share) >= 25
                     else ("medium" if i == 1 else "low"),
                 )
+
+        # Cross-KPI bones: agent-discovered related indicators for root-cause context
+        for i, sib in enumerate(
+            [r for r in related_kpis if not r.get("isPrimary")],
+            start=1,
+        ):
+            name = str(sib.get("label") or sib.get("id") or "").strip()
+            if not name:
+                continue
+            interesting = bool(sib.get("missesTarget")) or (
+                isinstance(sib.get("deltaPercent"), (int, float)) and abs(float(sib["deltaPercent"])) >= 3
+            )
+            if not interesting and i > 3:
+                continue
+            reasons = "؛ ".join(sib.get("whyRelated") or []) or "ارتباط معنایی"
+            bits: list[str] = []
+            if sib.get("value") is not None:
+                bits.append(f"مقدار {fa_number(sib.get('value'))}")
+            if sib.get("gapToTarget") is not None:
+                bits.append(f"فاصله از هدف {fa_number(sib.get('gapToTarget'))}")
+            if sib.get("deltaPercent") is not None:
+                bits.append(f"تغییر دوره‌ای {fa_percent(sib.get('deltaPercent'))}")
+            metrics = " · ".join(bits) if bits else "سیگنال مرتبط"
+            add_cause(
+                "related-kpi",
+                label="شاخص‌های هم‌بسته",
+                description="شاخص‌هایی که عامل KPI برای ریشه‌یابی هم‌خانواده/تشخیصی تشخیص داده است",
+                hyp_id=f"h-related-kpi-{sib.get('id') or i}",
+                title=name,
+                statement=(
+                    f"شاخص مرتبط «{name}» ({metrics}). دلیل کشف: {reasons}. "
+                    "فرضیه: انحراف این شاخص می‌تواند بخشی از علت یا هم‌رخدادی اثر اصلی باشد."
+                ),
+                evidence_refs=["ev-related-kpis", f"kpi-related-signal-{sib.get('id')}"],
+                validation=["compare_segment_overlap", "check_shared_drivers"],
+                strength="high" if sib.get("missesTarget") else ("medium" if interesting else "low"),
+            )
 
         if voice_share is not None and float(voice_share) >= 15:
             add_cause(

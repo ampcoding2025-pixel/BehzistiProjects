@@ -43,6 +43,10 @@ class KpiAnalystAgent(BaseAgent):
                 kpi["missesTarget"] = gap < 0 if hib else gap > 0
             ctx.kpi = kpi
 
+        overview_kpis = list((ctx.overview or {}).get("kpis") or [])
+        related = tools.discover_related_kpis(ctx.kpi_id, overview_kpis, max_related=6)
+        ctx.shared["relatedKpis"] = related
+
         by_region = tools.contribution(filt, "region", subject_class_id=1)
         by_department = tools.contribution(filt, "department", subject_class_id=1)
         by_subject = tools.contribution(filt, "subject", subject_class_id=1)
@@ -78,6 +82,49 @@ class KpiAnalystAgent(BaseAgent):
 
         findings: list[Finding] = []
         evidence: list[EvidenceItem] = []
+
+        siblings = [r for r in related if not r.get("isPrimary")]
+        if siblings:
+            names = "، ".join(f"«{r.get('label')}»" for r in siblings[:4])
+            findings.append(
+                Finding(
+                    id="kpi-related-discover",
+                    type="observation",
+                    title="کشف شاخص‌های مرتبط برای ریشه‌یابی",
+                    detail=(
+                        f"عامل KPI، {len(siblings)} شاخص مرتبط با «{kpi.get('label')}» پیدا کرد: {names}. "
+                        "این شاخص‌ها برای تشخیص علت ریشه‌ای در کنار نمودارهای متمرکز بررسی می‌شوند."
+                    ),
+                    agent=self.agent_id,
+                )
+            )
+            evidence.append(
+                EvidenceItem(
+                    id="ev-related-kpis",
+                    kind="observation",
+                    claim=f"related={','.join(r['id'] for r in siblings)}",
+                    support="Approved tool discover_related_kpis (registry family + diagnostic edges + co-signals)",
+                    confidence="high",
+                    agent=self.agent_id,
+                )
+            )
+            for sib in siblings:
+                if sib.get("missesTarget") or (
+                    isinstance(sib.get("deltaPercent"), (int, float)) and abs(float(sib["deltaPercent"])) >= 5
+                ):
+                    reasons = "؛ ".join(sib.get("whyRelated") or []) or "ارتباط معنایی"
+                    findings.append(
+                        Finding(
+                            id=f"kpi-related-signal-{sib['id']}",
+                            type="association",
+                            title=f"سیگنال مرتبط: {sib.get('label')}",
+                            detail=(
+                                f"مقدار={sib.get('value')} · فاصله از هدف={sib.get('gapToTarget')} · "
+                                f"تغییر={sib.get('deltaPercent')}٪ · دلیل ارتباط: {reasons}"
+                            ),
+                            agent=self.agent_id,
+                        )
+                    )
 
         if target_payload and kpi.get("value") is not None:
             findings.append(
@@ -175,8 +222,13 @@ class KpiAnalystAgent(BaseAgent):
                 "target": target_payload,
                 "contribution": ctx.shared["contribution"],
                 "deepDive": deep,
+                "relatedKpis": related,
             },
-            decisions_made=["compare_vs_target_and_prior", "pareto_segments"],
+            decisions_made=[
+                "discover_related_kpis_for_root_cause",
+                "compare_vs_target_and_prior",
+                "pareto_segments",
+            ],
             needs_human_approval=["confirm_or_override_kpi_targets"],
-            next_agents_suggested=[],  # Chief owns the plan
+            next_agents_suggested=["root_cause"],
         )

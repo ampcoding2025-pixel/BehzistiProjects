@@ -20,8 +20,6 @@ type SuggestedQ = {
 
 type ScenarioTab = "suggested" | "gaps";
 
-const AVATAR = "/behzisti-logo.png";
-
 export function Playground() {
   const { t, locale } = useLocale();
   const [tab, setTab] = useState<ScenarioTab>("suggested");
@@ -239,8 +237,6 @@ export function Playground() {
           <section className="pg-chat__preview" aria-label={t.playground.title}>
             <div className="pg-widget">
               <div className="pg-widget__bar" data-testid="agent-bar">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img className="pg-widget__avatar" src={AVATAR} alt="" draggable={false} />
                 <div className="pg-widget__titles">
                   <h1 className="pg-widget__name">{t.playground.agentName}</h1>
                 </div>
@@ -253,10 +249,6 @@ export function Playground() {
                     className={`pg-msg${m.role === "user" ? " pg-msg--user" : " pg-msg--agent"}`}
                     data-testid="message-item"
                   >
-                    {m.role === "assistant" ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img className="pg-msg__avatar" src={AVATAR} alt="" draggable={false} />
-                    ) : null}
                     <div className="pg-msg__bubble" dir="auto">
                       {m.content}
                     </div>

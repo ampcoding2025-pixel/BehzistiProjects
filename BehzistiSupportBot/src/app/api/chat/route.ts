@@ -4,8 +4,13 @@ import { invalidateKnowledgeCache } from "@/lib/knowledge";
 import { buildAnswer, retrieve, wantsHuman } from "@/lib/rag";
 import { generateWithOllama, getOllamaConfig } from "@/lib/ollama";
 import {
+  generateWithOpenAiCompatible,
+  getOpenAiCompatibleConfig,
+} from "@/lib/openai-compatible";
+import {
   generateWithCopilot,
   getAiProvider,
+  getAiProviderStatuses,
   getCopilotStatus,
 } from "@/lib/ai-provider";
 import {
@@ -103,6 +108,21 @@ export async function POST(req: Request) {
         );
       }
     }
+    if (selectedProvider === "openai") {
+      const statuses = await getAiProviderStatuses();
+      if (!statuses.openai.connected) {
+        return withCors(
+          NextResponse.json(
+            {
+              error:
+                statuses.openai.error ??
+                "OpenAI-compatible provider is not connected. Check Settings → AI provider.",
+            },
+            { status: 503 },
+          ),
+        );
+      }
+    }
 
     if (!session) {
       session = await createSession(body.userLabel, appId);
@@ -117,8 +137,9 @@ export async function POST(req: Request) {
     let content = built.content;
     let confidence = built.confidence;
     let handoffSuggested = built.handoffSuggested;
-    let provider: "ollama" | "copilot" | "lexical" = "lexical";
+    let provider: "ollama" | "openai" | "copilot" | "lexical" = "lexical";
     let ollamaModel: string | undefined;
+    let openaiModel: string | undefined;
     let copilotModel: string | undefined;
 
     if (selectedProvider === "copilot") {
@@ -140,6 +161,37 @@ export async function POST(req: Request) {
           NextResponse.json(
             {
               error: llm.error ?? "GitHub Copilot could not generate a response.",
+              sessionId: session.id,
+            },
+            { status: 502 },
+          ),
+        );
+      }
+    } else if (selectedProvider === "openai") {
+      const openaiCfg = getOpenAiCompatibleConfig();
+      const llm = await generateWithOpenAiCompatible({
+        question: text,
+        chunks,
+        appId: scopeAppId,
+        config: openaiCfg,
+      });
+      if (llm.used && llm.content) {
+        content = llm.content;
+        provider = "openai";
+        openaiModel = llm.model;
+        if (!chunks.length) {
+          confidence = 0;
+          handoffSuggested = true;
+        }
+        if (/نمی[‌ ]?دانم|کارشناس زنده|اطمینان ندارم/i.test(llm.content)) {
+          handoffSuggested = true;
+        }
+      } else {
+        console.error("[openai-compatible generation]", llm.error);
+        return withCors(
+          NextResponse.json(
+            {
+              error: llm.error ?? "OpenAI-compatible provider could not generate a response.",
               sessionId: session.id,
             },
             { status: 502 },
@@ -209,10 +261,12 @@ export async function POST(req: Request) {
       handoffSuggested,
       provider,
       ollamaModel: ollamaModel ?? null,
+      openaiModel: openaiModel ?? null,
       copilotModel: copilotModel ?? null,
     } satisfies ChatApiResponse & {
-      provider: "ollama" | "copilot" | "lexical";
+      provider: "ollama" | "openai" | "copilot" | "lexical";
       ollamaModel: string | null;
+      openaiModel: string | null;
       copilotModel: string | null;
     };
     return withCors(NextResponse.json(response));

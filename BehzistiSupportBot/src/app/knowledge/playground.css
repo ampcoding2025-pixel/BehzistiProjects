@@ -228,16 +228,6 @@
   background: linear-gradient(90deg, #fdf0eb 0%, #fffcff 50%, #f2faff 100%);
 }
 
-.pg-widget__avatar {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  object-fit: contain;
-  background: #fff;
-  padding: 2px;
-  box-sizing: border-box;
-}
-
 .pg-widget__name {
   margin: 0;
   font-size: 0.8125rem;
@@ -271,17 +261,6 @@
 
 .pg-msg--user {
   align-self: flex-end;
-}
-
-.pg-msg__avatar {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  object-fit: contain;
-  background: #fff;
-  padding: 1px;
-  box-sizing: border-box;
-  flex-shrink: 0;
 }
 
 .pg-msg__bubble {

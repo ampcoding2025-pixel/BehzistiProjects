@@ -33,7 +33,7 @@ export async function POST(request: Request) {
       typeof body === "object" && body !== null && "provider" in body
         ? body.provider
         : undefined;
-    if (provider !== "ollama" && provider !== "copilot") {
+    if (provider !== "ollama" && provider !== "openai" && provider !== "copilot") {
       return NextResponse.json({ error: "Select a valid AI provider." }, { status: 400 });
     }
 

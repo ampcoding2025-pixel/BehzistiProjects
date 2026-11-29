@@ -185,6 +185,8 @@ export type Messages = {
     aiProviderDescription: string;
     ollama: string;
     ollamaDescription: string;
+    openai: string;
+    openaiDescription: string;
     copilot: string;
     copilotDescription: string;
     connected: string;
@@ -424,9 +426,11 @@ export const messages: Record<Locale, Messages> = {
       title: "Settings",
       description: "Choose the AI provider used by conversations in this application.",
       aiProvider: "AI provider",
-      aiProviderDescription: "Choose Ollama or GitHub Copilot.",
+      aiProviderDescription: "Choose local Ollama, an OpenAI-compatible endpoint, or GitHub Copilot.",
       ollama: "Ollama",
       ollamaDescription: "Run a model on your local Ollama service.",
+      openai: "OpenAI-compatible",
+      openaiDescription: "Use a remote OpenAI-compatible API (for example Ollama /v1).",
       copilot: "GitHub Copilot",
       copilotDescription: "Generate answers with GitHub Copilot models.",
       connected: "Connected",
@@ -669,9 +673,11 @@ export const messages: Record<Locale, Messages> = {
       title: "تنظیمات",
       description: "ارائه‌دهنده هوش مصنوعی مورد استفاده گفتگوها در این برنامه را انتخاب کنید.",
       aiProvider: "ارائه‌دهنده هوش مصنوعی",
-      aiProviderDescription: "Ollama یا GitHub Copilot را انتخاب کنید.",
+      aiProviderDescription: "Ollama محلی، نقطه پایانی سازگار با OpenAI، یا GitHub Copilot را انتخاب کنید.",
       ollama: "Ollama",
       ollamaDescription: "اجرای مدل از طریق سرویس محلی Ollama.",
+      openai: "سازگار با OpenAI",
+      openaiDescription: "استفاده از API سازگار با OpenAI (مثلاً Ollama روی /v1).",
       copilot: "GitHub Copilot",
       copilotDescription: "تولید پاسخ با مدل‌های GitHub Copilot.",
       connected: "متصل",

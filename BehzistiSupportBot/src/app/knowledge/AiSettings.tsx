@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useLocale } from "@/lib/i18n/locale";
 import "./ai-settings.css";
 
-type AiProvider = "ollama" | "copilot";
+type AiProvider = "ollama" | "openai" | "copilot";
 type ProviderStatus = {
   connected: boolean;
   model: string | null;
@@ -27,7 +27,7 @@ export function AiSettings() {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Could not load AI providers.");
         if (!active) return;
-        if (data.provider === "ollama" || data.provider === "copilot") {
+        if (data.provider === "ollama" || data.provider === "openai" || data.provider === "copilot") {
           setProvider(data.provider);
         }
         setStatuses(data.statuses);
@@ -121,6 +121,36 @@ export function AiSettings() {
             </label>
 
             <label
+              className={`ai-settings__provider${provider === "openai" ? " is-selected" : ""}`}
+            >
+              <input
+                className="ai-settings__radio"
+                type="radio"
+                name="ai-provider"
+                value="openai"
+                checked={provider === "openai"}
+                onChange={() => selectProvider("openai")}
+              />
+              <span className="ai-settings__provider-copy">
+                <span className="ai-settings__provider-name">{settings.openai}</span>
+                <span className="ai-settings__provider-description">
+                  {settings.openaiDescription}
+                </span>
+                {statuses?.openai?.model ? (
+                  <span className="ai-settings__provider-detail">
+                    {settings.model}: {statuses.openai.model}
+                  </span>
+                ) : null}
+              </span>
+              <span
+                className={`ai-settings__provider-status${statuses?.openai?.connected ? " is-connected" : ""}`}
+                role="status"
+              >
+                {statusLabel(statuses?.openai)}
+              </span>
+            </label>
+
+            <label
               className={`ai-settings__provider${provider === "copilot" ? " is-selected" : ""}`}
             >
               <input
@@ -150,6 +180,12 @@ export function AiSettings() {
               </span>
             </label>
           </fieldset>
+
+          {statuses?.openai?.error && !statuses.openai.connected ? (
+            <p className="ai-settings__provider-error" role="status">
+              {statuses.openai.error}
+            </p>
+          ) : null}
 
           {statuses?.copilot?.error ? (
             <p className="ai-settings__provider-error" role="status">

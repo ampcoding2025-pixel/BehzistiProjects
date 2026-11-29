@@ -3,9 +3,13 @@ import path from "path";
 import { mkdir, readFile, rename, writeFile } from "fs/promises";
 import { CopilotClient, RuntimeConnection } from "@microsoft/copilot-sdk";
 import { getOllamaConfig, isOllamaReady } from "@/lib/ollama";
+import {
+  getOpenAiCompatibleConfig,
+  isOpenAiCompatibleReady,
+} from "@/lib/openai-compatible";
 import type { RetrievedChunk } from "@/lib/types";
 
-export type AiProvider = "ollama" | "copilot";
+export type AiProvider = "ollama" | "openai" | "copilot";
 
 export type AiProviderStatus = {
   connected: boolean;
@@ -20,7 +24,7 @@ const PROVIDER_FILE = path.join(RUNTIME_DIR, "ai-provider.json");
 let copilotClientPromise: Promise<CopilotClient> | null = null;
 
 function isProvider(value: unknown): value is AiProvider {
-  return value === "ollama" || value === "copilot";
+  return value === "ollama" || value === "openai" || value === "copilot";
 }
 
 export async function getAiProvider(): Promise<AiProvider> {
@@ -108,17 +112,27 @@ export async function getCopilotStatus(): Promise<AiProviderStatus> {
 }
 
 export async function getAiProviderStatuses(): Promise<Record<AiProvider, AiProviderStatus>> {
-  const config = getOllamaConfig();
-  const [ollamaStatus, copilotStatus] = await Promise.all([
-    isOllamaReady(config),
+  const ollamaConfig = getOllamaConfig();
+  const openaiConfig = getOpenAiCompatibleConfig();
+  const [ollamaStatus, openaiStatus, copilotStatus] = await Promise.all([
+    isOllamaReady(ollamaConfig),
+    isOpenAiCompatibleReady(openaiConfig),
     getCopilotStatus(),
   ]);
   return {
     ollama: {
-      connected: config.enabled && ollamaStatus.ok,
-      model: config.model,
+      connected: ollamaConfig.enabled && ollamaStatus.ok,
+      model: ollamaConfig.model,
       models: ollamaStatus.models,
-      error: config.enabled ? (ollamaStatus.error ?? null) : "Ollama is disabled.",
+      error: ollamaConfig.enabled ? (ollamaStatus.error ?? null) : "Ollama is disabled.",
+    },
+    openai: {
+      connected: openaiConfig.enabled && openaiStatus.ok,
+      model: openaiConfig.model || null,
+      models: openaiStatus.models,
+      error: openaiConfig.enabled
+        ? (openaiStatus.error ?? null)
+        : "OpenAI-compatible provider is disabled.",
     },
     copilot: copilotStatus,
   };

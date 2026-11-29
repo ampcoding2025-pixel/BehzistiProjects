@@ -1,14 +1,19 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EChartsOption } from "echarts";
 import { ChartCard } from "@/components/ChartCard";
-import { ContributionDrilldown } from "@/components/ContributionDrilldown";
+import {
+  ContributionDrilldown,
+  type DrillSelection,
+} from "@/components/ContributionDrilldown";
 import { EChart } from "@/components/EChart";
 import { FishboneDiagram } from "@/components/fishbone/FishboneDiagram";
 import { HintTip } from "@/components/HintTip";
 import { KpiCard } from "@/components/KpiCard";
 import { MagicPenButton } from "@/components/MagicPenButton";
+import { RelatedKpiCharts } from "@/components/RelatedKpiCharts";
+import { RelatedKpiDiscovery } from "@/components/RelatedKpiDiscovery";
 import {
   autonomousScan,
   createAction,
@@ -16,13 +21,43 @@ import {
   fetchOverview,
   investigateKpi,
   type AutonomousScanResponse,
+  type InvestigateFilters,
   type InvestigationResponse,
   type OverviewResponse,
   type PeriodKey,
+  type RelatedKpiMeta,
 } from "@/lib/api";
 import { faAnomalyTitle, faSeverity } from "@/lib/faLabels";
+import { familyLabelFor, relatedKpiIds } from "@/lib/kpiFamilies";
 import { delayRawToDays, formatFaNumber, formatFaPercent } from "@/lib/utils";
 import type { FishboneCause } from "@/types/fishbone";
+
+function relatedIdsFromInvestigation(inv: InvestigationResponse | null, fallbackPrimary: string): string[] {
+  const fromAgent =
+    inv?.relatedKpis?.map((r) => r.id) ||
+    inv?.meta?.relatedKpis?.map((r) => r.id) ||
+    [];
+  if (fromAgent.length) {
+    return [fallbackPrimary, ...fromAgent.filter((id) => id !== fallbackPrimary)];
+  }
+  return relatedKpiIds(fallbackPrimary);
+}
+
+function relatedMetaFromInvestigation(inv: InvestigationResponse | null): RelatedKpiMeta[] {
+  return inv?.relatedKpis || inv?.meta?.relatedKpis || [];
+}
+
+function filtersFromDrill(selection: DrillSelection): InvestigateFilters {
+  return {
+    regionId: selection.region?.id ?? null,
+    departmentId: selection.department?.id ?? null,
+    subjectId: selection.subject?.id ?? null,
+  };
+}
+
+function hasActiveDrill(filters: InvestigateFilters): boolean {
+  return filters.regionId != null || filters.departmentId != null || filters.subjectId != null;
+}
 
 const PERIODS: { value: PeriodKey; label: string }[] = [
   { value: "1m", label: "ماه گذشته" },
@@ -89,7 +124,10 @@ export function InvestigationWorkspace() {
   const [bundleProgress, setBundleProgress] = useState<string | null>(null);
   const [pdcaPlanId, setPdcaPlanId] = useState<string | null>(null);
   const [, setPdcaActionId] = useState<string | null>(null);
+  const [drillSelection, setDrillSelection] = useState<DrillSelection>({});
+  const [drillLoading, setDrillLoading] = useState(false);
   const reportRef = useRef<HTMLDivElement | null>(null);
+  const drillSeq = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -124,20 +162,64 @@ export function InvestigationWorkspace() {
     });
   }
 
-  async function runInvestigation(kpiId: string) {
-    const cached = investigationBundle[kpiId];
-    if (cached) {
-      openInvestigation(cached, kpiId);
-      return;
+  async function loadRelatedBundle(
+    primaryId: string,
+    filters?: InvestigateFilters,
+    opts?: { keepPrimaryOpen?: boolean; forceIds?: string[] },
+  ) {
+    const related = opts?.forceIds || relatedKpiIds(primaryId);
+    const ids = [primaryId, ...related.filter((id) => id !== primaryId)];
+    const next: Record<string, InvestigationResponse> = {};
+    const fam = familyLabelFor(primaryId);
+    setBundleProgress(
+      fam
+        ? `عامل در حال آماده‌سازی شاخص‌های مرتبط خانواده «${fam}» (${ids.length})…`
+        : `عامل در حال کشف و تحقیق ${ids.length} شاخص مرتبط برای ریشه‌یابی…`,
+    );
+
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i]!;
+      setBundleProgress(`تحقیق ${i + 1} از ${ids.length}: ${id}`);
+      try {
+        const result = await investigateKpi(
+          id,
+          period,
+          false,
+          hasActiveDrill(filters || {}) ? filters : undefined,
+        );
+        next[id] = result;
+        setInvestigationBundle((prev) => ({ ...prev, ...next }));
+        if (id === primaryId && opts?.keepPrimaryOpen !== false) {
+          setInvestigation(result);
+        }
+      } catch (e) {
+        setError(`${id}: ${e instanceof Error ? e.message : String(e)}`);
+      }
     }
+    setBundleProgress(
+      `عامل ${Object.keys(next).length} شاخص مرتبط را برای ریشه‌یابی آماده کرد`,
+    );
+    return next;
+  }
+
+  async function runInvestigation(kpiId: string) {
     setSelectedKpi(kpiId);
     setLoadingKpiId(kpiId);
     setInvestigating(true);
     setError(null);
     setActionMsg(null);
+    setDrillSelection({});
     try {
-      const result = await investigateKpi(kpiId, period, false);
-      openInvestigation(result, kpiId);
+      // 1) Primary investigate — KPI agent discovers related KPIs
+      setBundleProgress("عامل KPI در حال کشف شاخص‌های مرتبط…");
+      const primary = await investigateKpi(kpiId, period, false);
+      openInvestigation(primary, kpiId);
+
+      // 2) Load agent-discovered siblings (charts + root-cause context)
+      const ids = relatedIdsFromInvestigation(primary, kpiId);
+      if (ids.length > 1) {
+        await loadRelatedBundle(kpiId, undefined, { forceIds: ids, keepPrimaryOpen: true });
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -146,6 +228,34 @@ export function InvestigationWorkspace() {
     }
   }
 
+  const applyDrillSelection = useCallback(
+    async (next: DrillSelection) => {
+      setDrillSelection(next);
+      if (!selectedKpi || !investigation) return;
+      const filters = filtersFromDrill(next);
+      const seq = ++drillSeq.current;
+      setDrillLoading(true);
+      setError(null);
+      try {
+        const ids = relatedIdsFromInvestigation(investigation, selectedKpi);
+        await loadRelatedBundle(
+          selectedKpi,
+          hasActiveDrill(filters) ? filters : undefined,
+          { keepPrimaryOpen: true, forceIds: ids },
+        );
+        if (seq !== drillSeq.current) return;
+      } catch (e) {
+        if (seq === drillSeq.current) {
+          setError(e instanceof Error ? e.message : String(e));
+        }
+      } finally {
+        if (seq === drillSeq.current) setDrillLoading(false);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedKpi, period, investigation],
+  );
+
   async function runAutonomousScan(autoInvestigate: boolean) {
     setScanning(true);
     setError(null);
@@ -153,6 +263,7 @@ export function InvestigationWorkspace() {
     setInvestigation(null);
     setSelectedKpi(null);
     setLoadingKpiId(null);
+    setDrillSelection({});
     try {
       const result = await autonomousScan(period, {
         autoInvestigate: false,
@@ -290,7 +401,7 @@ export function InvestigationWorkspace() {
           <SectionTitle
             step="۲."
             title="پایش انحراف و انتخاب شاخص"
-            subtitle="ابتدا پایش کنید، سپس با قلم جادویی روی کارت شاخص تحقیق را باز کنید"
+            subtitle="با کلیک روی کارت، عامل‌ها شاخص‌های مرتبط را پیدا می‌کنند و نمودارهای متصل می‌سازند"
           />
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1">
@@ -518,11 +629,39 @@ export function InvestigationWorkspace() {
             ) : null}
 
             <section className="rounded-xl border border-[var(--border)] bg-white p-4">
-              <SectionTitle step="۵." title="کجا متمرکز است؟" />
+              <SectionTitle
+                step="۵."
+                title="کشف عامل: شاخص‌های مرتبط برای ریشه‌یابی"
+                subtitle="عامل KPI شاخص‌های هم‌بسته را پیدا می‌کند تا علت ریشه‌ای روشن‌تر شود"
+              />
+              <RelatedKpiDiscovery
+                items={relatedMetaFromInvestigation(investigation)}
+                primaryId={investigation.kpi.id}
+                busyId={loadingKpiId}
+                onSelect={(id) => void runInvestigation(id)}
+              />
+              <div className="mt-4">
+                <RelatedKpiCharts
+                  primaryKpiId={investigation.kpi.id}
+                  bundle={investigationBundle}
+                  loading={drillLoading || investigating}
+                />
+              </div>
+            </section>
+
+            <section className="rounded-xl border border-[var(--border)] bg-white p-4">
+              <SectionTitle
+                step="۵ب."
+                title="کجا متمرکز است؟"
+                subtitle="کلیک روی میله‌ها، فیلتر مشترک همه نمودارهای بالا را اعمال می‌کند (دریل متقابل)"
+              />
               <ContributionDrilldown
                 region={investigation.contribution.region}
                 department={investigation.contribution.department}
                 subject={investigation.contribution.subject}
+                selection={drillSelection}
+                onSelectionChange={(next) => void applyDrillSelection(next)}
+                loading={drillLoading}
               />
             </section>
 
@@ -578,7 +717,7 @@ export function InvestigationWorkspace() {
               <SectionTitle
                 step="۷."
                 title="علل ریشه‌ای"
-                subtitle="روی قلم جادویی هر دسته کلیک کنید تا اقدام اصلاحی ثبت شود"
+                subtitle="استخوان «شاخص‌های هم‌بسته» از کشف عامل می‌آید — روی قلم جادویی هر دسته اقدام اصلاحی ثبت کنید"
               />
               <FishboneDiagram
                 investigationId={investigation.investigationId}

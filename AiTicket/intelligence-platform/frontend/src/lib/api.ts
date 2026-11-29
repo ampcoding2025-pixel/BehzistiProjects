@@ -30,6 +30,23 @@ export type NamedValue = {
   share_percent?: number;
 };
 
+export type RelatedKpiMeta = {
+  id: string;
+  label: string;
+  unit?: string;
+  value?: number | null;
+  priorValue?: number | null;
+  deltaPercent?: number | null;
+  gapToTarget?: number | null;
+  missesTarget?: boolean;
+  preferredChart?: string;
+  family?: string;
+  isPrimary?: boolean;
+  score?: number;
+  whyRelated?: string[];
+  tone?: string;
+};
+
 export type OverviewResponse = {
   meta: {
     source: string;
@@ -106,12 +123,21 @@ export type ManagementReport = {
   epistemicStatus?: Record<string, string | boolean>;
 };
 
+export type InvestigateFilters = {
+  regionId?: number | null;
+  departmentId?: number | null;
+  subjectId?: number | null;
+};
+
 export type InvestigationResponse = {
   investigationId?: string;
   kpi: ExecutiveKpi;
+  relatedKpis?: RelatedKpiMeta[];
   meta: OverviewResponse["meta"] & {
     orchestrator?: string;
     investigationPlan?: string[];
+    relatedKpis?: RelatedKpiMeta[];
+    preferredChart?: string;
   };
   agentTrace?: AgentTraceItem[];
   managementReport?: ManagementReport;
@@ -219,12 +245,20 @@ export function fetchOverview(period: PeriodKey) {
   return getJson<OverviewResponse>(`/v1/kpis/overview${qs(period)}`);
 }
 
-export function investigateKpi(kpiId: string, period: PeriodKey, useLlm = true) {
+export function investigateKpi(
+  kpiId: string,
+  period: PeriodKey,
+  useLlm = true,
+  filters?: InvestigateFilters,
+) {
   return postJson<InvestigationResponse>("/v1/investigate", {
     kpiId,
     period,
     useLlm,
-    persist: true,
+    persist: !filters?.regionId && !filters?.departmentId && !filters?.subjectId,
+    ...(filters?.regionId != null ? { regionId: filters.regionId } : {}),
+    ...(filters?.departmentId != null ? { departmentId: filters.departmentId } : {}),
+    ...(filters?.subjectId != null ? { subjectId: filters.subjectId } : {}),
   });
 }
 

@@ -126,3 +126,32 @@ Satisfaction statuses exist (`رضایت` / `عدم رضایت`) but are **almos
 4. Gain read-only access to attachments DB if needed for evidence
 5. Locate any circular/regulation store outside Didban (not present here)
 6. Sample quality of `CookieFlowReplyCitizen` vs operator notes for “historical answer” study
+
+## Workflow Snapshot (Read-Only — Verified 2026-11-28)
+
+The workflow investigation page uses a dated snapshot of the Didban workflow metadata. It is not a
+live rendering of every future configuration change.
+
+| FlowId | Name | Active | Cookie rows in snapshot | FlowNode rows |
+|------:|------|:------:|------------------------:|--------------:|
+| 5 | سه سطحی | Yes | 157,062 | 60 |
+| 19 | راهنمایی و ارشاد | Yes | 11,497 | 4 |
+| 20 | دو سطحي | Yes | 918 | 41 |
+| 17 | ثبت اینترنتی | No (marked default) | 25,082 | 4 |
+
+Flow 5 is the highest-volume active template in this snapshot. Its 60 configured `FlowNode`
+transitions are assigned through `FlowNode.RoleId` to five roles: `ثبت پیام` (1), `پردازش` (4),
+`رسیدگی / ارجاع` (19), `رسیدگی` (6), and `بازخورد` (30). The source role names carry a leading
+hyphen, omitted from the page labels for readability. Flow 19 and Flow 20 remain separate active
+templates and are not represented by the Flow 5 lane diagram.
+
+The AiTicket page at `/analytics/workflow` displays these per-role transition choices and uses the
+existing read-only `GET /api/v1/analytics/requests/cookie-workflow?cookieId=...` endpoint for an
+individual case journey. The downloadable, non-executable BPMN 2.0 summary is
+[`didehban-flow-5.bpmn`](../web/public/didehban-flow-5.bpmn); the matching Mermaid flowchart is
+[`didehban-flow-5.mmd`](../web/public/didehban-flow-5.mmd).
+
+**Closure caveat:** the BPMN end events mean only that the summarized path ends in this diagram.
+`TerminalStatus` includes intermediate states, so a status label alone is not proof of case closure.
+`Cookie.CookieFinishTime` is the recorded closure signal used in this investigation; formal business
+semantics still require confirmation from the process owner.

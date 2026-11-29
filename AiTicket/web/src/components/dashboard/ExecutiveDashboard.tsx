@@ -191,6 +191,7 @@ export function ExecutiveDashboard() {
   const [selectedKpi, setSelectedKpi] = useState<string | null>(null);
   const [appendixOpen, setAppendixOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [nowTick, setNowTick] = useState(0);
   const freshRef = useRef(false);
@@ -198,6 +199,7 @@ export function ExecutiveDashboard() {
   useEffect(() => {
     let alive = true;
     setLoading(true);
+    setLoadError(null);
     const wantFresh = freshRef.current;
     freshRef.current = false;
     getAnalyticsProvider()
@@ -208,8 +210,13 @@ export function ExecutiveDashboard() {
           setLoading(false);
         }
       })
-      .catch(() => {
-        if (alive) setLoading(false);
+      .catch((err: unknown) => {
+        if (alive) {
+          setLoading(false);
+          setLoadError(
+            err instanceof Error ? err.message : "خطا در دریافت داده داشبورد",
+          );
+        }
       });
     return () => {
       alive = false;
@@ -357,10 +364,30 @@ export function ExecutiveDashboard() {
     return horizontalBarOption(chartRows, { labelWidth: 120 });
   }, [data]);
 
-  if (!data || (loading && !data)) {
+  if (loading && !data) {
     return (
       <div className="flex h-64 items-center justify-center text-sm text-[var(--muted)]">
         در حال بارگذاری داشبورد برای بازه انتخابی...
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="flex h-64 flex-col items-center justify-center gap-3 text-sm">
+        <p className="text-[#a33]">
+          {loadError ?? "داده‌ای برای نمایش دریافت نشد."}
+        </p>
+        <button
+          type="button"
+          className="rounded-md bg-[var(--brand)] px-3 py-1.5 text-white hover:opacity-90"
+          onClick={() => {
+            freshRef.current = true;
+            setRefreshTick((t) => t + 1);
+          }}
+        >
+          تلاش مجدد
+        </button>
       </div>
     );
   }

@@ -1,0 +1,71 @@
+%% Flow 5 (سه سطحی) — executive summary of the verified 2026-11-28 snapshot.
+%% This summarizes key branches, not every configured FlowNode transition.
+%% Diagram end nodes mean no further modeled edge; case closure is tracked by CookieFinishTime.
+flowchart TB
+  subgraph register["نقش ۱ — ثبت پیام · ۱ انتقال"]
+    direction LR
+    start((شروع)) --> registered["ثبت شد"]
+  end
+
+  subgraph processing["نقش ۲ — پردازش · ۴ انتقال"]
+    direction LR
+    triage["بررسی اولیه و تعیین مسیر"] --> dispatch{"نتیجه پردازش"}
+    dispatch -->|توزیع شد| distributed["توزیع شد"]
+    dispatch -->|رسیدگی توسط پردازش| processLeaf["رسیدگی توسط پردازش"]
+    dispatch -->|قابلیت توزیع ندارد| notDistributable["قابلیت توزیع ندارد"]
+    processLeaf --> noNext(("انتقال بعدی در Flow 5 تعریف نشده"))
+    notDistributable --> noNext
+  end
+
+  subgraph handling["نقش ۳ — رسیدگی / ارجاع · ۱۹ انتقال"]
+    direction LR
+    scopeReview["بررسی حوزه / در دست رسیدگی"] --> scopeDecision{"نتیجه رسیدگی"}
+    scopeDecision -->|رسیدگی و انجام شد| handled["رسیدگی و انجام شد"]
+    scopeDecision -->|ارجاع شد| referred["ارجاع شد"]
+    scopeDecision -->|مربوط به این حوزه نیست| outOfArea["مربوط به این حوزه نمی‌باشد"]
+    scopeDecision -->|قابلیت اقدام ندارد| notActionable["قابلیت اقدام ندارد"]
+    routeCorrection["اصلاح مسیر ارجاع"] --> scopeDecision
+    resultReview["بررسی نتیجه انجام"] --> approval{"تأیید نتیجه؟"}
+  end
+
+  subgraph resolution["نقش ۴ — رسیدگی · ۶ انتقال"]
+    direction LR
+    unitStart["در دست اقدام"] --> unitDecision{"نتیجه اقدام واحد"}
+    unitDecision -->|انجام شد| unitDone["انجام شد"]
+    unitDecision -->|قابل انجام نیست| unitCannot["قابل انجام نیست"]
+    unitDecision -->|واحد نامرتبط| unitWrong["مربوط به این واحد نمی‌باشد"]
+    rework["اقدام مجدد پس از عدم تأیید"] --> resultReview
+  end
+
+  subgraph feedbackLane["نقش ۵ — بازخورد · ۳۰ انتقال"]
+    direction LR
+    feedback["پیگیری و ثبت بازخورد"] --> feedbackDecision{"نتیجه پیگیری"}
+    feedbackDecision -->|تأیید نهایی| finalEnd(("انتهای مسیر نمودار"))
+    feedbackDecision -->|توزیع مجدد / پیگیری| followUp["بازگشت برای پیگیری"]
+    feedbackDecision -->|تماس ناموفق / عدم اطلاع| contactOutcome["ثبت نتیجه تماس"]
+    contactOutcome --> contactEnd(("انتهای مسیر نمودار"))
+  end
+
+  registered --> triage
+  distributed --> scopeReview
+  outOfArea --> triage
+  handled --> feedback
+  notActionable --> feedback
+  referred --> unitStart
+  unitCannot --> routeCorrection
+  unitWrong --> routeCorrection
+  unitDone --> resultReview
+  approval -->|تأیید انجام| feedback
+  approval -->|عدم تأیید انجام| rework
+  followUp --> scopeReview
+
+  classDef gateway fill:#fff7e6,stroke:#bd7b24,stroke-width:2px,color:#263445;
+  classDef endState fill:#f1f5f9,stroke:#64748b,stroke-width:2px,color:#263445;
+  class dispatch,scopeDecision,unitDecision,approval,feedbackDecision gateway;
+  class noNext,finalEnd,contactEnd endState;
+
+  style register fill:#eaf2ff,stroke:#3569b0,stroke-width:2px
+  style processing fill:#f1edff,stroke:#7356b2,stroke-width:2px
+  style handling fill:#e8f7f5,stroke:#25877d,stroke-width:2px
+  style resolution fill:#fff3e6,stroke:#bb741f,stroke-width:2px
+  style feedbackLane fill:#eaf6ed,stroke:#37804b,stroke-width:2px

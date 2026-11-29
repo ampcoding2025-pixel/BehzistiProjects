@@ -31,6 +31,7 @@ export const navigation: NavGroup[] = [
     label: "تحلیل‌ها",
     items: [
       { id: "request-analytics", label: "تحلیل درخواست‌ها", href: "/analytics/requests", maturity: "active" },
+      { id: "request-workflow", label: "گردش‌کار دیده‌بان", href: "/analytics/workflow", maturity: "active" },
       { id: "complaint-analytics", label: "تحلیل شکایات", href: "/analytics/complaints", maturity: "planned" },
       { id: "category-analysis", label: "تحلیل دسته‌بندی", href: "/analytics/categories", maturity: "active" },
       { id: "topics", label: "کاوش موضوع و خوشه", href: "/analytics/topics", maturity: "active" },

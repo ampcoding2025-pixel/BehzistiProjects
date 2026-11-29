@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" id="Definitions_Didehban_Flow5" targetNamespace="https://behzisti.example/bpmn/didehban" exporter="AiTicket workflow snapshot" exporterVersion="1.0">
+  <bpmn:collaboration id="Collaboration_Didehban">
+    <bpmn:participant id="Participant_Didehban" name="دیده‌بان - Flow 5 سه سطحی" processRef="Process_Didehban_Flow5" />
+  </bpmn:collaboration>
+  <bpmn:process id="Process_Didehban_Flow5" name="Flow 5 - سه سطحی" isExecutable="false">
+    <bpmn:documentation>خلاصه نقشه FlowId 5 (سه سطحی) بر پایه داده فقط‌خواندنی FlowNode و Role در snapshot مورخ 2026-11-28. پایان‌های این نمودار فقط انتهای مسیر نمایش‌داده‌شده در این مدل خلاصه‌اند و به‌تنهایی بسته‌شدن پرونده را ثابت نمی‌کنند. Cookie.CookieFinishTime نشانه ثبت‌شده پایان پرونده در تحلیل فعلی است؛ TerminalStatus یا نام یک وضعیت به‌تنهایی کافی نیست. فهرست کامل 60 انتقال FlowNode و قالب‌های دیگر در صفحه گردش‌کار AiTicket آمده است.</bpmn:documentation>
+    <bpmn:laneSet id="LaneSet_Didehban">
+      <bpmn:lane id="Lane_Register" name="ثبت پیام">
+        <bpmn:flowNodeRef>Start_Request</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Register</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Processing" name="پردازش">
+        <bpmn:flowNodeRef>Task_Triage</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_Dispatch</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Distributed</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_ProcessLeaf</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_NotDistributable</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_ProcessPath</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Handling" name="رسیدگی / ارجاع">
+        <bpmn:flowNodeRef>Task_ScopeReview</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_Scope</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Handled</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Refer</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_OutOfArea</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_NotActionable</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_RouteCorrection</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_ReviewResult</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_Approval</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Resolution" name="رسیدگی">
+        <bpmn:flowNodeRef>Task_UnitStart</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_Unit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_UnitDone</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_UnitCannot</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_UnitWrong</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Rework</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Feedback" name="بازخورد">
+        <bpmn:flowNodeRef>Task_Feedback</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_Feedback</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Final</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_FinalPath</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_FollowUp</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Contact</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_ContactPath</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Start_Request" name="دریافت درخواست" />
+    <bpmn:userTask id="Task_Register" name="ثبت پیام / ثبت شد" />
+    <bpmn:userTask id="Task_Triage" name="بررسی اولیه و تعیین مسیر" />
+    <bpmn:exclusiveGateway id="Gateway_Dispatch" name="نتیجه پردازش" />
+    <bpmn:userTask id="Task_Distributed" name="توزیع شد" />
+    <bpmn:userTask id="Task_ProcessLeaf" name="رسیدگی توسط پردازش" />
+    <bpmn:userTask id="Task_NotDistributable" name="قابلیت توزیع ندارد" />
+    <bpmn:endEvent id="End_ProcessPath" name="انتهای مسیر مدل‌شده" />
+    <bpmn:userTask id="Task_ScopeReview" name="بررسی حوزه / در دست رسیدگی" />
+    <bpmn:exclusiveGateway id="Gateway_Scope" name="نتیجه رسیدگی" />
+    <bpmn:userTask id="Task_Handled" name="رسیدگی و انجام شد" />
+    <bpmn:userTask id="Task_Refer" name="ارجاع شد" />
+    <bpmn:userTask id="Task_OutOfArea" name="مربوط به این حوزه نمی باشد" />
+    <bpmn:userTask id="Task_NotActionable" name="قابلیت اقدام ندارد" />
+    <bpmn:userTask id="Task_RouteCorrection" name="اصلاح مسیر ارجاع" />
+    <bpmn:userTask id="Task_ReviewResult" name="بررسی نتیجه انجام" />
+    <bpmn:exclusiveGateway id="Gateway_Approval" name="تأیید نتیجه؟" />
+    <bpmn:userTask id="Task_UnitStart" name="در دست اقدام" />
+    <bpmn:exclusiveGateway id="Gateway_Unit" name="نتیجه اقدام واحد" />
+    <bpmn:userTask id="Task_UnitDone" name="انجام شد" />
+    <bpmn:userTask id="Task_UnitCannot" name="قابل انجام نیست" />
+    <bpmn:userTask id="Task_UnitWrong" name="مربوط به این واحد نمی باشد" />
+    <bpmn:userTask id="Task_Rework" name="اقدام مجدد پس از عدم تأیید" />
+    <bpmn:userTask id="Task_Feedback" name="پیگیری و ثبت بازخورد" />
+    <bpmn:exclusiveGateway id="Gateway_Feedback" name="نتیجه پیگیری" />
+    <bpmn:userTask id="Task_Final" name="تأیید نهایی" />
+    <bpmn:endEvent id="End_FinalPath" name="پایان مسیر نمودار" />
+    <bpmn:userTask id="Task_FollowUp" name="توزیع مجدد / پیگیری" />
+    <bpmn:userTask id="Task_Contact" name="تماس ناموفق / عدم اطلاع" />
+    <bpmn:endEvent id="End_ContactPath" name="انتهای مسیر مدل‌شده" />
+    <bpmn:sequenceFlow id="Flow_Start_Register" sourceRef="Start_Request" targetRef="Task_Register" />
+    <bpmn:sequenceFlow id="Flow_Register_Triage" sourceRef="Task_Register" targetRef="Task_Triage" name="ورود به پردازش" />
+    <bpmn:sequenceFlow id="Flow_Triage_Gateway" sourceRef="Task_Triage" targetRef="Gateway_Dispatch" />
+    <bpmn:sequenceFlow id="Flow_Dispatch_Distributed" sourceRef="Gateway_Dispatch" targetRef="Task_Distributed" name="توزیع شد" />
+    <bpmn:sequenceFlow id="Flow_Dispatch_ProcessLeaf" sourceRef="Gateway_Dispatch" targetRef="Task_ProcessLeaf" name="رسیدگی توسط پردازش" />
+    <bpmn:sequenceFlow id="Flow_Dispatch_NotDistributable" sourceRef="Gateway_Dispatch" targetRef="Task_NotDistributable" name="قابلیت توزیع ندارد" />
+    <bpmn:sequenceFlow id="Flow_Distributed_Scope" sourceRef="Task_Distributed" targetRef="Task_ScopeReview" name="ورود به صف رسیدگی" />
+    <bpmn:sequenceFlow id="Flow_ProcessLeaf_End" sourceRef="Task_ProcessLeaf" targetRef="End_ProcessPath" name="بدون انتقال بعدی در Flow 5" />
+    <bpmn:sequenceFlow id="Flow_NotDistributable_End" sourceRef="Task_NotDistributable" targetRef="End_ProcessPath" name="بدون انتقال بعدی در Flow 5" />
+    <bpmn:sequenceFlow id="Flow_Scope_Gateway" sourceRef="Task_ScopeReview" targetRef="Gateway_Scope" />
+    <bpmn:sequenceFlow id="Flow_Scope_Handled" sourceRef="Gateway_Scope" targetRef="Task_Handled" name="رسیدگی و انجام شد" />
+    <bpmn:sequenceFlow id="Flow_Handled_Feedback" sourceRef="Task_Handled" targetRef="Task_Feedback" />
+    <bpmn:sequenceFlow id="Flow_Scope_Refer" sourceRef="Gateway_Scope" targetRef="Task_Refer" name="ارجاع شد" />
+    <bpmn:sequenceFlow id="Flow_Refer_Unit" sourceRef="Task_Refer" targetRef="Task_UnitStart" />
+    <bpmn:sequenceFlow id="Flow_Scope_OutOfArea" sourceRef="Gateway_Scope" targetRef="Task_OutOfArea" name="مربوط به این حوزه نمی باشد" />
+    <bpmn:sequenceFlow id="Flow_OutOfArea_Triage" sourceRef="Task_OutOfArea" targetRef="Task_Triage" name="توزیع مجدد" />
+    <bpmn:sequenceFlow id="Flow_Scope_NotActionable" sourceRef="Gateway_Scope" targetRef="Task_NotActionable" name="قابلیت اقدام ندارد" />
+    <bpmn:sequenceFlow id="Flow_NotActionable_Feedback" sourceRef="Task_NotActionable" targetRef="Task_Feedback" />
+    <bpmn:sequenceFlow id="Flow_Unit_Start_Gateway" sourceRef="Task_UnitStart" targetRef="Gateway_Unit" />
+    <bpmn:sequenceFlow id="Flow_Unit_Done" sourceRef="Gateway_Unit" targetRef="Task_UnitDone" name="انجام شد" />
+    <bpmn:sequenceFlow id="Flow_Unit_Cannot" sourceRef="Gateway_Unit" targetRef="Task_UnitCannot" name="قابل انجام نیست" />
+    <bpmn:sequenceFlow id="Flow_Unit_Wrong" sourceRef="Gateway_Unit" targetRef="Task_UnitWrong" name="مربوط به این واحد نمی باشد" />
+    <bpmn:sequenceFlow id="Flow_UnitDone_Review" sourceRef="Task_UnitDone" targetRef="Task_ReviewResult" />
+    <bpmn:sequenceFlow id="Flow_UnitCannot_Correction" sourceRef="Task_UnitCannot" targetRef="Task_RouteCorrection" />
+    <bpmn:sequenceFlow id="Flow_UnitWrong_Correction" sourceRef="Task_UnitWrong" targetRef="Task_RouteCorrection" />
+    <bpmn:sequenceFlow id="Flow_Correction_Scope" sourceRef="Task_RouteCorrection" targetRef="Gateway_Scope" name="انتخاب مسیر اصلاحی" />
+    <bpmn:sequenceFlow id="Flow_Review_Approval" sourceRef="Task_ReviewResult" targetRef="Gateway_Approval" />
+    <bpmn:sequenceFlow id="Flow_Approval_Feedback" sourceRef="Gateway_Approval" targetRef="Task_Feedback" name="تأیید انجام" />
+    <bpmn:sequenceFlow id="Flow_Approval_Rework" sourceRef="Gateway_Approval" targetRef="Task_Rework" name="عدم تأیید انجام" />
+    <bpmn:sequenceFlow id="Flow_Rework_Review" sourceRef="Task_Rework" targetRef="Task_ReviewResult" />
+    <bpmn:sequenceFlow id="Flow_Feedback_Gateway" sourceRef="Task_Feedback" targetRef="Gateway_Feedback" />
+    <bpmn:sequenceFlow id="Flow_Feedback_Final" sourceRef="Gateway_Feedback" targetRef="Task_Final" name="تأیید نهایی" />
+    <bpmn:sequenceFlow id="Flow_Final_End" sourceRef="Task_Final" targetRef="End_FinalPath" />
+    <bpmn:sequenceFlow id="Flow_Feedback_FollowUp" sourceRef="Gateway_Feedback" targetRef="Task_FollowUp" name="توزیع مجدد - پیگیری" />
+    <bpmn:sequenceFlow id="Flow_FollowUp_Scope" sourceRef="Task_FollowUp" targetRef="Task_ScopeReview" name="بازگشت برای پیگیری" />
+    <bpmn:sequenceFlow id="Flow_Feedback_Contact" sourceRef="Gateway_Feedback" targetRef="Task_Contact" name="تماس ناموفق / عدم اطلاع" />
+    <bpmn:sequenceFlow id="Flow_Contact_End" sourceRef="Task_Contact" targetRef="End_ContactPath" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram_Didehban_Flow5">
+    <bpmndi:BPMNPlane id="Plane_Didehban_Flow5" bpmnElement="Collaboration_Didehban">
+      <bpmndi:BPMNShape id="Participant_Didehban_di" bpmnElement="Participant_Didehban" isHorizontal="true"><dc:Bounds x="0" y="0" width="1900" height="1080"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_Register_di" bpmnElement="Lane_Register" isHorizontal="true"><dc:Bounds x="0" y="0" width="1900" height="140"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_Processing_di" bpmnElement="Lane_Processing" isHorizontal="true"><dc:Bounds x="0" y="140" width="1900" height="240"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_Handling_di" bpmnElement="Lane_Handling" isHorizontal="true"><dc:Bounds x="0" y="380" width="1900" height="250"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_Resolution_di" bpmnElement="Lane_Resolution" isHorizontal="true"><dc:Bounds x="0" y="630" width="1900" height="190"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_Feedback_di" bpmnElement="Lane_Feedback" isHorizontal="true"><dc:Bounds x="0" y="820" width="1900" height="260"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Start_Request_di" bpmnElement="Start_Request"><dc:Bounds x="1715" y="52" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Register_di" bpmnElement="Task_Register"><dc:Bounds x="1510" y="35" width="160" height="65"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Triage_di" bpmnElement="Task_Triage"><dc:Bounds x="1480" y="220" width="170" height="65"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_Dispatch_di" bpmnElement="Gateway_Dispatch" isMarkerVisible="true"><dc:Bounds x="1285" y="227" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Distributed_di" bpmnElement="Task_Distributed"><dc:Bounds x="1060" y="155" width="160" height="60"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_ProcessLeaf_di" bpmnElement="Task_ProcessLeaf"><dc:Bounds x="1060" y="225" width="175" height="60"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_NotDistributable_di" bpmnElement="Task_NotDistributable"><dc:Bounds x="1060" y="295" width="175" height="55"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="End_ProcessPath_di" bpmnElement="End_ProcessPath"><dc:Bounds x="800" y="237" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_ScopeReview_di" bpmnElement="Task_ScopeReview"><dc:Bounds x="1440" y="430" width="200" height="68"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_Scope_di" bpmnElement="Gateway_Scope" isMarkerVisible="true"><dc:Bounds x="1200" y="439" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Handled_di" bpmnElement="Task_Handled"><dc:Bounds x="940" y="380" width="190" height="60"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Refer_di" bpmnElement="Task_Refer"><dc:Bounds x="940" y="445" width="180" height="60"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_OutOfArea_di" bpmnElement="Task_OutOfArea"><dc:Bounds x="940" y="510" width="210" height="60"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_NotActionable_di" bpmnElement="Task_NotActionable"><dc:Bounds x="940" y="575" width="190" height="45"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_RouteCorrection_di" bpmnElement="Task_RouteCorrection"><dc:Bounds x="680" y="535" width="200" height="60"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_ReviewResult_di" bpmnElement="Task_ReviewResult"><dc:Bounds x="680" y="400" width="180" height="60"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_Approval_di" bpmnElement="Gateway_Approval" isMarkerVisible="true"><dc:Bounds x="450" y="405" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_UnitStart_di" bpmnElement="Task_UnitStart"><dc:Bounds x="1440" y="665" width="175" height="60"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_Unit_di" bpmnElement="Gateway_Unit" isMarkerVisible="true"><dc:Bounds x="1200" y="670" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_UnitDone_di" bpmnElement="Task_UnitDone"><dc:Bounds x="940" y="635" width="160" height="55"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_UnitCannot_di" bpmnElement="Task_UnitCannot"><dc:Bounds x="940" y="695" width="200" height="55"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_UnitWrong_di" bpmnElement="Task_UnitWrong"><dc:Bounds x="940" y="755" width="210" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Rework_di" bpmnElement="Task_Rework"><dc:Bounds x="680" y="695" width="200" height="60"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Feedback_di" bpmnElement="Task_Feedback"><dc:Bounds x="1440" y="895" width="180" height="60"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_Feedback_di" bpmnElement="Gateway_Feedback" isMarkerVisible="true"><dc:Bounds x="1200" y="900" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Final_di" bpmnElement="Task_Final"><dc:Bounds x="940" y="835" width="170" height="55"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="End_FinalPath_di" bpmnElement="End_FinalPath"><dc:Bounds x="680" y="845" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_FollowUp_di" bpmnElement="Task_FollowUp"><dc:Bounds x="940" y="895" width="200" height="55"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Contact_di" bpmnElement="Task_Contact"><dc:Bounds x="940" y="955" width="210" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="End_ContactPath_di" bpmnElement="End_ContactPath"><dc:Bounds x="680" y="962" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_Start_Register_di" bpmnElement="Flow_Start_Register"><di:waypoint x="1715" y="70" /><di:waypoint x="1693" y="70" /><di:waypoint x="1693" y="67.5" /><di:waypoint x="1670" y="67.5" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Register_Triage_di" bpmnElement="Flow_Register_Triage"><di:waypoint x="1590" y="100" /><di:waypoint x="1590" y="175" /><di:waypoint x="1565" y="175" /><di:waypoint x="1565" y="220" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Triage_Gateway_di" bpmnElement="Flow_Triage_Gateway"><di:waypoint x="1480" y="252.5" /><di:waypoint x="1335" y="252" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Dispatch_Distributed_di" bpmnElement="Flow_Dispatch_Distributed"><di:waypoint x="1285" y="252" /><di:waypoint x="1253" y="252" /><di:waypoint x="1253" y="185" /><di:waypoint x="1220" y="185" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Dispatch_ProcessLeaf_di" bpmnElement="Flow_Dispatch_ProcessLeaf"><di:waypoint x="1285" y="252" /><di:waypoint x="1260" y="252" /><di:waypoint x="1260" y="255" /><di:waypoint x="1235" y="255" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Dispatch_NotDistributable_di" bpmnElement="Flow_Dispatch_NotDistributable"><di:waypoint x="1285" y="252" /><di:waypoint x="1260" y="252" /><di:waypoint x="1260" y="322.5" /><di:waypoint x="1235" y="322.5" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Distributed_Scope_di" bpmnElement="Flow_Distributed_Scope"><di:waypoint x="1220" y="185" /><di:waypoint x="1365" y="185" /><di:waypoint x="1365" y="464" /><di:waypoint x="1440" y="464" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProcessLeaf_End_di" bpmnElement="Flow_ProcessLeaf_End"><di:waypoint x="1060" y="255" /><di:waypoint x="836" y="255" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_NotDistributable_End_di" bpmnElement="Flow_NotDistributable_End"><di:waypoint x="1060" y="322.5" /><di:waypoint x="948" y="322.5" /><di:waypoint x="948" y="255" /><di:waypoint x="836" y="255" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Scope_Gateway_di" bpmnElement="Flow_Scope_Gateway"><di:waypoint x="1440" y="464" /><di:waypoint x="1250" y="464" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Scope_Handled_di" bpmnElement="Flow_Scope_Handled"><di:waypoint x="1200" y="464" /><di:waypoint x="1165" y="464" /><di:waypoint x="1165" y="410" /><di:waypoint x="1130" y="410" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Handled_Feedback_di" bpmnElement="Flow_Handled_Feedback"><di:waypoint x="1130" y="410" /><di:waypoint x="1285" y="410" /><di:waypoint x="1285" y="925" /><di:waypoint x="1440" y="925" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Scope_Refer_di" bpmnElement="Flow_Scope_Refer"><di:waypoint x="1200" y="464" /><di:waypoint x="1160" y="464" /><di:waypoint x="1160" y="475" /><di:waypoint x="1120" y="475" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Refer_Unit_di" bpmnElement="Flow_Refer_Unit"><di:waypoint x="1120" y="475" /><di:waypoint x="1155" y="475" /><di:waypoint x="1155" y="615" /><di:waypoint x="1365" y="615" /><di:waypoint x="1365" y="695" /><di:waypoint x="1440" y="695" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Scope_OutOfArea_di" bpmnElement="Flow_Scope_OutOfArea"><di:waypoint x="1200" y="464" /><di:waypoint x="1175" y="464" /><di:waypoint x="1175" y="540" /><di:waypoint x="1150" y="540" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_OutOfArea_Triage_di" bpmnElement="Flow_OutOfArea_Triage"><di:waypoint x="1150" y="540" /><di:waypoint x="1365" y="540" /><di:waypoint x="1365" y="252" /><di:waypoint x="1480" y="252" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Scope_NotActionable_di" bpmnElement="Flow_Scope_NotActionable"><di:waypoint x="1200" y="464" /><di:waypoint x="1165" y="464" /><di:waypoint x="1165" y="597.5" /><di:waypoint x="1130" y="597.5" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_NotActionable_Feedback_di" bpmnElement="Flow_NotActionable_Feedback"><di:waypoint x="1130" y="597.5" /><di:waypoint x="1285" y="597.5" /><di:waypoint x="1285" y="925" /><di:waypoint x="1440" y="925" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Unit_Start_Gateway_di" bpmnElement="Flow_Unit_Start_Gateway"><di:waypoint x="1440" y="695" /><di:waypoint x="1250" y="695" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Unit_Done_di" bpmnElement="Flow_Unit_Done"><di:waypoint x="1200" y="695" /><di:waypoint x="1150" y="695" /><di:waypoint x="1150" y="662.5" /><di:waypoint x="1100" y="662.5" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Unit_Cannot_di" bpmnElement="Flow_Unit_Cannot"><di:waypoint x="1200" y="695" /><di:waypoint x="1170" y="695" /><di:waypoint x="1170" y="722.5" /><di:waypoint x="1140" y="722.5" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Unit_Wrong_di" bpmnElement="Flow_Unit_Wrong"><di:waypoint x="1200" y="695" /><di:waypoint x="1175" y="695" /><di:waypoint x="1175" y="780" /><di:waypoint x="1150" y="780" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_UnitDone_Review_di" bpmnElement="Flow_UnitDone_Review"><di:waypoint x="940" y="662.5" /><di:waypoint x="900" y="662.5" /><di:waypoint x="900" y="430" /><di:waypoint x="860" y="430" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_UnitCannot_Correction_di" bpmnElement="Flow_UnitCannot_Correction"><di:waypoint x="940" y="722.5" /><di:waypoint x="910" y="722.5" /><di:waypoint x="910" y="565" /><di:waypoint x="880" y="565" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_UnitWrong_Correction_di" bpmnElement="Flow_UnitWrong_Correction"><di:waypoint x="940" y="780" /><di:waypoint x="910" y="780" /><di:waypoint x="910" y="565" /><di:waypoint x="880" y="565" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Correction_Scope_di" bpmnElement="Flow_Correction_Scope"><di:waypoint x="680" y="565" /><di:waypoint x="640" y="565" /><di:waypoint x="640" y="620" /><di:waypoint x="1175" y="620" /><di:waypoint x="1175" y="464" /><di:waypoint x="1200" y="464" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Review_Approval_di" bpmnElement="Flow_Review_Approval"><di:waypoint x="680" y="430" /><di:waypoint x="500" y="430" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Approval_Feedback_di" bpmnElement="Flow_Approval_Feedback"><di:waypoint x="450" y="430" /><di:waypoint x="70" y="430" /><di:waypoint x="70" y="1040" /><di:waypoint x="1530" y="1040" /><di:waypoint x="1530" y="955" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Approval_Rework_di" bpmnElement="Flow_Approval_Rework"><di:waypoint x="500" y="430" /><di:waypoint x="590" y="430" /><di:waypoint x="590" y="725" /><di:waypoint x="680" y="725" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Rework_Review_di" bpmnElement="Flow_Rework_Review"><di:waypoint x="680" y="725" /><di:waypoint x="640" y="725" /><di:waypoint x="640" y="430" /><di:waypoint x="680" y="430" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Feedback_Gateway_di" bpmnElement="Flow_Feedback_Gateway"><di:waypoint x="1440" y="925" /><di:waypoint x="1250" y="925" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Feedback_Final_di" bpmnElement="Flow_Feedback_Final"><di:waypoint x="1200" y="925" /><di:waypoint x="1155" y="925" /><di:waypoint x="1155" y="862.5" /><di:waypoint x="1110" y="862.5" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Final_End_di" bpmnElement="Flow_Final_End"><di:waypoint x="940" y="862.5" /><di:waypoint x="716" y="863" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Feedback_FollowUp_di" bpmnElement="Flow_Feedback_FollowUp"><di:waypoint x="1200" y="925" /><di:waypoint x="1170" y="925" /><di:waypoint x="1170" y="922.5" /><di:waypoint x="1140" y="922.5" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_FollowUp_Scope_di" bpmnElement="Flow_FollowUp_Scope"><di:waypoint x="1140" y="895" /><di:waypoint x="1365" y="895" /><di:waypoint x="1365" y="464" /><di:waypoint x="1440" y="464" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Feedback_Contact_di" bpmnElement="Flow_Feedback_Contact"><di:waypoint x="1200" y="925" /><di:waypoint x="1175" y="925" /><di:waypoint x="1175" y="980" /><di:waypoint x="1150" y="980" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Contact_End_di" bpmnElement="Flow_Contact_End"><di:waypoint x="940" y="980" /><di:waypoint x="716" y="980" /></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

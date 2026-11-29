@@ -34,7 +34,16 @@ import type {
 } from "@/data/providers/types";
 import { mockAnalyticsProvider } from "@/data/providers/mockProvider";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:5088";
+/**
+ * Same-origin proxy by default (see next.config.ts rewrites) — avoids CORS on LAN.
+ * Only honor absolute http(s) overrides; relative values like `/aiticket-api` are
+ * unsafe via Git Bash env (MSYS rewrites `/foo` → `C:/Program Files/Git/foo`).
+ */
+const API_BASE = (() => {
+  const raw = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "").trim();
+  if (/^https?:\/\//i.test(raw)) return raw.replace(/\/$/, "");
+  return "/aiticket-api";
+})();
 
 function apiPath(path: string, filters?: AnalyticsQueryFilters): string {
   return `${path}${filtersToQuery(filters ?? DEFAULT_FILTERS)}`;
@@ -230,15 +239,27 @@ function mapCoverageDimension(rows: ApiCoverageDimension[] | undefined) {
 }
 
 async function fetchJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    headers: { Accept: "application/json" },
-    cache: "no-store",
-  });
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`API ${path} failed (${res.status}): ${body}`);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 120_000);
+  try {
+    const res = await fetch(`${API_BASE}${path}`, {
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const body = await res.text();
+      throw new Error(`API ${path} failed (${res.status}): ${body}`);
+    }
+    return res.json() as Promise<T>;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new Error(`API ${path} timed out`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
-  return res.json() as Promise<T>;
 }
 
 function mapKpi(k: ApiKpi): ExecutiveKpi {

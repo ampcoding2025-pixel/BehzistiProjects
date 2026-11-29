@@ -679,7 +679,7 @@ export function RequestAnalytics() {
     <div className={cn("space-y-5", loading && "opacity-80")}>
       {hasDimensionFilters(filters) ? (
         <div
-          className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2"
+          className="sticky top-[3.25rem] z-10 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white/95 px-3 py-2 shadow-sm backdrop-blur"
           aria-label="فیلترهای متقاطع فعال"
         >
           <span className="text-xs text-slate-500">فیلتر متقاطع:</span>

@@ -1,0 +1,138 @@
+{
+  "version": "1.0",
+  "scope": "national-hq",
+  "sourceSystems": [
+    {
+      "id": "didban",
+      "name": "DidehbanDb",
+      "access": "read-only",
+      "role": "Check/Do facts (Cookie, CookieFlow, Inform)"
+    },
+    {
+      "id": "app-db",
+      "name": "intelligence.db",
+      "access": "read-write",
+      "role": "targets, PDCA Plan/Act, investigations, snapshots"
+    }
+  ],
+  "dimensions": [
+    {
+      "id": "region",
+      "label": "استان",
+      "source": "didban",
+      "path": "Inform.Region",
+      "usedFor": ["contribution", "pareto"]
+    },
+    {
+      "id": "department",
+      "label": "واحد سازمانی",
+      "source": "didban",
+      "path": "Department",
+      "usedFor": ["contribution", "pareto", "process"]
+    },
+    {
+      "id": "subject",
+      "label": "موضوع",
+      "source": "didban",
+      "path": "Subject",
+      "usedFor": ["contribution", "d1x_drill"]
+    },
+    {
+      "id": "status",
+      "label": "وضعیت گردش",
+      "source": "didban",
+      "path": "CookieFlow.Status",
+      "usedFor": ["process"]
+    }
+  ],
+  "kpis": [
+    {
+      "id": "total-requests",
+      "code": "A1",
+      "label": "حجم کل پرونده‌ها",
+      "unit": "count",
+      "higherIsBetter": null,
+      "feasibility": "feasible",
+      "tone": "neutral",
+      "metricKey": "total",
+      "formula": "COUNT(Cookie) in period",
+      "hint": "A1 — COUNT(Cookie) در دوره",
+      "defaultTarget": null,
+      "deepDive": null
+    },
+    {
+      "id": "total-complaints",
+      "code": "A2",
+      "label": "تعداد شکایت‌ها",
+      "unit": "count",
+      "higherIsBetter": false,
+      "feasibility": "feasible",
+      "tone": "warning",
+      "metricKey": "complaints",
+      "formula": "COUNT(Cookie WHERE SubjectClassId = 1)",
+      "hint": "A2 — SubjectClassId = 1",
+      "defaultTarget": null,
+      "deepDive": null
+    },
+    {
+      "id": "complaint-share",
+      "code": "A2s",
+      "label": "سهم شکایت",
+      "unit": "percent",
+      "higherIsBetter": false,
+      "feasibility": "feasible",
+      "tone": "neutral",
+      "metricKey": "complaint_share",
+      "formula": "100 * complaints / total_requests",
+      "hint": "A2s — شکایت / کل",
+      "defaultTarget": 20.0,
+      "targetNotes": "هدف اولیه MVP — قابل ویرایش",
+      "deepDive": null
+    },
+    {
+      "id": "d1-complaint",
+      "code": "D1c",
+      "label": "درصد شکایت دارای پاسخ کتبی",
+      "unit": "percent",
+      "higherIsBetter": true,
+      "feasibility": "feasible",
+      "tone": "critical",
+      "metricKey": "d1_complaint",
+      "formula": "100 * complaints_with_CookieFlowReplyCitizen / complaints",
+      "hint": "D1c — CookieFlowReplyCitizen روی شکایت",
+      "defaultTarget": 70.0,
+      "targetNotes": "هدف اولیه MVP",
+      "deepDive": null
+    },
+    {
+      "id": "d1-complaint-ex-voice",
+      "code": "D1x",
+      "label": "شکایت پاسخ‌داده‌شده (بدون پیام صوتی)",
+      "unit": "percent",
+      "higherIsBetter": true,
+      "feasibility": "feasible",
+      "tone": "warning",
+      "metricKey": "d1_complaint_ex_voice",
+      "formula": "D1c excluding SubjectId 357 (voice noise)",
+      "hint": "D1x — بدون SubjectId 357",
+      "defaultTarget": 90.0,
+      "targetNotes": "هدف اولیه MVP — هم‌تراز مثال Decision Intelligence",
+      "deepDive": "d1x"
+    },
+    {
+      "id": "voice-noise-share",
+      "code": "N1",
+      "label": "سهم پیام صوتی غیرقابل پیگیری",
+      "unit": "percent",
+      "higherIsBetter": false,
+      "feasibility": "feasible",
+      "tone": "warning",
+      "metricKey": "voice_noise_share",
+      "formula": "100 * SubjectId_357_complaints / complaints",
+      "hint": "N1 — Subject 357 / شکایت‌ها",
+      "defaultTarget": 15.0,
+      "targetNotes": "هدف اولیه کاهش نویز ورودی",
+      "deepDive": null
+    }
+  ]
+}

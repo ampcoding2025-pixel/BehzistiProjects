@@ -5,7 +5,8 @@ import { getReadPool, sql } from "@/lib/db/pool";
 import { yaraneDisketteUncRoot } from "@/lib/lab/yarane-export";
 import type { MostamariExportIbnScope } from "@/lib/mostamari/export-formats";
 
-const BATCH = 5000;
+/** Larger batches + keyset pagination keep diskette export moving on ~1.5M rows. */
+const BATCH = 20_000;
 
 function normalizeIbnScope(scope?: string | null): MostamariExportIbnScope {
   if (scope === "with-ibn" || scope === "without-ibn" || scope === "all") {
@@ -16,10 +17,10 @@ function normalizeIbnScope(scope?: string | null): MostamariExportIbnScope {
 
 function ibnScopeSql(scope: MostamariExportIbnScope): string {
   if (scope === "with-ibn") {
-    return `AND i.IBN IS NOT NULL AND LTRIM(RTRIM(i.IBN)) <> N'' AND i.IBN <> N'null'`;
+    return `AND i.ShebaNumber IS NOT NULL AND LTRIM(RTRIM(i.ShebaNumber)) <> N'' AND LOWER(LTRIM(RTRIM(i.ShebaNumber))) <> N'null'`;
   }
   if (scope === "without-ibn") {
-    return `AND (i.IBN IS NULL OR LTRIM(RTRIM(i.IBN)) = N'' OR i.IBN = N'null')`;
+    return `AND (i.ShebaNumber IS NULL OR LTRIM(RTRIM(i.ShebaNumber)) = N'' OR LOWER(LTRIM(RTRIM(i.ShebaNumber))) = N'null')`;
   }
   return "";
 }
@@ -32,7 +33,6 @@ function ibnScopeSql(scope: MostamariExportIbnScope): string {
  *   + right(REPLACE(STR(0,14),SPACE(1),0)+ltrim(rtrim(str(money))),14)
  *
  * → 30 chars: `1` + account(15 zero-pad) + money(14 zero-pad)
- * BCP uses `-c` (character) → CRLF lines, no header, Latin1-compatible digits.
  */
 export function formatMostamariBankRecord(
   accountNumber: unknown,
@@ -57,7 +57,8 @@ export function mostamariBankFilename(
 
 /**
  * Stream Armaghan-format bank diskette lines for a PayedTransaction.
- * Same record layout as dbo.Export; optional IBN filter for download scopes.
+ * Always from live dbo.PayedContinusPayment (never draft) — run after approve/promote.
+ * Keyset on Id (no OFFSET) — much faster on large transactions.
  */
 export async function* iterateMostamariBankDiskette(
   trId: number,
@@ -68,38 +69,59 @@ export async function* iterateMostamariBankDiskette(
   }
   const scope = normalizeIbnScope(ibnScope);
   const scopePred = ibnScopeSql(scope);
+  const needsIbn = scope !== "all";
   const pool = await getReadPool();
-  let offset = 0;
+  let afterId = 0;
+
   for (;;) {
     const req = pool.request();
     req.timeout = 120_000;
     req.input("id", sql.Int, trId);
-    req.input("offset", sql.Int, offset);
+    req.input("afterId", sql.BigInt, afterId);
     req.input("pageSize", sql.Int, BATCH);
-    const rs = await req.query(`
-      SELECT
+
+    const rs = await req.query(
+      needsIbn
+        ? `
+      SELECT TOP (@pageSize)
+        p.Id,
         p.AccountNumber,
         p.Money
       FROM dbo.PayedContinusPayment AS p WITH (NOLOCK)
-      LEFT JOIN dbo.IBN_AccountNumber AS i WITH (NOLOCK)
-        ON LTRIM(RTRIM(i.AccountNumber)) = LTRIM(RTRIM(p.AccountNumber))
+      LEFT JOIN dbo.IBN_AccountNumber_Calculate AS i WITH (NOLOCK)
+        ON i.AccountNumber = p.AccountNumber
       WHERE p.TransactionId = @id
+        AND p.Id > @afterId
         ${scopePred}
       ORDER BY p.Id
-      OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
-    `);
+    `
+        : `
+      SELECT TOP (@pageSize)
+        p.Id,
+        p.AccountNumber,
+        p.Money
+      FROM dbo.PayedContinusPayment AS p WITH (NOLOCK)
+      WHERE p.TransactionId = @id
+        AND p.Id > @afterId
+      ORDER BY p.Id
+    `,
+    );
+
     const rows = rs.recordset as Array<{
+      Id: number | string;
       AccountNumber: unknown;
       Money: unknown;
     }>;
     if (!rows.length) break;
+
     let chunk = "";
     for (const row of rows) {
       chunk += `${formatMostamariBankRecord(row.AccountNumber, row.Money)}\r\n`;
     }
     yield chunk;
-    if (rows.length < BATCH) break;
-    offset += BATCH;
+
+    afterId = Number(rows[rows.length - 1]!.Id);
+    if (!Number.isFinite(afterId) || rows.length < BATCH) break;
   }
 }
 

@@ -1,4 +1,4 @@
-import { getReadPool, sql } from "@/lib/db/pool";
+import { getReadPool, getWritePool, sql, targetAllowsWrites } from "@/lib/db/pool";
 import { resolveMostamariPayTable } from "@/lib/lab/calc-draft";
 import { isoToShamsi, JALALI_MONTHS_FA } from "@/lib/shamsi";
 
@@ -17,7 +17,8 @@ export function formatMostamariMarhale(isoYmd: string | null | undefined): strin
   return `${month}${parts.jy}`;
 }
 
-type ListSource = "it" | "dbo";
+/** it-new / it = IT mirror (ReceiverNID filled); dbo = Payed + ContinusPayment join. */
+type ListSource = "it-new" | "it" | "dbo";
 type IbnSource = "calc" | "ibn";
 
 let cachedListSource: ListSource | null = null;
@@ -25,15 +26,32 @@ let cachedIbnSource: IbnSource | null = null;
 
 async function resolveListSource(): Promise<ListSource> {
   if (cachedListSource) return cachedListSource;
-  const pool = await getReadPool();
+  // Prefer write pool — read login often cannot SELECT IT.dbo.*.
+  const pool = targetAllowsWrites() ? await getWritePool() : await getReadPool();
   try {
     const rs = await pool.request().query(`
-      SELECT CASE
-        WHEN OBJECT_ID(N'IT.dbo.tbl_PayedContinusPayment_ReceiverNID', N'U') IS NOT NULL
-        THEN 1 ELSE 0 END AS ok
+      SELECT
+        CASE WHEN OBJECT_ID(N'IT.dbo.tbl_PayedContinusPayment_ReceiverNID_New', N'U') IS NOT NULL
+          THEN 1 ELSE 0 END AS has_new,
+        CASE WHEN OBJECT_ID(N'IT.dbo.tbl_PayedContinusPayment_ReceiverNID', N'U') IS NOT NULL
+          THEN 1 ELSE 0 END AS has_old
     `);
-    cachedListSource =
-      Number((rs.recordset[0] as { ok?: number })?.ok) === 1 ? "it" : "dbo";
+    const hasNew = Number(rs.recordset[0]?.has_new) === 1;
+    const hasOld = Number(rs.recordset[0]?.has_old) === 1;
+    // Probe SELECT access — OBJECT_ID can succeed without SELECT rights.
+    if (hasNew || hasOld) {
+      const probeTable = hasNew
+        ? "IT.dbo.tbl_PayedContinusPayment_ReceiverNID_New"
+        : "IT.dbo.tbl_PayedContinusPayment_ReceiverNID";
+      try {
+        await pool.request().query(`SELECT TOP (0) ReceiverNID FROM ${probeTable}`);
+        cachedListSource = hasNew ? "it-new" : "it";
+        return cachedListSource;
+      } catch {
+        /* fall through to dbo */
+      }
+    }
+    cachedListSource = "dbo";
   } catch {
     cachedListSource = "dbo";
   }
@@ -44,15 +62,18 @@ async function resolveIbnSource(): Promise<IbnSource> {
   if (cachedIbnSource) return cachedIbnSource;
   const pool = await getReadPool();
   try {
-    // Calculate table may exist without an IBN column — require COL_LENGTH.
+    // Prefer Calculate: ShebaNumber (prod) or legacy IBN column.
     const rs = await pool.request().query(`
       SELECT CASE
         WHEN OBJECT_ID(N'dbo.IBN_AccountNumber_Calculate', N'U') IS NOT NULL
-         AND COL_LENGTH(N'dbo.IBN_AccountNumber_Calculate', N'IBN') IS NOT NULL
+         AND (
+           COL_LENGTH(N'dbo.IBN_AccountNumber_Calculate', N'ShebaNumber') IS NOT NULL
+           OR COL_LENGTH(N'dbo.IBN_AccountNumber_Calculate', N'IBN') IS NOT NULL
+         )
         THEN 1 ELSE 0 END AS ok
     `);
     cachedIbnSource =
-      Number((rs.recordset[0] as { ok?: number })?.ok) === 1 ? "calc" : "ibn";
+      Number(rs.recordset[0]?.ok) === 1 ? "calc" : "ibn";
   } catch {
     cachedIbnSource = "ibn";
   }
@@ -65,19 +86,43 @@ function ibnTableSql(ibn: IbnSource) {
     : "dbo.IBN_AccountNumber";
 }
 
-function payFromSql(list: ListSource, preferDraft = false) {
-  if (preferDraft) return "dbo.PayedContinusPayment_Draft";
-  return list === "it"
-    ? "IT.dbo.tbl_PayedContinusPayment_ReceiverNID"
-    : "dbo.PayedContinusPayment";
+/** Calculate uses ShebaNumber; legacy uses IBN. */
+function ibnShebaExpr(ibn: IbnSource, alias = "i") {
+  return ibn === "calc"
+    ? `LTRIM(RTRIM(${alias}.ShebaNumber))`
+    : `LTRIM(RTRIM(${alias}.IBN))`;
 }
 
-/** SELECT body with ops aliases. @marhale is bound as nvarchar. */
-function opsListSelectSql(list: ListSource): string {
-  const receiverNid =
-    list === "it"
-      ? "l.ReceiverNID"
-      : "CAST(Person.NID AS nvarchar(30))";
+function ibnShebaPresentSql(ibn: IbnSource, alias = "i") {
+  const col = ibn === "calc" ? `${alias}.ShebaNumber` : `${alias}.IBN`;
+  return `${col} IS NOT NULL AND LTRIM(RTRIM(${col})) <> N'' AND LOWER(LTRIM(RTRIM(${col}))) <> N'null'`;
+}
+
+function ibnShebaMissingSql(ibn: IbnSource, alias = "i") {
+  const col = ibn === "calc" ? `${alias}.ShebaNumber` : `${alias}.IBN`;
+  return `(${col} IS NULL OR LTRIM(RTRIM(${col})) = N'' OR LOWER(LTRIM(RTRIM(${col}))) = N'null')`;
+}
+
+function payFromSql(list: ListSource, preferDraft = false) {
+  if (preferDraft) return "dbo.PayedContinusPayment_Draft";
+  if (list === "it-new") return "IT.dbo.tbl_PayedContinusPayment_ReceiverNID_New";
+  if (list === "it") return "IT.dbo.tbl_PayedContinusPayment_ReceiverNID";
+  return "dbo.PayedContinusPayment";
+}
+
+function isItList(list: ListSource) {
+  return list === "it-new" || list === "it";
+}
+
+/**
+ * SELECT body with ops aliases. @marhale is bound as nvarchar.
+ * NIDMadadjo = Person.NID (CID مددجو)
+ * NIDSahebHesab = ReceiverNID (صاحب حساب) — never fall back to CID unless Receiver empty.
+ */
+function opsListSelectSql(list: ListSource, ibn: IbnSource): string {
+  const receiverNid = isItList(list)
+    ? `COALESCE(NULLIF(LTRIM(RTRIM(l.ReceiverNID)), N''), CAST(Person.NID AS nvarchar(30)))`
+    : `COALESCE(NULLIF(LTRIM(RTRIM(cp.ReceiverNID)), N''), CAST(Person.NID AS nvarchar(30)))`;
   return `
     Person.NID AS NIDMadadjo,
     Person.BirthDate AS BirthDate,
@@ -89,7 +134,7 @@ function opsListSelectSql(list: ListSource): string {
     City.CityTitle AS CityTitle,
     Center.CenterTitle AS CenterTitle,
     l.AccountNumber AS AccountNumber,
-    LTRIM(RTRIM(i.IBN)) AS sheba,
+    ${ibnShebaExpr(ibn)} AS sheba,
     ${receiverNid} AS NIDSahebHesab,
     l.Money AS Money,
     @marhale AS Marhale,
@@ -102,12 +147,15 @@ function opsListSelectSql(list: ListSource): string {
 
 export type MostamariOpsListIbnScope = "all" | "with-ibn" | "without-ibn";
 
-function ibnScopeSql(scope: MostamariOpsListIbnScope): string {
+function ibnScopeSql(
+  scope: MostamariOpsListIbnScope,
+  ibn: IbnSource,
+): string {
   if (scope === "with-ibn") {
-    return `AND i.IBN IS NOT NULL AND LTRIM(RTRIM(i.IBN)) <> N'' AND i.IBN <> N'null'`;
+    return `AND ${ibnShebaPresentSql(ibn)}`;
   }
   if (scope === "without-ibn") {
-    return `AND (i.IBN IS NULL OR LTRIM(RTRIM(i.IBN)) = N'' OR i.IBN = N'null')`;
+    return `AND ${ibnShebaMissingSql(ibn)}`;
   }
   return "";
 }
@@ -130,10 +178,14 @@ export async function queryMostamariOpsPayListPage(opts: {
   const list: ListSource = preferDraft ? "dbo" : await resolveListSource();
   let ibn = await resolveIbnSource();
   const scope = opts.ibnScope || "all";
-  const pool = await getReadPool();
+  // IT mirror needs write login; dbo path (ContinusPayment.ReceiverNID) works on read.
+  const pool =
+    isItList(list) && targetAllowsWrites()
+      ? await getWritePool()
+      : await getReadPool();
 
   const run = async (ibnSrc: IbnSource) => {
-    const scopePred = ibnScopeSql(scope);
+    const scopePred = ibnScopeSql(scope, ibnSrc);
     const req = pool.request();
     req.timeout = 120_000;
     req.input("id", sql.Int, opts.trId);
@@ -143,15 +195,18 @@ export async function queryMostamariOpsPayListPage(opts: {
 
     const fromPay = payFromSql(list, preferDraft);
     const fromIbn = ibnTableSql(ibnSrc);
-    const orderBy =
-      list === "it"
-        ? "l.PersonId DESC, l.AccountNumber"
-        : "l.Id DESC";
+    const it = isItList(list);
+    const orderBy = it ? "l.PersonId DESC, l.AccountNumber" : "l.Id DESC";
+    const cpJoin = it
+      ? ""
+      : `LEFT JOIN dbo.ContinusPayment AS cp WITH (NOLOCK)
+           ON cp.PersonId = l.PersonId
+          AND cp.ContinusPaymentSupplyLocationId = l.SupplyLocationId`;
 
     return req.query(`
       ;WITH page_keys AS (
         SELECT
-          ${list === "it" ? "l.PersonId, l.AccountNumber" : "l.Id"}
+          ${it ? "l.PersonId, l.AccountNumber" : "l.Id"}
         FROM ${fromPay} AS l WITH (NOLOCK)
         ${
           scope !== "all"
@@ -165,11 +220,11 @@ export async function queryMostamariOpsPayListPage(opts: {
         OFFSET @offset ROWS FETCH NEXT @fetchN ROWS ONLY
       )
       SELECT
-        ${opsListSelectSql(list)}
+        ${opsListSelectSql(list, ibnSrc)}
       FROM page_keys pk
       INNER JOIN ${fromPay} AS l WITH (NOLOCK)
         ON ${
-          list === "it"
+          it
             ? "l.PersonId = pk.PersonId AND LTRIM(RTRIM(l.AccountNumber)) = LTRIM(RTRIM(pk.AccountNumber)) AND l.TransactionId = @id"
             : "l.Id = pk.Id"
         }
@@ -177,6 +232,7 @@ export async function queryMostamariOpsPayListPage(opts: {
       INNER JOIN dbo.Center WITH (NOLOCK) ON l.CenterRegistrarId = Center.CenterId
       INNER JOIN dbo.City WITH (NOLOCK) ON Center.CityID = City.CityId
       INNER JOIN dbo.Province WITH (NOLOCK) ON City.ProvinceId = Province.ProvinceId
+      ${cpJoin}
       LEFT JOIN ${fromIbn} AS i WITH (NOLOCK)
         ON LTRIM(RTRIM(i.AccountNumber)) = LTRIM(RTRIM(l.AccountNumber))
       ORDER BY ${orderBy}
@@ -189,7 +245,10 @@ export async function queryMostamariOpsPayListPage(opts: {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     // Stale cache / wrong Calculate schema → fall back to IBN_AccountNumber
-    if (ibn === "calc" && /Invalid column name ['"]IBN['"]/i.test(msg)) {
+    if (
+      ibn === "calc" &&
+      /Invalid column name ['"]?(IBN|ShebaNumber)['"]?/i.test(msg)
+    ) {
       cachedIbnSource = "ibn";
       ibn = "ibn";
       rs = await run(ibn);
@@ -240,8 +299,11 @@ export async function countMostamariOpsPayList(
   const preferDraft = payResolved.includes("_Draft");
   const list: ListSource = preferDraft ? "dbo" : await resolveListSource();
   const ibn = await resolveIbnSource();
-  const scopePred = ibnScopeSql(ibnScope);
-  const pool = await getReadPool();
+  const scopePred = ibnScopeSql(ibnScope, ibn);
+  const pool =
+    isItList(list) && targetAllowsWrites()
+      ? await getWritePool()
+      : await getReadPool();
   const req = pool.request();
   req.timeout = 120_000;
   req.input("id", sql.Int, trId);

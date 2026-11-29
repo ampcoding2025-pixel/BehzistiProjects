@@ -8,6 +8,7 @@ import {
   labApproveMostamari,
   labCalculateMostamari,
   labCreateMostamariTransaction,
+  mostamariApproveProgress,
   mostamariCalcProgress,
   mostamariIbnDuplicates,
   mostamariMissingIbn,
@@ -96,6 +97,11 @@ export async function GET(req: Request) {
       return NextResponse.json({ ...data, ...meta(), ok: true });
     }
 
+    if (trId > 0 && action === "approve-progress") {
+      const data = await mostamariApproveProgress(trId);
+      return NextResponse.json({ ...data, ...meta(), ok: true });
+    }
+
     if (trId > 0 && action === "compare") {
       const data = await compareMostamariCalculation(trId);
       return NextResponse.json({ ...data, ...meta(), ok: true });
@@ -129,9 +135,11 @@ export async function GET(req: Request) {
     }
 
     if (trId > 0 && action === "missing-ibn") {
+      const typeRaw = (url.searchParams.get("typeId") || "").trim();
       const data = await mostamariMissingIbn(
         trId,
         Number(url.searchParams.get("limit") || 40),
+        (typeRaw || null) as MostamariTypeId | null,
       );
       return NextResponse.json({ ...data, ...meta(), ok: true });
     }

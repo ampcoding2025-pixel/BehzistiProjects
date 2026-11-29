@@ -53,79 +53,50 @@ export const MOSTAMARI_STEP_CATALOG: Record<MostamariStepId, MostamariStepDef> =
     id: "sayahMatch",
     label: "تطبیق شبا",
     labelEn: "Sayah Sheba match",
-    hintFa:
-      "قبل از محاسبه، تطبیق شبا و کد ملی در سامانه سیاح (بانک مرکزی) تا از عدم تطابق جلوگیری شود.",
-    hintEn:
-      "CBI Sayah Sheba↔NID match via NIX before Calculate — catch mismatches early.",
   },
   calculate: {
     id: "calculate",
     label: "محاسبه",
     labelEn: "Calculate",
-    hintFa:
-      "با PAYDISK_CALC_DRAFT: نتیجه در جدول پیش‌نویس ذخیره می‌شود؛ ارتقا به Payed* فقط در تایید.",
   },
   report: {
     id: "report",
     label: "پیش‌نویس گزارش مبلغ",
     labelEn: "Draft money report",
-    hintFa:
-      "برای مستمری سازمان: یک ردیف به ازای هر مبلغ + برچسب بعد خانوار (سریع؛ فیلتر زنده اختیاری).",
-    hintEn:
-      "Base pension: one row per Money + family label (fast; optional IsDead=0).",
   },
   ibn: {
     id: "ibn",
     label: "شبا تکراری",
     labelEn: "IBN duplicates",
     optional: true,
-    hintFa: "بررسی حساب تکراری در IBN_AccountNumber قبل از لیست پرستاری/امداد.",
-    hintEn:
-      "Ops: check IBN_AccountNumber duplicates before nursing/emdad pay lists (double-pay risk).",
   },
   payList: {
     id: "payList",
     label: "لیست پرداخت",
     labelEn: "Pay list",
-    hintFa:
-      "تهیه لیست مستمری‌بگیران — ستون‌های سند عملیات (NIDMadadjo، sheba، Marhale، …).",
-    hintEn:
-      "Ops pensioner list SELECT aliases (NIDMadadjo, sheba, Marhale, …).",
   },
   pairSync: {
     id: "pairSync",
     label: "هم‌ترازی",
     labelEn: "Pair sync",
     optional: true,
-    hintFa: "مقایسه مستمری ↔ افزایش؛ حذف تفاوت‌ها دستی و پس از ساعت کاری.",
-    hintEn:
-      "Compare base ↔ hadafmandi PersonIds. Diff DELETE stays manual/lab after hours.",
   },
   bankPrep: {
     id: "bankPrep",
     label: "دیسکت بانک",
     labelEn: "Bank disk prep",
     optional: true,
-    hintFa: "فاقد شبا + فایل‌های ۱۰۰هزارتایی (خروجی آفلاین).",
-    hintEn:
-      "Null-IBN quarantine + 100k Excel chunks (export still offline). Skip if merged amounts / no disk.",
   },
   approve: {
     id: "approve",
     label: "تایید",
     labelEn: "Approve",
-    hintFa:
-      "ارتقا پیش‌نویس به PayedContinusPayment + ثبت Ky و Year=YYYYMM و دیسکت بانک. کنسل: Ky=CANCELLED و پاک‌سازی پیش‌نویس.",
-    hintEn:
-      "Promote draft → live Payed*, then Ky/Year/diskette. Cancel → Ky=CANCELLED + clear draft.",
   },
   postPay: {
     id: "postPay",
     label: "پس از پرداخت",
     labelEn: "Post-pay",
     optional: true,
-    hintFa: "برگشتی‌ها و یادآوری به‌روزرسانی سالانه مبالغ.",
-    hintEn: "Returns (برگشتی) as negative Money; annual amount updates are yearly ops.",
   },
 };
 
@@ -160,8 +131,8 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "payList",
       "pairSync",
-      "bankPrep",
       "approve",
+      "bankPrep",
       "postPay",
     ],
     note: "مستمری پایه؛ در صورت نیاز با افزایش هم‌تراز شود.",
@@ -198,8 +169,8 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "bankPrep",
       "approve",
+      "bankPrep",
       "postPay",
     ],
     note: "همان مسیر تعریف؛ قبل از لیست، شباهای تکراری را بررسی کنید.",
@@ -218,8 +189,8 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "bankPrep",
       "approve",
+      "bankPrep",
       "postPay",
     ],
     note: "همان مسیر تعریف؛ قبل از لیست، شباهای تکراری را بررسی کنید.",
@@ -238,8 +209,8 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "bankPrep",
       "approve",
+      "bankPrep",
       "postPay",
     ],
     note: "همان مسیر تعریف؛ شبا تکراری و به‌روزرسانی شبای مددجویان جدید.",

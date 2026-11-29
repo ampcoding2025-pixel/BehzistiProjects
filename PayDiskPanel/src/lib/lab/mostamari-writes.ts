@@ -29,6 +29,10 @@ import {
   type MostamariTypeId,
 } from "@/lib/mostamari/types";
 import { assertSqlProc, type AllowedSqlProc } from "@/lib/worker/whitelist";
+import {
+  findAllowlistEntry,
+  normalizeLoginId,
+} from "@/lib/auth/users";
 
 function requireLab() {
   if (!targetAllowsWrites()) {
@@ -46,17 +50,38 @@ function clampPageSize(pageSize: number, fallback = 10) {
 }
 
 async function resolveRegistrarUserId(username: string | null | undefined) {
-  const uid = (username || "").trim();
-  if (!uid) return null;
+  const raw = normalizeLoginId(username || "");
+  if (!raw) return null;
+  const entry = findAllowlistEntry(raw);
+  // Prefer explicit HQ mapping, then panel login, then common set/setad variants.
+  const candidates = Array.from(
+    new Set(
+      [
+        entry?.hqUserId,
+        raw,
+        raw.startsWith("setad") ? raw.replace(/^setad/i, "set") : null,
+        raw.startsWith("set") && !raw.startsWith("setad")
+          ? `setad${raw.slice(3)}`
+          : null,
+        raw.replace(/^setad/i, "").replace(/^set/i, ""),
+      ]
+        .filter(Boolean)
+        .map((s) => String(s).trim())
+        .filter(Boolean),
+    ),
+  );
   const pool = await getReadPool();
-  const req = pool.request();
-  req.input("uid", sql.NVarChar, uid);
-  const rs = await req.query(`
-    SELECT TOP 1 ID FROM dbo.[User]
-    WHERE LOWER(LTRIM(RTRIM(UserID))) = LOWER(@uid)
-  `);
-  const id = Number(rs.recordset[0]?.ID);
-  return Number.isFinite(id) && id > 0 ? id : null;
+  for (const uid of candidates) {
+    const req = pool.request();
+    req.input("uid", sql.NVarChar, uid);
+    const rs = await req.query(`
+      SELECT TOP 1 ID FROM dbo.[User]
+      WHERE LOWER(LTRIM(RTRIM(UserID))) = LOWER(@uid)
+    `);
+    const id = Number(rs.recordset[0]?.ID);
+    if (Number.isFinite(id) && id > 0) return id;
+  }
+  return null;
 }
 
 /**
@@ -291,8 +316,8 @@ export async function labDryRunMostamariCalc(
     ms,
     rowsAffected: 0,
     message: match
-      ? `محاسبه (بدون نوشتن): نتیجهٔ امروز با live #${trId} یکی است — ردیف ${fmt(wouldCnt)}. Draft نوشته نشد.`
-      : `محاسبه (بدون نوشتن): امروز ${fmt(wouldCnt)} ردیف / مبلغ ${fmt(wouldSum)} — live فعلی ${fmt(liveCnt)} / ${fmt(liveSum)}. Draft نوشته نشد چون live از قبل پر است.`,
+      ? `محاسبه انجام شد: ${fmt(wouldCnt)} ردیف (با نتیجهٔ فعلی یکسان است).`
+      : `محاسبه انجام شد: ${fmt(wouldCnt)} ردیف / مبلغ ${fmt(wouldSum)} — نتیجهٔ فعلی ${fmt(liveCnt)} ردیف / ${fmt(liveSum)}.`,
   };
 }
 
@@ -304,6 +329,15 @@ export async function labCalculateMostamari(trId: number, typeId: MostamariTypeI
   // Live already written → allow calculate as dry-run only (no Draft INSERT).
   if (isCalcDraftEnabled() && (await mostamariLiveHasRows(trId))) {
     return labDryRunMostamariCalc(trId, typeId);
+  }
+  // Draft mode: clear this TrId's draft rows before calc so insert is clean
+  // (TransactionId in draft = registered PayedTransaction.Id, not a new sequence).
+  if (isCalcDraftEnabled()) {
+    try {
+      await labExecProc("ClearMostamariDraft", { trId });
+    } catch {
+      /* empty / missing SP — Calculate*_Draft also deletes by TrId */
+    }
   }
   const proc = draftProcName(type.proc) as AllowedSqlProc;
   const exec = await labExecProc(proc, { trId });
@@ -794,37 +828,107 @@ export async function mostamariPairDiff(
 }
 
 /**
- * Sample rows missing Sheba (bank disk prep).
- * Fast path: equality join on AccountNumber (uses IX) + NOT EXISTS — no LTRIM on both sides.
+ * Sample rows missing Sheba vs dbo.IBN_AccountNumber_Calculate (ShebaNumber).
+ * - After calc: draft/live PayedContinusPayment for @trId
+ * - Before calc (Sayah step): ContinusPayment for the type’s supply list
  */
-export async function mostamariMissingIbn(trId: number, limit = 40) {
+export async function mostamariMissingIbn(
+  trId: number,
+  limit = 40,
+  typeId?: MostamariTypeId | null,
+) {
   if (!Number.isFinite(trId) || trId <= 0) throw new Error("TransactionId invalid");
   const top = Math.min(100, Math.max(5, limit));
   const pool = await getReadPool();
-  const payTable = await resolveMostamariPayTable(trId);
+  const hasPay =
+    (await mostamariLiveHasRows(trId)) || (await mostamariDraftHasRows(trId));
+
+  /** Missing / empty ShebaNumber on Calculate (or no Calculate row). */
+  const shebaMissingOnJoin = `
+    (
+      i.AccountNumber IS NULL
+      OR i.ShebaNumber IS NULL
+      OR LTRIM(RTRIM(i.ShebaNumber)) = N''
+      OR LOWER(LTRIM(RTRIM(i.ShebaNumber))) = N'null'
+    )
+  `;
+
   const req = pool.request();
-  req.timeout = 45_000;
+  req.timeout = 90_000;
   req.input("id", sql.Int, trId);
-  const rs = await req.query(`
-    SELECT TOP (${top})
-      p.Id, p.PersonId, p.AccountNumber, p.Money, Person.NID,
-      Person.FirstName, Person.LastName, Center.CenterTitle, Province.ProvinceTitle
-    FROM ${payTable} AS p WITH (NOLOCK)
-    INNER JOIN dbo.Person WITH (NOLOCK) ON p.PersonId = Person.ID
-    INNER JOIN dbo.Center WITH (NOLOCK) ON p.CenterRegistrarId = Center.CenterId
-    INNER JOIN dbo.City WITH (NOLOCK) ON Center.CityID = City.CityId
-    INNER JOIN dbo.Province WITH (NOLOCK) ON City.ProvinceId = Province.ProvinceId
-    WHERE p.TransactionId = @id
-      AND NOT EXISTS (
-        SELECT 1
-        FROM dbo.IBN_AccountNumber AS i WITH (NOLOCK)
-        WHERE i.AccountNumber = p.AccountNumber
-          AND i.IBN IS NOT NULL
-          AND i.IBN <> N''
-          AND i.IBN <> N'null'
+
+  let source: "pay" | "continus" = "pay";
+  let rs;
+
+  if (hasPay) {
+    const payTable = await resolveMostamariPayTable(trId);
+    rs = await req.query(`
+      SELECT TOP (${top})
+        p.PersonId,
+        Person.NID AS NIDMadadjo,
+        LTRIM(RTRIM(cp.ReceiverNID)) AS ReceiverNID,
+        p.AccountNumber,
+        p.Money,
+        Person.FirstName,
+        Person.LastName,
+        Center.CenterTitle,
+        Province.ProvinceTitle
+      FROM ${payTable} AS p WITH (NOLOCK)
+      INNER JOIN dbo.Person WITH (NOLOCK) ON p.PersonId = Person.ID
+      LEFT JOIN dbo.ContinusPayment AS cp WITH (NOLOCK)
+        ON cp.PersonId = p.PersonId
+       AND cp.ContinusPaymentSupplyLocationId = p.SupplyLocationId
+      INNER JOIN dbo.Center WITH (NOLOCK) ON p.CenterRegistrarId = Center.CenterId
+      INNER JOIN dbo.City WITH (NOLOCK) ON Center.CityID = City.CityId
+      INNER JOIN dbo.Province WITH (NOLOCK) ON City.ProvinceId = Province.ProvinceId
+      LEFT JOIN dbo.IBN_AccountNumber_Calculate AS i WITH (NOLOCK)
+        ON LTRIM(RTRIM(i.AccountNumber)) = LTRIM(RTRIM(p.AccountNumber))
+      WHERE p.TransactionId = @id
+        AND ${shebaMissingOnJoin}
+      ORDER BY p.Id DESC
+    `);
+  } else {
+    source = "continus";
+    let resolvedType = typeId || null;
+    if (!resolvedType) {
+      const gate = await getMostamariTransaction(trId, { countRows: false });
+      resolvedType = (gate.header.typeId as MostamariTypeId | null) || "mst-base";
+    }
+    const supply = mostamariSupplySql(resolvedType);
+    // Cap scan: recent ContinusPayment rows for this supply, then filter missing sheba.
+    rs = await req.query(`
+      ;WITH cand AS (
+        SELECT TOP (2500)
+          cp.PersonId,
+          cp.ReceiverNID,
+          cp.AccountNumber,
+          cp.Money,
+          cp.ContinusPaymentId
+        FROM dbo.ContinusPayment AS cp WITH (NOLOCK)
+        WHERE cp.ContinusPaymentSupplyLocationId IN ${supply}
+          AND cp.AccountNumber IS NOT NULL
+          AND LTRIM(RTRIM(cp.AccountNumber)) <> N''
+        ORDER BY cp.ContinusPaymentId DESC
       )
-    ORDER BY p.Id DESC
-  `);
+      SELECT TOP (${top})
+        cand.PersonId,
+        Person.NID AS NIDMadadjo,
+        LTRIM(RTRIM(cand.ReceiverNID)) AS ReceiverNID,
+        cand.AccountNumber,
+        cand.Money,
+        Person.FirstName,
+        Person.LastName,
+        CAST(NULL AS nvarchar(200)) AS CenterTitle,
+        CAST(NULL AS nvarchar(200)) AS ProvinceTitle
+      FROM cand
+      INNER JOIN dbo.Person WITH (NOLOCK) ON cand.PersonId = Person.ID
+      LEFT JOIN dbo.IBN_AccountNumber_Calculate AS i WITH (NOLOCK)
+        ON LTRIM(RTRIM(i.AccountNumber)) = LTRIM(RTRIM(cand.AccountNumber))
+      WHERE ${shebaMissingOnJoin}
+      ORDER BY cand.ContinusPaymentId DESC
+    `);
+  }
+
   const rows = rs.recordset as Record<string, unknown>[];
   return {
     ok: true as const,
@@ -832,10 +936,16 @@ export async function mostamariMissingIbn(trId: number, limit = 40) {
     rows,
     totalSample: rows.length,
     columns: rows[0] ? Object.keys(rows[0]) : [],
+    ibnTable: "dbo.IBN_AccountNumber_Calculate",
+    source,
     message:
       rows.length > 0
-        ? `${rows.length.toLocaleString("fa-IR")} ردیف فاقد شبا در نمونه`
-        : "در این نمونه فاقد شبا نیست",
+        ? `${rows.length.toLocaleString("fa-IR")} ردیف فاقد شبا (IBN_AccountNumber_Calculate)${
+            source === "continus" ? " — قبل از محاسبه از ContinusPayment" : ""
+          }`
+        : source === "continus"
+          ? "در نمونهٔ ContinusPayment فاقد شبا نیست (IBN_AccountNumber_Calculate)"
+          : "در این نمونه فاقد شبا نیست (IBN_AccountNumber_Calculate)",
     chunkNote: null,
   };
 }
@@ -913,6 +1023,158 @@ export async function labExportMostamariBank(trId: number, fileName?: string) {
  * SET Ky, Year (YYYYMM), AcceptorUserId, AcceptanceDateTime
  * Cancelled: only Ky=CANCELLED.
  */
+const promoteInflight = new Set<number>();
+
+async function markMostamariPromoteRunning(trId: number) {
+  const pool = await getWritePool();
+  const req = pool.request();
+  req.timeout = 15_000;
+  req.input("id", sql.Int, trId);
+  await req.query(`
+    UPDATE dbo.PayedTransaction
+    SET Description = N'در حال ارتقا پیش‌نویس… ' + CONVERT(nvarchar(30), GETDATE(), 120)
+    WHERE Id = @id
+  `);
+}
+
+async function applyMostamariKyYear(opts: {
+  trId: number;
+  ky: string;
+  yearMonth: string;
+  username?: string | null;
+}) {
+  const registrarId = await resolveRegistrarUserId(opts.username);
+  const pool = await getWritePool();
+  const req = pool.request();
+  req.timeout = 30_000;
+  req.input("id", sql.Int, opts.trId);
+  req.input("ky", sql.NVarChar, opts.ky);
+  req.input("year", sql.NVarChar, opts.yearMonth);
+  req.input("acceptor", sql.Int, registrarId);
+  await req.query(`
+    UPDATE dbo.PayedTransaction
+    SET Ky = @ky,
+        Year = @year,
+        AcceptorUserId = ISNULL(@acceptor, UserRegistrarId),
+        AcceptanceDateTime = ISNULL(RegistrationDate, GETDATE())
+    WHERE Id = @id
+  `);
+}
+
+/**
+ * Heavy promote (~1.5M INSERT) runs in background so the HTTP approve
+ * returns in seconds. UI polls approve-progress until Ky is set.
+ */
+function scheduleMostamariPromoteAndKy(opts: {
+  trId: number;
+  ky: string;
+  yearMonth: string;
+  username?: string | null;
+}) {
+  const trId = opts.trId;
+  if (promoteInflight.has(trId)) return;
+  promoteInflight.add(trId);
+  setImmediate(() => {
+    void (async () => {
+      const started = Date.now();
+      try {
+        await labExecProc("PromoteMostamariDraft", {
+          trId,
+          syncIt: false,
+        });
+        await applyMostamariKyYear(opts);
+        scheduleMostamariItReceiverNidNewSync(trId);
+        console.info(
+          `[promote bg] trId=${trId} OK ms=${Date.now() - started}`,
+        );
+      } catch (err) {
+        console.error(
+          `[promote bg] trId=${trId} FAILED after ${Date.now() - started}ms`,
+          err instanceof Error ? err.message : err,
+        );
+        try {
+          const pool = await getWritePool();
+          const req = pool.request();
+          req.timeout = 15_000;
+          req.input("id", sql.Int, trId);
+          req.input(
+            "msg",
+            sql.NVarChar(450),
+            `خطا در ارتقا پیش‌نویس: ${err instanceof Error ? err.message : String(err)}`.slice(
+              0,
+              400,
+            ),
+          );
+          await req.query(`
+            UPDATE dbo.PayedTransaction
+            SET Description = @msg
+            WHERE Id = @id
+          `);
+        } catch {
+          /* best-effort */
+        }
+      } finally {
+        promoteInflight.delete(trId);
+      }
+    })();
+  });
+}
+
+/** Poll while background promote runs — Description / Ky / live presence only (no COUNT). */
+export async function mostamariApproveProgress(trId: number) {
+  if (!Number.isFinite(trId) || trId <= 0) throw new Error("TransactionId نامعتبر");
+  const pool = await getReadPool();
+  const req = pool.request();
+  req.timeout = 8_000;
+  req.input("id", sql.Int, trId);
+  const rs = await req.query(`
+    SELECT
+      t.Ky,
+      t.Year,
+      t.Description,
+      t.AcceptanceDateTime,
+      CASE WHEN EXISTS (
+        SELECT 1 FROM dbo.PayedContinusPayment WITH (NOLOCK)
+        WHERE TransactionId = @id
+      ) THEN 1 ELSE 0 END AS hasLive
+    FROM dbo.PayedTransaction AS t WITH (NOLOCK)
+    WHERE t.Id = @id
+  `);
+  const row = rs.recordset[0];
+  if (!row) throw new Error("تراکنش یافت نشد");
+  const desc = String(row.Description || "");
+  const ky = row.Ky != null ? String(row.Ky) : null;
+  const approved = !!(
+    (ky && ky !== "CANCELLED" && row.Year) ||
+    row.AcceptanceDateTime
+  );
+  const failed = /خطا در ارتقا/.test(desc);
+  const donePromote =
+    /تایید\/ارتقا پیش‌نویس\s*=/.test(desc) || Number(row.hasLive) === 1;
+  const promoting =
+    !approved &&
+    !failed &&
+    (promoteInflight.has(trId) || /در حال ارتقا/.test(desc));
+  const m = desc.match(/ارتقا پیش‌نویس\s*=\s*([\d\s]+)/);
+  const promotedRows =
+    m && m[1] ? Number(String(m[1]).replace(/\s/g, "")) : null;
+  return {
+    ok: true as const,
+    trId,
+    approved,
+    promoting,
+    failed,
+    donePromote,
+    hasLive: Number(row.hasLive) === 1,
+    ky,
+    yearMonth: row.Year != null ? String(row.Year) : null,
+    promotedRows:
+      promotedRows != null && Number.isFinite(promotedRows) ? promotedRows : null,
+    description: desc || null,
+    inflight: promoteInflight.has(trId),
+  };
+}
+
 export async function labApproveMostamari(opts: {
   trId: number;
   typeId: MostamariTypeId | "cancelled";
@@ -934,7 +1196,6 @@ export async function labApproveMostamari(opts: {
   }
 
   let existingBankFile: string | null = null;
-  let promoted = false;
   const started = Date.now();
   if (!cancelled) {
     const gate = await getMostamariTransaction(trId, { countRows: false });
@@ -942,17 +1203,70 @@ export async function labApproveMostamari(opts: {
       throw new Error("Cannot approve — no pay rows (draft or live) for this TrId");
     }
     existingBankFile = gate.header.FileName || null;
+
+    // Already approved — idempotent.
+    if (gate.header.approved) {
+      return {
+        ok: true as const,
+        action: "approve" as const,
+        trId,
+        ky: gate.header.Ky || type!.ky,
+        yearMonth: gate.header.Year || yearMonth,
+        fileName: existingBankFile,
+        bankVia: existingBankFile ? ("reuse" as const) : null,
+        promoted: false,
+        promoting: false as const,
+        itSync: "skip" as const,
+        ms: Date.now() - started,
+        message: `قبلا تایید شده — Ky=${gate.header.Ky || type!.ky}`,
+        bankWarning: null as string | null,
+      };
+    }
+
     // Promote only when draft exists and live is still empty (first approve).
-    // If live already has rows, skip DELETE+INSERT (~1.5M) — just set Ky below.
-    // SyncIt=0: IT sync is the other big cost; bank diskette stays on bankPrep.
+    // Heavy INSERT runs in background so the HTTP call returns quickly.
     if (isCalcDraftEnabled() && (await mostamariDraftHasRows(trId))) {
       const liveAlready = await mostamariLiveHasRows(trId);
       if (!liveAlready) {
-        await labExecProc("PromoteMostamariDraft", {
+        if (promoteInflight.has(trId)) {
+          return {
+            ok: true as const,
+            action: "approve" as const,
+            trId,
+            ky: type!.ky,
+            yearMonth,
+            fileName: existingBankFile,
+            bankVia: existingBankFile ? ("reuse" as const) : null,
+            promoted: false,
+            promoting: true as const,
+            itSync: "pending" as const,
+            ms: Date.now() - started,
+            message: `ارتقا پیش‌نویس #${trId} از قبل در حال اجراست — منتظر بمانید`,
+            bankWarning: null as string | null,
+          };
+        }
+        await markMostamariPromoteRunning(trId);
+        scheduleMostamariPromoteAndKy({
           trId,
-          syncIt: false,
+          ky: type!.ky,
+          yearMonth,
+          username: opts.username,
         });
-        promoted = true;
+        return {
+          ok: true as const,
+          action: "approve" as const,
+          trId,
+          ky: type!.ky,
+          yearMonth,
+          fileName: existingBankFile,
+          bankVia: existingBankFile ? ("reuse" as const) : null,
+          promoted: false,
+          promoting: true as const,
+          itSync: "pending" as const,
+          ms: Date.now() - started,
+          message: `ارتقا پیش‌نویس (~۱٫۶ میلیون ردیف) در پس‌زمینه شروع شد — پیشرفت را ببینید`,
+          bankWarning: null as string | null,
+        };
       }
     }
   } else if (isCalcDraftEnabled()) {
@@ -987,38 +1301,138 @@ export async function labApproveMostamari(opts: {
     };
   }
 
-  const registrarId = await resolveRegistrarUserId(opts.username);
-  req.input("ky", sql.NVarChar, type!.ky);
-  req.input("year", sql.NVarChar, yearMonth);
-  req.input("acceptor", sql.Int, registrarId);
-  await req.query(`
-    UPDATE dbo.PayedTransaction
-    SET Ky = @ky,
-        Year = @year,
-        AcceptorUserId = ISNULL(@acceptor, UserRegistrarId),
-        AcceptanceDateTime = ISNULL(RegistrationDate, GETDATE())
-    WHERE Id = @id
-  `);
+  // Live already present (or draft off) — Ky/Year only (seconds).
+  await applyMostamariKyYear({
+    trId,
+    ky: type!.ky,
+    yearMonth,
+    username: opts.username,
+  });
 
-  // Never rebuild bank diskette here — use bankPrep step (or existing FileName).
-  const bankFileName: string | null = existingBankFile;
-  const bankWarning: string | null = existingBankFile
-    ? null
-    : "دیسکت بانک در تایید ساخته نشد — از مرحله «تهیه دیسکت بانک» استفاده کنید.";
+  scheduleMostamariItReceiverNidNewSync(trId);
 
+  // Diskette is downloaded to the operator’s PC on the bank-prep step — never written to Armaghan UNC here.
   return {
     ok: true as const,
     action: "approve" as const,
     trId,
     ky: type!.ky,
     yearMonth,
-    fileName: bankFileName,
-    bankVia: bankFileName ? ("reuse" as const) : null,
-    promoted,
+    fileName: existingBankFile,
+    bankVia: existingBankFile ? ("reuse" as const) : null,
+    promoted: false,
+    promoting: false as const,
+    itSync: "background" as const,
     ms: Date.now() - started,
-    message: bankFileName
-      ? `تایید شد — Ky=${type!.ky} · Year=${yearMonth} · دیسکت=${bankFileName}${promoted ? " · ارتقا پیش‌نویس" : ""}`
-      : `تایید شد — Ky=${type!.ky} · Year=${yearMonth}${promoted ? " · ارتقا پیش‌نویس" : ""}`,
-    bankWarning,
+    message: `تایید شد — Ky=${type!.ky} · Year=${yearMonth}`,
+    bankWarning: null as string | null,
   };
+}
+
+/** Same supply filter the old Calculate / Promote IT sync used. */
+const IT_RECEIVER_SUPPLY_IDS = [
+  1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+  26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 38,
+];
+
+const itSyncInflight = new Set<number>();
+
+function isItSyncBackgroundEnabled() {
+  const v = (process.env.PAYDISK_IT_SYNC_BACKGROUND || "true").trim().toLowerCase();
+  return v !== "false" && v !== "0" && v !== "off" && v !== "no";
+}
+
+/**
+ * Prefer IT.dbo.tbl_PayedContinusPayment_ReceiverNID_New (confirmed on 155).
+ * Falls back to the legacy table if _New is missing.
+ */
+export async function syncMostamariItReceiverNidNew(trId: number) {
+  if (!Number.isFinite(trId) || trId <= 0) return { ok: false as const, rows: 0 };
+  const pool = await getWritePool();
+  const probe = pool.request();
+  probe.timeout = 30_000;
+  const exists = await probe.query(`
+    SELECT
+      CASE WHEN OBJECT_ID(N'IT.dbo.tbl_PayedContinusPayment_ReceiverNID_New', N'U') IS NOT NULL
+        THEN 1 ELSE 0 END AS has_new,
+      CASE WHEN OBJECT_ID(N'IT.dbo.tbl_PayedContinusPayment_ReceiverNID', N'U') IS NOT NULL
+        THEN 1 ELSE 0 END AS has_old
+  `);
+  const hasNew = Number(exists.recordset[0]?.has_new) === 1;
+  const hasOld = Number(exists.recordset[0]?.has_old) === 1;
+  if (!hasNew && !hasOld) {
+    return { ok: false as const, rows: 0, table: null as string | null };
+  }
+  const table = hasNew
+    ? "IT.dbo.tbl_PayedContinusPayment_ReceiverNID_New"
+    : "IT.dbo.tbl_PayedContinusPayment_ReceiverNID";
+
+  const req = pool.request();
+  req.timeout = 30 * 60 * 1000;
+  req.input("trId", sql.BigInt, trId);
+  // Dynamic table name is constrained to the two known literals above.
+  const result = await req.query(`
+    DECLARE @itSupply TABLE (SupplyLocationId bigint PRIMARY KEY);
+    INSERT INTO @itSupply (SupplyLocationId) VALUES
+      ${IT_RECEIVER_SUPPLY_IDS.map((id) => `(${id})`).join(",")};
+
+    DELETE FROM ${table} WHERE TransactionId = @trId;
+
+    INSERT INTO ${table} (
+      Id, PersonId, FamilyCount, SupplyLocationId, BankId, AccountNumber, Money,
+      TransactionId, Date, CenterRegistrarId, ContinusPaymentId, EndDate,
+      AcceptorUserId, IsActive, RegistrationReasonId, IntroducerId, ReceiverNID,
+      ReceiverTitle, StartDate, RegistrarUserId, RegistrationDate
+    )
+    SELECT
+      PCP.Id, PCP.PersonId, PCP.FamilyCount, PCP.SupplyLocationId, PCP.BankId,
+      PCP.AccountNumber, PCP.Money, PCP.TransactionId, PCP.Date, PCP.CenterRegistrarId,
+      CP.ContinusPaymentId, CP.EndDate, CP.AcceptorUserId, CP.IsActive,
+      CP.RegistrationReasonId, CP.IntroducerId,
+      /* ReceiverNID = صاحب حساب; fall back to Person.NID (CID) only when empty */
+      COALESCE(NULLIF(LTRIM(RTRIM(CP.ReceiverNID)), N''), CAST(P.NID AS char(10))),
+      COALESCE(
+        NULLIF(LTRIM(RTRIM(CP.ReceiverTitle)), N''),
+        LEFT(LTRIM(RTRIM(ISNULL(P.FirstName, N'') + N' ' + ISNULL(P.LastName, N''))), 50)
+      ),
+      CP.StartDate, CP.RegistrarUserId, CP.RegistrationDate
+    FROM dbo.PayedContinusPayment AS PCP WITH (NOLOCK)
+    INNER JOIN dbo.ContinusPayment AS CP WITH (NOLOCK)
+      ON CP.PersonId = PCP.PersonId
+     AND CP.ContinusPaymentSupplyLocationId = PCP.SupplyLocationId
+    INNER JOIN dbo.Person AS P WITH (NOLOCK) ON P.ID = PCP.PersonId
+    INNER JOIN @itSupply AS S ON S.SupplyLocationId = PCP.SupplyLocationId
+    WHERE PCP.TransactionId = @trId;
+
+    SELECT @@ROWCOUNT AS rows_inserted;
+  `);
+  const rows = Number(result.recordset?.[0]?.rows_inserted || 0);
+  return { ok: true as const, rows, table };
+}
+
+/** Non-blocking IT sync after approve — does not delay the HTTP response. */
+export function scheduleMostamariItReceiverNidNewSync(trId: number) {
+  if (!isItSyncBackgroundEnabled()) return;
+  if (!Number.isFinite(trId) || trId <= 0) return;
+  if (itSyncInflight.has(trId)) return;
+  itSyncInflight.add(trId);
+  // Detach from the request turn so Next/Node can flush the HTTP response first.
+  setImmediate(() => {
+    void (async () => {
+      const started = Date.now();
+      try {
+        const result = await syncMostamariItReceiverNidNew(trId);
+        console.info(
+          `[IT sync bg] trId=${trId} table=${result.table || "none"} rows=${result.rows} ms=${Date.now() - started}`,
+        );
+      } catch (err) {
+        console.error(
+          `[IT sync bg] trId=${trId} FAILED after ${Date.now() - started}ms`,
+          err instanceof Error ? err.message : err,
+        );
+      } finally {
+        itSyncInflight.delete(trId);
+      }
+    })();
+  });
 }

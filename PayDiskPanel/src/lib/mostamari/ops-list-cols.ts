@@ -38,7 +38,7 @@ export const MOSTAMARI_OPS_LIST_COL_FA: Record<MostamariOpsListCol, string> = {
   CenterTitle: "مرکز",
   AccountNumber: "شماره حساب",
   sheba: "شبا",
-  NIDSahebHesab: "کد ملی صاحب حساب",
+  NIDSahebHesab: "کد ملی صاحب حساب (ReceiverNID)",
   Money: "مبلغ",
   Marhale: "مرحله",
   mobile: "موبایل",

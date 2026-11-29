@@ -1,5 +1,8 @@
 import { getSessionUser, unauthorized } from "@/lib/auth/http";
 import {
+  countMostamariExportRows,
+  estimateMostamariExportBytes,
+  formatExportSizeFa,
   iterateMostamariPayListExport,
   mostamariExportFilename,
   mostamariExportMime,
@@ -31,6 +34,27 @@ export async function GET(req: Request) {
       status: 400,
       headers: { "Content-Type": "application/json" },
     });
+  }
+
+  // Fast size probe for the UI (no file body).
+  if (url.searchParams.get("estimate") === "1") {
+    try {
+      const rows = await countMostamariExportRows(trId, ibnScope);
+      const bytes = estimateMostamariExportBytes(rows, format);
+      return Response.json({
+        ok: true,
+        trId,
+        format,
+        ibnScope,
+        rows,
+        estBytes: bytes,
+        estSizeFa: formatExportSizeFa(bytes),
+        message: `${rows.toLocaleString("fa-IR")} ردیف · حدود ${formatExportSizeFa(bytes)}`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return Response.json({ ok: false, message: msg }, { status: 500 });
+    }
   }
 
   const filename = mostamariExportFilename(trId, format, ibnScope);

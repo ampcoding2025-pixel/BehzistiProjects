@@ -28,6 +28,16 @@ export function labWritesEnabled() {
   return targetAllowsWrites();
 }
 
+/**
+ * When false, approve must not write Armaghan diskette / UNC and must not
+ * surface «دیسکت بانک روی مسیر ارمغان نوشته نشد» after successful approve.
+ * Default true so existing ops keep writing when unset.
+ */
+export function isArmaghanWriteEnabled() {
+  const v = (process.env.PAYDISK_ARMAGHAN_WRITE || "true").trim().toLowerCase();
+  return v !== "false" && v !== "0" && v !== "off" && v !== "no";
+}
+
 export type LabAction =
   | "calculate_yarane"
   | "mark_list"
@@ -78,6 +88,15 @@ export async function labCalculateYarane(trId: number, supplyLocationId: number)
       supplyCount,
       message: `محاسبه (بدون نوشتن): live از قبل ${payedRows.toLocaleString("fa-IR")} ردیف دارد — Draft نوشته نشد.`,
     };
+  }
+
+  // Draft mode: clear this TrId's yarane draft before calc (SP also deletes by TrId).
+  if (isCalcDraftEnabled()) {
+    try {
+      await labExecProc("ClearYaraneDraft", { trId });
+    } catch {
+      /* empty / missing SP */
+    }
   }
 
   const proc = draftProcName("CalculateMarakezYarane") as AllowedSqlProc;
@@ -137,7 +156,11 @@ export async function labExecProc(
   } else if (proc === "ListExporMarakez") {
     // Prefer labListExporMarakez(); keep worker path working with generated name
     req.input("TranId", sql.BigInt, params.trId);
-    req.input("FileName", sql.NVarChar(100), defaultLabListFile(params.trId));
+    req.input(
+      "FileName",
+      sql.NVarChar(510),
+      defaultLabListFile(params.trId).slice(0, 510),
+    );
   } else if (proc === "Export") {
     // Armaghan مستمری bank diskette — dbo.Export @name, @transactionId
     req.input("name", sql.NVarChar(100), defaultLabBankFile(params.trId));
@@ -248,6 +271,14 @@ export function defaultLabBankFile(trId: number) {
 }
 
 /** Create MakeOverTransactions row (lab) — equivalent to ارمغان «تراکنش جدید». */
+/** Clamp strings to MakeOverTransactions column max lengths (nvarchar chars). */
+function clipNvarchar(value: string | null | undefined, maxChars: number): string | null {
+  if (value == null) return null;
+  const s = String(value).trim();
+  if (!s) return null;
+  return s.length > maxChars ? s.slice(0, maxChars) : s;
+}
+
 export async function labCreateYaraneTransaction(opts: {
   title: string;
   date: string; // YYYY-MM-DD
@@ -262,11 +293,14 @@ export async function labCreateYaraneTransaction(opts: {
   supplyLocationId?: number;
 }) {
   requireLab();
-  const title = opts.title.trim();
+  // Schema: Title nvarchar(300), Description/Registrar nvarchar(100)
+  const title = clipNvarchar(opts.title, 300);
   if (!title) throw new Error("عنوان تراکنش لازم است");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(opts.date)) {
     throw new Error("تاریخ باید به صورت YYYY-MM-DD باشد");
   }
+  const description = clipNvarchar(opts.description, 100);
+  const registrar = clipNvarchar(opts.registrar || "پنل دیسکت پرداخت", 100) || "پنل دیسکت پرداخت";
 
   const pool = await getWritePool();
   const started = Date.now();
@@ -282,10 +316,10 @@ export async function labCreateYaraneTransaction(opts: {
 
   // Match Armaghan create: Key1 stays NULL (GUID appears later in list/bank flow).
   const req = pool.request();
-  req.input("title", sql.NVarChar, title);
-  req.input("date", sql.NVarChar, opts.date);
-  req.input("registrar", sql.NVarChar, opts.registrar || "پنل دیسکت پرداخت");
-  req.input("description", sql.NVarChar, opts.description || null);
+  req.input("title", sql.NVarChar(300), title);
+  req.input("date", sql.NVarChar(10), opts.date);
+  req.input("registrar", sql.NVarChar(100), registrar);
+  req.input("description", sql.NVarChar(100), description);
 
   const insertCols = [
     "Title",
@@ -634,7 +668,8 @@ export async function labListExporMarakez(trId: number, fileName?: string) {
   const req = pool.request();
   req.timeout = LAB_CALC_REQUEST_TIMEOUT_MS;
   req.input("TranId", sql.BigInt, trId);
-  req.input("FileName", sql.NVarChar(100), key2);
+  // Key2 is nvarchar(510) on MakeOverTransactions — 100 truncates GUID filenames.
+  req.input("FileName", sql.NVarChar(510), key2.slice(0, 510));
   const started = Date.now();
   try {
     await req.execute("ListExporMarakez");
@@ -694,6 +729,26 @@ export async function labApproveYarane(trId: number) {
 
   const key2 = defaultLabListFile(trId);
   const started = Date.now();
+
+  // Ops may disable Armaghan/UNC writes (PAYDISK_ARMAGHAN_WRITE=false).
+  if (!isArmaghanWriteEnabled()) {
+    await labUpdateKey2(trId, key2);
+    return {
+      ok: true as const,
+      action: "approve" as const,
+      trId,
+      key2,
+      uncPath: null,
+      downloadUrl: null,
+      method: "skipped-armaghan" as const,
+      bytes: 0,
+      payedRows: review.payedRows,
+      listMs: Date.now() - started,
+      ms: Date.now() - started,
+      message: `تایید شد — Key2=${key2} (نوشتن دیسکت ارمغان غیرفعال است)`,
+    };
+  }
+
   let uncPath = `${YARANE_DISKETTE_UNC}\\${key2}`;
   let method: "unc-node" | "list-expor-marakez" = "unc-node";
   let bytes = 0;

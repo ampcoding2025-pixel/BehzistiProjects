@@ -128,7 +128,6 @@ function NavButtons(props: {
           {props.skipLabel || "رد شدن از مرحله اختیاری"}
         </button>
       ) : null}
-      {props.children}
       {props.actionLabel && props.onAction ? (
         <button
           type="button"
@@ -154,6 +153,10 @@ function NavButtons(props: {
         >
           {props.nextLabel || "ادامه"}
         </button>
+      ) : null}
+      {/* Trailing slot — last in DOM = visual left in RTL button groups */}
+      {props.children ? (
+        <span className="ms-auto inline-flex items-center gap-2">{props.children}</span>
       ) : null}
     </div>
   );
@@ -288,6 +291,11 @@ export function MostamariWizard() {
   const [calcElapsed, setCalcElapsed] = useState(0);
   const [calcRows, setCalcRows] = useState<number | null>(null);
   const [calcRunning, setCalcRunning] = useState(false);
+  /** Approve promote (~1.5M INSERT) runs in background — poll until Ky set. */
+  const [approveRunning, setApproveRunning] = useState(false);
+  const [approvePct, setApprovePct] = useState(0);
+  const [approveElapsed, setApproveElapsed] = useState(0);
+  const [approveRows, setApproveRows] = useState<number | null>(null);
   const [ibnRows, setIbnRows] = useState<Record<string, unknown>[]>([]);
   const [listRows, setListRows] = useState<Record<string, unknown>[]>([]);
   const [listPage, setListPage] = useState(1);
@@ -301,6 +309,15 @@ export function MostamariWizard() {
   const [listLoaded, setListLoaded] = useState(false);
   const [exportFormat, setExportFormat] =
     useState<MostamariExportFormat>("csv-excel");
+  /** Diskette step: tabular formats + Armaghan fixed-width .txt */
+  const [bankExportFormat, setBankExportFormat] = useState<
+    MostamariExportFormat | "armaghan-txt"
+  >("tsv");
+  const [bankEst, setBankEst] = useState<{
+    rows: number;
+    sizeFa: string;
+  } | null>(null);
+  const [bankEstBusy, setBankEstBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -311,6 +328,7 @@ export function MostamariWizard() {
   const [pairOnlyB, setPairOnlyB] = useState<Record<string, unknown>[]>([]);
   const [pairMoney, setPairMoney] = useState<Record<string, unknown>[]>([]);
   const [missingIbn, setMissingIbn] = useState<Record<string, unknown>[]>([]);
+  const [missingIbnQueried, setMissingIbnQueried] = useState(false);
   const [skipped, setSkipped] = useState<Partial<Record<MostamariStepId, boolean>>>({});
   const [isAdmin, setIsAdmin] = useState(false);
   /** Exclusive highlight on pay-list toolbar (only one primary at a time). */
@@ -339,8 +357,6 @@ export function MostamariWizard() {
     [listTotal],
   );
 
-  const canDownloadDiskette =
-    !!trId && (payedRows > 0 || listLoaded || listTotal > 0);
   /** Existing or already-calculated transactions: title/period are read-only. */
   /** Existing txn: type/title/date are fixed after create — no edit from step 1. */
   const txnCreated = !!trId;
@@ -348,6 +364,10 @@ export function MostamariWizard() {
   /** Status/copy for rows already present — draft only if this txn’s rows are in Draft. */
   const hasDraftRows = paySource === "draft";
   const hasLiveRows = paySource === "live";
+  const canDownloadDiskette =
+    !!trId &&
+    approved &&
+    (payedRows > 0 || listLoaded || listTotal > 0 || hasLiveRows);
   /** Draft mode + live already written → calculate runs as dry-run (no Draft write). */
   const calcIsDryRunOnly = calcDraft && hasLiveRows;
   const alreadyCalculated =
@@ -356,6 +376,7 @@ export function MostamariWizard() {
   const navLocked =
     busy ||
     calcRunning ||
+    approveRunning ||
     panelBusy ||
     listLoading ||
     exportBusy ||
@@ -458,9 +479,7 @@ export function MostamariWizard() {
   const txnDoneStatus =
     trId != null ? (
       <div className="rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3 space-y-3">
-        <div className="text-sm font-semibold">
-          وضعیت فعلی تراکنش (خواندن از دیتابیس)
-        </div>
+        <div className="text-sm font-semibold">وضعیت تراکنش</div>
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
           <div className="rounded-lg border border-[var(--line)] bg-white px-2.5 py-2">
             <div className="text-[var(--ink-soft)]">محاسبه</div>
@@ -475,7 +494,7 @@ export function MostamariWizard() {
             </div>
           </div>
           <div className="rounded-lg border border-[var(--line)] bg-white px-2.5 py-2">
-            <div className="text-[var(--ink-soft)]">تایید Ky/Year</div>
+            <div className="text-[var(--ink-soft)]">تایید</div>
             <div className="font-semibold mt-0.5">
               {approved || ky || yearMonth
                 ? `${ky || "—"} / ${yearMonth || "—"}`
@@ -495,6 +514,8 @@ export function MostamariWizard() {
             </div>
           </div>
         </div>
+        {isAdmin ? (
+          <>
         <div className="flex flex-wrap gap-2 items-center">
           <button
             type="button"
@@ -505,9 +526,6 @@ export function MostamariWizard() {
             {draftCmpBusy ? <LoadingSpinner size="sm" inline /> : null}
             مقایسه پیش‌نویس ↔ درج‌شده در DB
           </button>
-          <span className="text-[11px] text-[var(--ink-soft)] leading-5 max-w-md">
-            درست پس از تایید: Draft ↔ PayedContinusPayment همین تراکنش (تعداد/مبلغ/توزیع)
-          </span>
         </div>
         <div className="flex flex-wrap gap-2 items-center border-t border-[var(--line)] pt-3">
           <button
@@ -519,9 +537,6 @@ export function MostamariWizard() {
             {compareBusy ? <LoadingSpinner size="sm" inline /> : null}
             مقایسه با سند عملیات
           </button>
-          <span className="text-[11px] text-[var(--ink-soft)]">
-            کوئری پنل ↔ سند ops (بدون نوشتن)
-          </span>
         </div>
         <div className="flex flex-wrap gap-2 items-end border-t border-[var(--line)] pt-3">
           <div className="field max-w-[9rem]">
@@ -545,11 +560,10 @@ export function MostamariWizard() {
             {assertBusy ? <LoadingSpinner size="sm" inline /> : null}
             سنجش با تراکنش نمونه
           </button>
-          <span className="text-[11px] text-[var(--ink-soft)] leading-5 max-w-md">
-            اختیاری — dry-run ContinusPayment ↔ نمونهٔ قدیمی (نه جایگزین مقایسهٔ پیش‌نویس)
-          </span>
         </div>
-        {compareOpen ? (
+          </>
+        ) : null}
+        {isAdmin && compareOpen ? (
           <div className="rounded-xl border border-[var(--line)] bg-white p-3 space-y-3 text-xs">
             {draftCmpError ? (
               <p className="text-[var(--bad)]">{draftCmpError}</p>
@@ -730,6 +744,17 @@ export function MostamariWizard() {
     }
   }
 
+  /** Start browser download immediately (streams to Downloads) — no waiting on full blob. */
+  function startBrowserDownload(url: string, fallbackName: string) {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fallbackName;
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
   function startDisketteDownload(
     format: MostamariExportFormat,
     ibnScope: MostamariExportIbnScope,
@@ -738,46 +763,92 @@ export function MostamariWizard() {
     const scopeLabel =
       MOSTAMARI_EXPORT_IBN_SCOPES.find((s) => s.id === ibnScope)?.labelFa ||
       ibnScope;
-    setExportBusy(true);
+    const fmtLabel =
+      MOSTAMARI_EXPORT_FORMATS.find((f) => f.id === format)?.labelFa || format;
     setExportModalOpen(false);
     setError(null);
-    setMsg(
-      `دانلود لیست (${scopeLabel}) شروع شد — فایل به‌صورت جریانی ذخیره می‌شود.`,
-    );
+    setMsg(`دانلود «${fmtLabel}» (${scopeLabel}) شروع شد — پیشرفت را در مرورگر ببینید.`);
     const url = `/api/wizard/mostamari/export?trId=${trId}&format=${encodeURIComponent(format)}&ibn=${encodeURIComponent(ibnScope)}`;
-    const a = document.createElement("a");
-    a.href = url;
-    a.rel = "noopener";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => setExportBusy(false), 2000);
+    const fallback = `mostamari-paylist-${trId}.${format === "tsv" ? "tsv" : "csv"}`;
+    startBrowserDownload(url, fallback);
+  }
+
+  async function refreshBankEstimate(
+    scope: MostamariExportIbnScope = "all",
+    formatOverride?: MostamariExportFormat | "armaghan-txt",
+  ) {
+    if (!trId) return;
+    const kind = formatOverride ?? bankExportFormat;
+    if (kind === "armaghan-txt") {
+      const rows = payedRows > 0 ? payedRows : listTotal;
+      const bytes = rows * 32;
+      const sizeFa =
+        bytes >= 1024 * 1024 * 1024
+          ? `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+          : bytes >= 1024 * 1024
+            ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+            : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+      setBankEst(rows > 0 ? { rows, sizeFa } : null);
+      return;
+    }
+    setBankEstBusy(true);
+    try {
+      const res = await fetch(
+        `/api/wizard/mostamari/export?trId=${trId}&format=${encodeURIComponent(kind)}&ibn=${encodeURIComponent(scope)}&estimate=1`,
+      );
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        setBankEst({
+          rows: Number(data.rows || 0),
+          sizeFa: String(data.estSizeFa || "—"),
+        });
+      }
+    } catch {
+      /* keep previous estimate */
+    } finally {
+      setBankEstBusy(false);
+    }
   }
 
   function openBankModal() {
     if (!canDownloadDiskette) return;
     setBankActionActive("download");
     setBankModalOpen(true);
+    void refreshBankEstimate("all");
   }
 
-  function startBankDisketteDownload(ibnScope: MostamariExportIbnScope = "all") {
+  function startBankDisketteDownload(
+    ibnScope: MostamariExportIbnScope = "all",
+  ) {
     if (!trId || !canDownloadDiskette) return;
     const scopeLabel =
       MOSTAMARI_EXPORT_IBN_SCOPES.find((s) => s.id === ibnScope)?.labelFa ||
       ibnScope;
+    const kind = bankExportFormat;
+    const fmtLabel =
+      kind === "armaghan-txt"
+        ? "متن بانک (.txt)"
+        : MOSTAMARI_EXPORT_FORMATS.find((f) => f.id === kind)?.labelFa || kind;
     setBankActionActive("download");
-    setExportBusy(true);
     setBankModalOpen(false);
     setError(null);
-    setMsg(`دانلود دیسکت بانک (${scopeLabel}) شروع شد`);
-    const url = `/api/wizard/mostamari/bank-export?trId=${trId}&ibn=${encodeURIComponent(ibnScope)}`;
-    const a = document.createElement("a");
-    a.href = url;
-    a.rel = "noopener";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => setExportBusy(false), 2000);
+    const sizeNote = bankEst
+      ? ` · حدود ${bankEst.sizeFa} / ${bankEst.rows.toLocaleString("fa-IR")} ردیف`
+      : "";
+    setMsg(
+      `دانلود دیسکت «${fmtLabel}» (${scopeLabel})${sizeNote} شروع شد — پیشرفت را در مرورگر ببینید.`,
+    );
+    // Uncompressed stream — all columns; one-pass SQL for speed.
+    const url =
+      kind === "armaghan-txt"
+        ? `/api/wizard/mostamari/bank-export?trId=${trId}&ibn=${encodeURIComponent(ibnScope)}`
+        : `/api/wizard/mostamari/export?trId=${trId}&format=${encodeURIComponent(kind)}&ibn=${encodeURIComponent(ibnScope)}`;
+    const ext = kind === "tsv" ? "tsv" : "csv";
+    const fallback =
+      kind === "armaghan-txt"
+        ? `mostamari-bank-${trId}.txt`
+        : `mostamari-paylist-${trId}.${ext}`;
+    startBrowserDownload(url, fallback);
   }
 
   function goNext() {
@@ -949,6 +1020,12 @@ export function MostamariWizard() {
     setCalcRows(null);
   }, [step, calcRunning]);
 
+  /** Step 3 (Sayah): keep «اجرای تطبیق سیاح» as the default primary action. */
+  useEffect(() => {
+    if (step !== "sayahMatch") return;
+    setBankActionActive(null);
+  }, [step]);
+
   async function post(body: Record<string, unknown>) {
     setBusy(true);
     setError(null);
@@ -1103,20 +1180,32 @@ export function MostamariWizard() {
   }
 
   async function runMissingIbn() {
-    if (!trId) return;
+    if (!trId) {
+      setError("ابتدا تراکنش را ثبت کنید");
+      return;
+    }
     setBusy(true);
     setError(null);
+    setMissingIbnQueried(true);
     try {
+      const typeQ = typeId ? `&typeId=${encodeURIComponent(typeId)}` : "";
       const res = await fetch(
-        `/api/wizard/mostamari?action=missing-ibn&trId=${trId}&limit=40`,
+        `/api/wizard/mostamari?action=missing-ibn&trId=${trId}&limit=40${typeQ}`,
       );
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
-        setError(data.message || "استعلام فاقد شبا ناموفق");
+        setMissingIbn([]);
+        setError(
+          (data && data.message) ||
+            `استعلام فاقد شبا ناموفق (${res.status})`,
+        );
         return;
       }
       setMissingIbn(Array.isArray(data.rows) ? data.rows : []);
-      setMsg(null);
+      setMsg(data.message || null);
+    } catch {
+      setMissingIbn([]);
+      setError("خطای شبکه در استعلام فاقد شبا");
     } finally {
       setBusy(false);
     }
@@ -1146,9 +1235,7 @@ export function MostamariWizard() {
             ویزارد مستمری
           </h1>
           <p className="text-xs text-[var(--ink-soft)] mt-1">
-            {db || "…"}
-            {labOk ? " · نوشتن مجاز" : " · فقط خواندنی"}
-            {trId ? ` · تراکنش #${trId}` : ""}
+            {trId ? `تراکنش #${trId}` : "تراکنش جدید"}
             {selectedType ? ` · ${selectedType.shortFa}` : ""}
           </p>
         </div>
@@ -1174,7 +1261,7 @@ export function MostamariWizard() {
                   ? "نوع تراکنش پس از ثبت قابل تغییر نیست"
                   : navLocked
                     ? "تا پایان عملیات جاری نمی‌توانید مرحله را عوض کنید"
-                    : s.hintFa || s.hintEn || s.label
+                    : s.label
               }
               disabled={stepNavBlocked}
               onClick={() => {
@@ -1194,14 +1281,10 @@ export function MostamariWizard() {
         })}
       </nav>
 
-      {currentStep?.hintFa ? (
-        <p className="text-xs text-[var(--ink-soft)] leading-5">{currentStep.hintFa}</p>
-      ) : null}
-
       {!labOk ? (
         <div className="rounded-xl bg-[#fff1db] text-[#a15c00] px-4 py-3 text-sm">
-          نوشتن/محاسبه روی دیتابیس فعال ({db || "…"}) مجاز نیست — تولید (155) با دسترسی
-          نوشتن یا آزمایشی را انتخاب کنید. مشاهده و لیست روی همه اهداف ممکن است.
+          در حال حاضر امکان نوشتن یا محاسبه روی پایگاه داده فعال نیست. از تنظیمات، هدف
+          مجاز را انتخاب کنید.
         </div>
       ) : null}
       {error ? (
@@ -1312,37 +1395,111 @@ export function MostamariWizard() {
       ) : null}
 
       {step === "sayahMatch" ? (
-        <SayahMatchPanel
-          scope={payedRows > 0 && trId ? "mostamari-pay" : "mostamari-ibn"}
-          trId={trId}
-          isAdmin={isAdmin}
-          busy={navLocked}
-          onBusy={setPanelBusy}
-          onError={setError}
-          gateOk={sayahGateOk}
-          onGateChange={setSayahGateOk}
-          checked={sayahChecked}
-          onCheckedChange={setSayahChecked}
-          hint={
-            <>
-              قبل از محاسبه، نمونهٔ کد ملی ↔ شبا از{" "}
-              <code className="text-xs">IBN_AccountNumber</code>
-              {payedRows > 0 ? " / لیست پرداخت" : ""} در سامانه سیاح بررسی می‌شود.
-            </>
-          }
-          onPrev={goPrev}
-          nextLabel="ادامه به محاسبه"
-          nextDisabled={
-            !sayahChecked ||
-            (!sayahGateOk && !isAdmin && !skipped.sayahMatch)
-          }
-          onNext={() => {
-            if (!sayahGateOk && isAdmin) {
-              setSkipped((s) => ({ ...s, sayahMatch: true }));
+        <div className="space-y-4">
+          <SayahMatchPanel
+            scope={payedRows > 0 && trId ? "mostamari-pay" : "mostamari-ibn"}
+            trId={trId}
+            isAdmin={isAdmin}
+            busy={navLocked}
+            onBusy={setPanelBusy}
+            onError={setError}
+            gateOk={sayahGateOk}
+            onGateChange={setSayahGateOk}
+            checked={sayahChecked}
+            onCheckedChange={setSayahChecked}
+            hint="قبل از محاسبه، تعلق شبا به شناسه صاحب حساب بررسی می‌شود. در همین مرحله می‌توانید ردیف‌های فاقد شبا را هم ببینید."
+            onPrev={goPrev}
+            nextLabel="ادامه به محاسبه"
+            nextDisabled={
+              !sayahChecked ||
+              (!sayahGateOk && !isAdmin && !skipped.sayahMatch)
             }
-            goNext();
-          }}
-        />
+            onNext={() => {
+              if (!sayahGateOk && isAdmin) {
+                setSkipped((s) => ({ ...s, sayahMatch: true }));
+              }
+              goNext();
+            }}
+            sayahPrimary={bankActionActive !== "missing-ibn"}
+            onSayahClick={() => setBankActionActive(null)}
+            besideSayah={
+              <button
+                type="button"
+                className={`btn ${bankActionActive === "missing-ibn" ? "btn-primary" : "btn-ghost"}`}
+                disabled={!trId || (busy && bankActionActive === "missing-ibn") || panelBusy}
+                title={
+                  !trId ? "ابتدا تراکنش را ثبت کنید" : "نمایش ردیف‌های فاقد شبا"
+                }
+                onClick={() => {
+                  setBankActionActive("missing-ibn");
+                  setMissingPage(1);
+                  void runMissingIbn();
+                }}
+              >
+                {busy && bankActionActive === "missing-ibn" ? (
+                  <LoadingSpinner size="sm" inline />
+                ) : null}
+                نمایش فاقد شبا
+              </button>
+            }
+          />
+          {missingIbnQueried ? (
+            <div className="panel p-5 space-y-3">
+              <h3 className="text-sm font-semibold">فاقد شبا</h3>
+              {!missingIbn.length ? (
+                <p className="text-sm text-[var(--ink-soft)]">
+                  {busy && bankActionActive === "missing-ibn"
+                    ? "در حال استعلام…"
+                    : "ردیفی یافت نشد — یا همه شبا دارند، یا نمونه خالی است."}
+                </p>
+              ) : null}
+              {missingIbn.length ? (
+              <FaDataTable
+                columns={[
+                  "NIDMadadjo",
+                  "ReceiverNID",
+                  "nidSame",
+                  "FirstName",
+                  "LastName",
+                  "AccountNumber",
+                  "Money",
+                  "CenterTitle",
+                  "ProvinceTitle",
+                  "PersonId",
+                ]}
+                columnTitles={{
+                  NIDMadadjo: "کد ملی مددجو",
+                  ReceiverNID: "ReceiverNID صاحب حساب",
+                  nidSame: "یکسان؟",
+                  FirstName: "نام",
+                  LastName: "نام خانوادگی",
+                  AccountNumber: "شماره حساب",
+                  Money: "مبلغ",
+                  CenterTitle: "مرکز",
+                  ProvinceTitle: "استان",
+                  PersonId: "شناسه شخص",
+                }}
+                rows={missingIbn
+                  .slice((missingPage - 1) * 10, missingPage * 10)
+                  .map((r) => {
+                    const cid = String(r.NIDMadadjo ?? "").trim();
+                    const recv = String(r.ReceiverNID ?? "").trim();
+                    return {
+                      ...r,
+                      nidSame:
+                        cid && recv ? (cid === recv ? "بله" : "خیر") : "—",
+                    };
+                  })}
+                empty="—"
+                page={missingPage}
+                totalPages={Math.max(1, Math.ceil(missingIbn.length / 10))}
+                total={missingIbn.length}
+                onPageChange={setMissingPage}
+              />
+              ) : null}
+            </div>
+          ) : null}
+        </div>
       ) : null}
 
       {step === "calculate" ? (
@@ -1368,10 +1525,8 @@ export function MostamariWizard() {
             </div>
           ) : (
             <p className="text-sm text-[var(--ink-soft)] leading-7">
-              {calcDraft
-                ? `محاسبهٔ پیش‌نویس «${selectedType?.shortFa}» برای #${trId} فقط جدول Draft را پر می‌کند؛ ردیف زندهٔ Payed* تا تایید تغییر نمی‌کند.`
-                : `محاسبهٔ «${selectedType?.shortFa}» برای تراکنش #${trId} روی سرور SQL اجرا می‌شود.`}{" "}
-              پیشرفت تقریبی است — صفحه را نبندید.
+              محاسبهٔ «{selectedType?.shortFa}» برای تراکنش #{trId}. تا پایان اجرا صفحه را
+              نبندید.
             </p>
           )}
           <div className="text-sm">
@@ -1380,24 +1535,14 @@ export function MostamariWizard() {
               {calcRunning
                 ? "در حال اجرا…"
                 : payedRows > 0
-                  ? hasDraftRows
-                    ? "پیش‌نویس آماده — می‌توانید به گزارش بروید"
-                    : "انجام شده — می‌توانید به گزارش بروید"
+                  ? "انجام شده — می‌توانید به گزارش بروید"
                   : "هنوز محاسبه نشده"}
             </strong>
           </div>
-          {calcIsDryRunOnly && !calcRunning ? (
-            <div className="rounded-xl bg-[#fff8e6] text-[#8a6d1d] px-4 py-3 text-sm">
-              Live از قبل نوشته شده — «محاسبه» فقط به‌صورت خواندنی اجرا می‌شود (نتیجهٔ امروز
-              در برابر live) و در Draft چیزی ذخیره نمی‌شود. برای نوشتن پیش‌نویس واقعی یک
-              تراکنش تازه بسازید.
-            </div>
-          ) : null}
-          {payedRows > 0 && !calcRunning && !calcIsDryRunOnly ? (
+          {payedRows > 0 && !calcRunning ? (
             <div className="rounded-xl bg-[#e8f4ee] text-[#1f7a4d] px-4 py-3 text-sm">
-              {hasDraftRows
-                ? "پیش‌نویس قبلاً ساخته شده. ادامه دهید یا در صورت نیاز «محاسبه مجدد» را بزنید (فقط Draft پاک و دوباره پر می‌شود)."
-                : "این تراکنش قبلاً محاسبه شده است. ادامه دهید یا در صورت نیاز «محاسبه مجدد» را بزنید."}
+              این تراکنش قبلاً محاسبه شده است. ادامه دهید یا در صورت نیاز «محاسبه مجدد» را
+              بزنید.
             </div>
           ) : null}
           {calcRunning ? (
@@ -1429,10 +1574,6 @@ export function MostamariWizard() {
                   style={{ width: `${Math.min(100, Math.max(0, calcPct))}%` }}
                 />
               </div>
-              <p className="text-[11px] text-[var(--ink-soft)] leading-5">
-                درصد واقعی از داخل SP در دسترس نیست؛ اگر ردیف‌ها رشد کنند از آن‌ها
-                استفاده می‌شود، وگرنه بر اساس زمان تخمینی پیش می‌رود.
-              </p>
             </div>
           ) : null}
           {!sayahGateOk && !skipped.sayahMatch && payedRows <= 0 ? (
@@ -1460,13 +1601,9 @@ export function MostamariWizard() {
               if (!trId || !typeId) return;
               if (alreadyCalculated) {
                 const ok = window.confirm(
-                  calcIsDryRunOnly
-                    ? "Live از قبل پر است. محاسبه فقط خواندنی است و Draft نوشته نمی‌شود — نتیجهٔ امروز با live مقایسه می‌شود. ادامه؟"
-                    : calcDraft
-                      ? "پیش‌نویس قبلاً ساخته شده. محاسبه مجدد فقط جدول Draft را پاک و دوباره پر می‌کند. ادامه؟"
-                      : approved
-                        ? "این تراکنش تایید شده است. محاسبه مجدد، ردیف‌های فعلی را پاک و دوباره می‌سازد. ادامه؟"
-                        : "محاسبه قبلاً انجام شده. محاسبه مجدد ردیف‌ها را دوباره می‌سازد. ادامه؟",
+                  approved
+                    ? "این تراکنش تایید شده است. محاسبه مجدد ردیف‌های فعلی را دوباره می‌سازد. ادامه؟"
+                    : "محاسبه قبلاً انجام شده. محاسبه مجدد ردیف‌ها را دوباره می‌سازد. ادامه؟",
                 );
                 if (!ok) return;
               }
@@ -1583,50 +1720,58 @@ export function MostamariWizard() {
             nextLabel="ادامه"
             nextDisabled={!trId || payedRows <= 0}
             onNext={goNext}
-          />
+          >
+            {typeId === "mst-base" ? (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={familyAliveOnly}
+                disabled={busy || !trId}
+                title="فقط در قید حیات"
+                className={`ui-switch shrink-0 ${familyAliveOnly ? "ui-switch--on" : ""}`}
+                style={{ width: "auto", minHeight: "2rem", padding: "0.25rem 0.5rem" }}
+                onClick={async () => {
+                  if (busy || !trId) return;
+                  const next = !familyAliveOnly;
+                  setFamilyAliveOnly(next);
+                  if (!familyMoneyReport.length) return;
+                  setBusy(true);
+                  setError(null);
+                  try {
+                    await refreshReview(trId, next);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                <span className="ui-switch__track" aria-hidden>
+                  <span className="ui-switch__thumb" />
+                </span>
+                <span className="ui-switch__state">فقط در قید حیات</span>
+              </button>
+            ) : null}
+          </NavButtons>
           <div>
             {typeId === "mst-base" ? (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                  <div className="text-sm font-semibold text-center flex-1">
-                    {(() => {
-                      const shamsi = isoToShamsi(date);
-                      if (!shamsi) return "گزارش مستمری";
-                      const month =
-                        JALALI_MONTHS_FA[shamsi.jm - 1] || String(shamsi.jm);
-                      const yearFa = String(shamsi.jy).replace(
-                        /\d/g,
-                        (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]!,
-                      );
-                      return `گزارش مستمری ${month} ${yearFa}`;
-                    })()}
-                  </div>
-                  <label className="inline-flex items-center gap-2 text-xs text-[var(--ink-soft)] cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={familyAliveOnly}
-                      disabled={busy || !trId}
-                      onChange={async (e) => {
-                        const next = e.target.checked;
-                        setFamilyAliveOnly(next);
-                        if (!trId || !familyMoneyReport.length) return;
-                        setBusy(true);
-                        setError(null);
-                        try {
-                          await refreshReview(trId, next);
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                    />
-                    فقط زنده‌ها (IsDead=۰) — کندتر
-                  </label>
+                <div className="text-sm font-semibold text-center mb-2">
+                  {(() => {
+                    const shamsi = isoToShamsi(date);
+                    if (!shamsi) return "گزارش مستمری";
+                    const month =
+                      JALALI_MONTHS_FA[shamsi.jm - 1] || String(shamsi.jm);
+                    const yearFa = String(shamsi.jy).replace(
+                      /\d/g,
+                      (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]!,
+                    );
+                    return `گزارش مستمری ${month} ${yearFa}`;
+                  })()}
                 </div>
                 <p className="text-[11px] text-[var(--ink-soft)] mb-2">
                   {familyMoneyReport.length
                     ? familyAliveOnly
-                      ? "فیلتر زنده‌ها فعال است (اسکریپت عملیات)."
-                      : "حالت سریع: همه ردیف‌های تراکنش، بدون جوین Person."
+                      ? "فقط افراد در قید حیات نمایش داده می‌شوند."
+                      : "همه ردیف‌های تراکنش نمایش داده می‌شوند."
                     : "هنوز گزارشی بارگذاری نشده — «بروزرسانی» را بزنید."}
                 </p>
                 {busy && !familyMoneyReport.length ? (
@@ -1763,10 +1908,7 @@ export function MostamariWizard() {
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">لیست پرداخت</h2>
           <p className="text-sm text-[var(--ink-soft)] leading-7">
-            تهیه لیست مستمری‌بگیران (قالب سند عملیات): ستون‌هایی مثل{" "}
-            <span dir="ltr">NIDMadadjo</span>، <span dir="ltr">sheba</span>،{" "}
-            <span dir="ltr">Marhale</span>، <span dir="ltr">khanevar_dim</span> — همان
-            هدرهای فایل CSV دانلود.
+            لیست مستمری‌بگیران این تراکنش را ببینید یا دانلود کنید.
           </p>
           <div className="flex flex-wrap items-center gap-2 w-full">
             <button
@@ -1923,12 +2065,13 @@ export function MostamariWizard() {
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">تهیه دیسکت بانک</h2>
           <p className="text-sm text-[var(--ink-soft)] leading-7">
-            قالب ارمغان (<span dir="ltr">dbo.Export</span>): هر ردیف ۳۰ کاراکتر —
-            <span dir="ltr" className="mx-1 font-mono text-xs">
-              1 + Account(15) + Money(14)
-            </span>
-            . ابتدا فاقد شبا را بررسی کنید، سپس دیسکت را دانلود یا روی مسیر اشتراک ارمغان بنویسید.
+            دانلود دیسکت روی رایانه (CSV، اکسل، TSV یا متن بانک).
           </p>
+          {!approved ? (
+            <p className="text-sm text-[#8a6d1d] bg-[#fff8e6] rounded-xl px-4 py-3">
+              هنوز تایید نشده — ابتدا مرحلهٔ «تایید» را کامل کنید.
+            </p>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -1951,30 +2094,12 @@ export function MostamariWizard() {
             </button>
             <button
               type="button"
-              className={`btn ${bankActionActive === "missing-ibn" ? "btn-primary" : "btn-ghost"}`}
-              disabled={!trId || busy}
-              onClick={async () => {
-                setBankActionActive("missing-ibn");
-                setMissingPage(1);
-                await runMissingIbn();
-              }}
-            >
-              {busy && bankActionActive === "missing-ibn" ? (
-                <LoadingSpinner size="sm" inline />
-              ) : null}
-              نمایش فاقد شبا
-            </button>
-            <button
-              type="button"
               className={`btn ${bankActionActive === "download" || bankModalOpen ? "btn-primary" : "btn-ghost"}`}
               disabled={!canDownloadDiskette || exportBusy || busy}
-              title="دانلود فایل متنی هم‌قالب dbo.Export ارمغان"
+              title="دانلود دیسکت — CSV / اکسل / TSV / متن بانک"
               onClick={openBankModal}
             >
-              {exportBusy && bankActionActive === "download" ? (
-                <LoadingSpinner size="sm" inline />
-              ) : null}
-              دانلود دیسکت بانک
+              دانلود دیسکت
             </button>
             <button
               type="button"
@@ -1993,21 +2118,6 @@ export function MostamariWizard() {
               FileName: {bankToken}
             </p>
           ) : null}
-          {missingIbn.length ? (
-            <FaDataTable
-              columns={Object.keys(missingIbn[0]!)}
-              rows={missingIbn.slice((missingPage - 1) * 10, missingPage * 10)}
-              empty="—"
-              page={missingPage}
-              totalPages={Math.max(1, Math.ceil(missingIbn.length / 10))}
-              total={missingIbn.length}
-              onPageChange={setMissingPage}
-            />
-          ) : (
-            <p className="text-xs text-[var(--ink-soft)]">
-              هنوز نمونه‌ای بارگذاری نشده، یا فاقد شبا در این نمونه نیست.
-            </p>
-          )}
         </div>
       ) : null}
 
@@ -2049,15 +2159,46 @@ export function MostamariWizard() {
               غیرفعال است.
             </p>
           ) : null}
-          {calcDraft && hasLiveRows && !hasDraftRows && !approved ? (
-            <p className="text-xs text-[var(--ink-soft)] leading-5">
-              پیش‌نویس خالی است و فقط live موجود است — تایید فقط Ky/Year را می‌زند (ارتقا
-              پیش‌نویس لازم نیست). برای پیش‌نویس جدید تراکنش تازه بسازید.
-            </p>
+          {approveRunning ? (
+            <div className="rounded-xl border border-[var(--line)] bg-white px-4 py-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span>در حال تایید…</span>
+                <span className="font-mono text-xs text-[var(--ink-soft)]" dir="ltr">
+                  {Math.round(approvePct).toLocaleString("fa-IR")}٪
+                  {approveElapsed
+                    ? ` · ${approveElapsed.toLocaleString("fa-IR")}ث`
+                    : ""}
+                  {approveRows != null
+                    ? ` · ${approveRows.toLocaleString("fa-IR")} ردیف`
+                    : ""}
+                </span>
+              </div>
+              <div
+                className="h-2 rounded-full bg-[#e8eef4] overflow-hidden"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(approvePct)}
+              >
+                <div
+                  className="h-full rounded-full bg-[var(--brand)] transition-[width] duration-500"
+                  style={{ width: `${Math.min(100, Math.max(0, approvePct))}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-[var(--ink-soft)]">
+                ممکن است چند دقیقه طول بکشد — صفحه را نبندید.
+              </p>
+            </div>
           ) : null}
           <NavButtons
             onPrev={goPrev}
-            actionLabel="تایید پرداخت این تراکنش"
+            actionLabel={
+              approved
+                ? "قبلا تایید شده"
+                : approveRunning
+                  ? "در حال ارتقا…"
+                  : "تایید پرداخت این تراکنش"
+            }
             actionPrimary
             actionDisabled={
               !trId ||
@@ -2065,16 +2206,17 @@ export function MostamariWizard() {
               !labOk ||
               yearMonth.length !== 6 ||
               approved ||
+              approveRunning ||
               ky === "CANCELLED" ||
               (calcDraft
                 ? !hasDraftRows && !hasLiveRows
                 : payedRows <= 0)
             }
             busy={navLocked}
-            actionBusy={busy}
+            actionBusy={busy || approveRunning}
             onAction={async () => {
               if (!trId || !typeId) return;
-              if (approved || ky === "CANCELLED") return;
+              if (approved || ky === "CANCELLED" || approveRunning) return;
               if (calcDraft ? !hasDraftRows && !hasLiveRows : payedRows <= 0) {
                 setError("قبل از تایید باید محاسبه نوشته شده باشد.");
                 return;
@@ -2086,18 +2228,75 @@ export function MostamariWizard() {
                 yearMonth,
               });
               if (!data) return;
+              if (data.fileName) setBankToken(String(data.fileName));
+
+              if (data.promoting) {
+                setApproveRunning(true);
+                setApprovePct(2);
+                setApproveElapsed(0);
+                setApproveRows(null);
+                setMsg(data.message || "ارتقا در پس‌زمینه شروع شد");
+                const started = Date.now();
+                const expectedSec = 180;
+                const tick = window.setInterval(() => {
+                  const elapsed = Math.floor((Date.now() - started) / 1000);
+                  setApproveElapsed(elapsed);
+                  setApprovePct((prev) => {
+                    const timePct =
+                      92 * (1 - Math.exp(-elapsed / Math.max(45, expectedSec)));
+                    return Math.max(prev, Math.min(92, timePct));
+                  });
+                }, 1000);
+                const poll = window.setInterval(() => {
+                  void (async () => {
+                    try {
+                      const res = await fetch(
+                        `/api/wizard/mostamari?action=approve-progress&trId=${trId}`,
+                      );
+                      const prog = await res.json().catch(() => ({}));
+                      if (!res.ok || !prog.ok) return;
+                      if (prog.promotedRows != null) {
+                        setApproveRows(Number(prog.promotedRows));
+                      }
+                      if (prog.failed) {
+                        window.clearInterval(tick);
+                        window.clearInterval(poll);
+                        setApproveRunning(false);
+                        setError(
+                          prog.description ||
+                            "ارتقا پیش‌نویس ناموفق — جزئیات در Description تراکنش",
+                        );
+                        return;
+                      }
+                      if (prog.approved) {
+                        window.clearInterval(tick);
+                        window.clearInterval(poll);
+                        setApprovePct(100);
+                        setApproved(true);
+                        setKy(prog.ky || selectedType?.ky || null);
+                        setPaySource("live");
+                        setApproveRunning(false);
+                        setMsg(
+                          `تایید شد — Ky=${prog.ky || selectedType?.ky || ""}`,
+                        );
+                        goNext();
+                      } else if (prog.hasLive || prog.donePromote) {
+                        setApprovePct((p) => Math.max(p, 85));
+                      }
+                    } catch {
+                      /* ignore while promote holds locks */
+                    }
+                  })();
+                }, 3000);
+                return;
+              }
+
               setApproved(true);
               setKy(data.ky || selectedType?.ky || null);
-              if (data.fileName) setBankToken(String(data.fileName));
-              if (data.bankWarning) {
-                setError(
-                  `تایید انجام شد ولی دیسکت بانک روی مسیر ارمغان نوشته نشد: ${data.bankWarning}`,
-                );
-              }
               goNext();
             }}
             nextLabel="ادامه"
-            nextDisabled={!approved}
+            nextDisabled={!approved || approveRunning}
             onNext={goNext}
           >
             <button
@@ -2190,13 +2389,17 @@ export function MostamariWizard() {
                   id="mostamari-bank-export-title"
                   className="font-semibold text-lg"
                 >
-                  دانلود دیسکت بانک
+                  دانلود دیسکت
                 </h2>
                 <p className="text-xs text-[var(--ink-soft)] mt-1">
                   تراکنش #{trId}
-                  {payedRows > 0
-                    ? ` · ${payedRows.toLocaleString("fa-IR")} ردیف محاسبه‌شده`
-                    : ""}
+                  {bankEstBusy
+                    ? " · در حال برآورد حجم…"
+                    : bankEst
+                      ? ` · حدود ${bankEst.rows.toLocaleString("fa-IR")} ردیف · حدود ${bankEst.sizeFa}`
+                      : payedRows > 0
+                        ? ` · ${payedRows.toLocaleString("fa-IR")} ردیف`
+                        : ""}
                 </p>
               </div>
               <button
@@ -2210,37 +2413,67 @@ export function MostamariWizard() {
             </div>
 
             <div className="p-4 overflow-auto space-y-4 text-sm">
-              <div className="rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 space-y-1.5">
-                <p className="text-xs font-semibold">قالب پیشنهادی (ارمغان)</p>
-                <p className="text-xs leading-6 text-[var(--ink-soft)]">
-                  همان خروجی <span dir="ltr">dbo.Export</span>: فایل متنی با ردیف‌های ۳۰
-                  کاراکتری ثابت —
-                  <span dir="ltr" className="font-mono mx-1">
-                    1 + Account(15) + Money(14)
-                  </span>
-                  .
-                </p>
-                <p className="text-xs leading-6">
-                  قالب پیشنهادی:{" "}
-                  <span className="font-semibold">متن ارمغان (.txt)</span>
-                  {" — "}
-                  مناسب تحویل بانک / دانلود ارمغان
-                </p>
-              </div>
-
               <fieldset className="space-y-2">
                 <legend className="font-semibold text-sm mb-1">قالب فایل</legend>
-                <label className="flex items-start gap-2 rounded-xl border border-[var(--accent)] bg-[var(--paper)] px-3 py-2.5">
-                  <input type="radio" className="mt-1" checked readOnly />
-                  <span className="min-w-0">
-                    <span className="font-medium">
-                      متن ارمغان (.txt)
-                      <span className="ms-2 text-[10px] text-[var(--accent)]">
-                        پیشنهادی
+                <p className="text-xs text-[var(--ink-soft)] leading-5 mb-1">
+                  TSV معمولاً سریع‌تر است. حجم تقریبی قبل از دانلود نشان داده می‌شود (مرورگر
+                  درصد دقیق ندارد چون فایل جریانی است).
+                </p>
+                {MOSTAMARI_EXPORT_FORMATS.map((f) => (
+                  <label
+                    key={f.id}
+                    className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 cursor-pointer ${
+                      bankExportFormat === f.id
+                        ? "border-[var(--accent)] bg-[var(--paper)]"
+                        : "border-[var(--line)]"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="mostamari-bank-export-format"
+                      className="mt-1"
+                      checked={bankExportFormat === f.id}
+                      onChange={() => {
+                        setBankExportFormat(f.id);
+                        void refreshBankEstimate("all", f.id);
+                      }}
+                    />
+                    <span className="min-w-0">
+                      <span className="font-medium">
+                        {f.labelFa}
+                        {f.id === "tsv" ? (
+                          <span className="ms-2 text-[10px] text-[var(--accent)]">
+                            سریع‌تر
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="block text-xs text-[var(--ink-soft)] leading-5 mt-0.5">
+                        {f.hintFa}
                       </span>
                     </span>
+                  </label>
+                ))}
+                <label
+                  className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 cursor-pointer ${
+                    bankExportFormat === "armaghan-txt"
+                      ? "border-[var(--accent)] bg-[var(--paper)]"
+                      : "border-[var(--line)]"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="mostamari-bank-export-format"
+                    className="mt-1"
+                    checked={bankExportFormat === "armaghan-txt"}
+                    onChange={() => {
+                      setBankExportFormat("armaghan-txt");
+                      void refreshBankEstimate("all", "armaghan-txt");
+                    }}
+                  />
+                  <span className="min-w-0">
+                    <span className="font-medium">متن بانک (.txt)</span>
                     <span className="block text-xs text-[var(--ink-soft)] leading-5 mt-0.5">
-                      هم‌قالب BCP ارمغان؛ بدون هدر؛ قابل استفاده در مسیر Diskette
+                      فایل ثابت‌عرض برای تحویل بانک
                     </span>
                   </span>
                 </label>
@@ -2249,7 +2482,7 @@ export function MostamariWizard() {
               <div className="space-y-2">
                 <p className="font-semibold text-sm">دانلود بر اساس شبا</p>
                 <p className="text-xs text-[var(--ink-soft)] leading-5">
-                  معمولاً «با شبا» برای دیسکت بانک استفاده می‌شود.
+                  همه ستون‌ها حفظ می‌شوند. دانلود بلافاصله در مرورگر شروع می‌شود.
                 </p>
               </div>
             </div>
@@ -2265,7 +2498,6 @@ export function MostamariWizard() {
                     title={scope.hintFa}
                     onClick={() => startBankDisketteDownload(scope.id)}
                   >
-                    {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
                     {scope.labelFa}
                   </button>
                 ))}
@@ -2412,7 +2644,6 @@ export function MostamariWizard() {
                       startDisketteDownload(exportFormat, scope.id)
                     }
                   >
-                    {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
                     {scope.labelFa}
                   </button>
                 ))}

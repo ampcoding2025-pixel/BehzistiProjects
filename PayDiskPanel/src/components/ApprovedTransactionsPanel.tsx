@@ -93,6 +93,7 @@ export function ApprovedTransactionsPanel() {
   useEffect(() => {
     const ac = new AbortController();
     let alive = true;
+    const timeoutId = window.setTimeout(() => ac.abort(), 45_000);
     setLoading(true);
     setError(null);
     setPayedCounts({});
@@ -125,15 +126,23 @@ export function ApprovedTransactionsPanel() {
         setDb(data.dbLabel || data.db || "");
       } catch (err) {
         if (!alive) return;
-        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (err instanceof DOMException && err.name === "AbortError") {
+          setError(
+            "بارگذاری طولانی شد — فیلتر نوع/محل تأمین را ساده‌تر کنید یا هدف دیتابیس را عوض کنید",
+          );
+          setItems([]);
+          return;
+        }
         setError("خطای شبکه");
       } finally {
+        window.clearTimeout(timeoutId);
         if (alive) setLoading(false);
       }
     })();
 
     return () => {
       alive = false;
+      window.clearTimeout(timeoutId);
       ac.abort();
     };
   }, [applied, page, dbEpoch]);

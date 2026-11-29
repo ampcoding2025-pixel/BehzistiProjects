@@ -242,9 +242,9 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
 
   // Type/ACL:
   // - Lab (defs): Key1 numeric or MakeOverDefinitions.SupplyLocationId
-  // - 155/157: after calculate → PayedMakeOvers; before calculate → Description
-  //   matches MakeOverSupplyLocationTitle (wizard stores titleFa there; Key1 is
-  //   NULL/GUID like Armaghan — never the supply id).
+  // - Approved list (home): semi-join on PayedMakeOvers by supply id — avoids
+  //   correlated EXISTS × millions of rows (was hanging on «فرزندان / کودکان»).
+  // - Draft/all on 155/157: also match Description / Key1 for pre-calc rows.
   const typeClause = typeListSql
     ? useDefs
       ? ` AND (
@@ -255,12 +255,17 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
           AND d1.SupplyLocationId IN (${typeListSql})
       )
     )`
-      : ` AND (
-      EXISTS (
-        SELECT 1
+      : approvedOnly
+        ? ` AND t.Id IN (
+      SELECT DISTINCT px.TransactionId
+      FROM dbo.PayedMakeOvers px WITH (NOLOCK)
+      WHERE px.MakeOverSupplyLocationId IN (${typeListSql})
+    )`
+        : ` AND (
+      t.Id IN (
+        SELECT DISTINCT px.TransactionId
         FROM dbo.PayedMakeOvers px WITH (NOLOCK)
-        WHERE px.TransactionId = t.Id
-          AND px.MakeOverSupplyLocationId IN (${typeListSql})
+        WHERE px.MakeOverSupplyLocationId IN (${typeListSql})
       )
       OR EXISTS (
         SELECT 1
@@ -403,6 +408,33 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
       ${whereTail}
     `;
 
+  const LIST_TIMEOUT_MS = 45_000;
+  const COUNT_TIMEOUT_MS = 25_000;
+
+  function withQueryTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(
+        () =>
+          reject(
+            new Error(
+              `${label} بیش از ${Math.round(ms / 1000)} ثانیه طول کشید — فیلتر را ساده‌تر کنید یا هدف دیتابیس را عوض کنید`,
+            ),
+          ),
+        ms,
+      );
+      p.then(
+        (v) => {
+          clearTimeout(timer);
+          resolve(v);
+        },
+        (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      );
+    });
+  }
+
   const runList = async (p: number) => {
     const listReq = pool.request();
     bindListParams(listReq, types, {
@@ -410,7 +442,12 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
       offset: (p - 1) * pageSize,
       pageSize,
     });
-    return (await listReq.query(listSql)).recordset as ListRow[];
+    const rs = await withQueryTimeout(
+      listReq.query(listSql),
+      LIST_TIMEOUT_MS,
+      "بارگذاری لیست تراکنش‌ها",
+    );
+    return rs.recordset as ListRow[];
   };
 
   let rows = await runList(page);
@@ -435,9 +472,25 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
           : page * pageSize + 1;
     }
   } else {
-    const countReq = pool.request();
-    bindListParams(countReq, types, baseBind);
-    total = Number((await countReq.query(countSql)).recordset[0]?.total || 0);
+    try {
+      const countReq = pool.request();
+      bindListParams(countReq, types, baseBind);
+      total = Number(
+        (
+          await withQueryTimeout(
+            countReq.query(countSql),
+            COUNT_TIMEOUT_MS,
+            "شمارش تراکنش‌ها",
+          )
+        ).recordset[0]?.total || 0,
+      );
+    } catch {
+      // Fail soft: still show the page of rows instead of hanging forever.
+      total =
+        rows.length < pageSize
+          ? (page - 1) * pageSize + rows.length
+          : page * pageSize + 1;
+    }
   }
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize) || 1);

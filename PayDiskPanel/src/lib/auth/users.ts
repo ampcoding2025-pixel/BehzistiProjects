@@ -8,6 +8,11 @@ export interface AllowlistUser {
   role: UserRole;
   /** If true, may log in with local password without existing in HQ DB. */
   localBypass?: boolean;
+  /**
+   * dbo.[User].UserID for INSERT/approve registrar (when panel login ≠ HQ UserID).
+   * e.g. local set2360141422 → HQ setad2360141422
+   */
+  hqUserId?: string;
 }
 
 /**
@@ -22,6 +27,8 @@ export const DEFAULT_USERS: AllowlistUser[] = [
     displayName: "ادمین ستاد",
     role: "admin",
     localBypass: true,
+    // 155 dbo.[User] uses setad… (not set…)
+    hqUserId: "setad2360141422",
   },
   // Same local admin — people often omit the "set" prefix
   {
@@ -30,6 +37,7 @@ export const DEFAULT_USERS: AllowlistUser[] = [
     displayName: "ادمین ستاد",
     role: "admin",
     localBypass: true,
+    hqUserId: "setad2360141422",
   },
   {
     username: "sazangishe",

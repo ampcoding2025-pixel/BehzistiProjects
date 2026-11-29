@@ -125,14 +125,23 @@ export function preloadSqlDrivers() {
     try {
       const d = await getDrivers();
       d.loadTedious();
+      // Never preload msnodesqlv8 here: a bad/ABI-mismatched native addon
+      // segfaults the whole Node process (settings/db looked like «خطای شبکه»).
       try {
         d.loadWindows();
       } catch {
-        /* lab ODBC optional at boot */
+        /* lab ODBC optional — missing Node 22+ / build / env disable */
       }
       const active = peekActiveTarget();
-      if (DB_TARGETS[active].auth === "windows") d.loadWindows();
-      else d.loadTedious();
+      if (DB_TARGETS[active].auth === "windows") {
+        try {
+          d.loadWindows();
+        } catch {
+          d.loadTedious();
+        }
+      } else {
+        d.loadTedious();
+      }
     } catch {
       /* ignore */
     }
@@ -203,9 +212,20 @@ async function activateDriver(target: DbTargetId): Promise<Drivers> {
   return d;
 }
 
+/** Concurrent SQL connections (each long diskette download holds 1 until done). */
+function readPoolMax(target: DbTargetId): number {
+  const fromEnv = Number(process.env.PAYDISK_SQL_POOL_MAX || 0);
+  if (Number.isFinite(fromEnv) && fromEnv >= 2 && fromEnv <= 40) {
+    return Math.floor(fromEnv);
+  }
+  // Lab ODBC was historically tiny (3) — too small for multi-user export.
+  return DB_TARGETS[target].auth === "windows" ? 10 : 12;
+}
+
 async function openPool(target: DbTargetId): Promise<AnyPool> {
   const d = await activateDriver(target);
   const meta = DB_TARGETS[target];
+  const poolMax = readPoolMax(target);
 
   if (meta.auth === "windows") {
     // LoginTimeout in the ODBC string is the real deadline — do NOT Promise.race
@@ -216,7 +236,7 @@ async function openPool(target: DbTargetId): Promise<AnyPool> {
       connectionTimeout: 15000,
       // Lab hosts Calculate* — default must be long; procs also set request.timeout.
       requestTimeout: LAB_CALC_REQUEST_TIMEOUT_MS,
-      pool: { max: 3, min: 0, idleTimeoutMillis: 60000 },
+      pool: { max: poolMax, min: 0, idleTimeoutMillis: 60000 },
     }).connect();
   }
 
@@ -230,8 +250,9 @@ async function openPool(target: DbTargetId): Promise<AnyPool> {
   return new sql.ConnectionPool({
     ...cfg,
     connectionTimeout: 10000,
-    requestTimeout: 120000,
-    pool: { max: 5, min: 0, idleTimeoutMillis: 30000 },
+    // Long exports stream for many minutes; avoid mid-download request timeout.
+    requestTimeout: 600000,
+    pool: { max: poolMax, min: 0, idleTimeoutMillis: 30000 },
   }).connect() as unknown as Promise<AnyPool>;
 }
 

@@ -85,10 +85,21 @@ export async function POST(req: Request) {
       role: user.role,
     },
   });
+  // Secure cookies are dropped by browsers on plain HTTP (LAN deploy).
+  // Prefer explicit env; otherwise detect HTTPS from the request / proxy.
+  const forwardedProto = req.headers.get("x-forwarded-proto");
+  const isHttps =
+    process.env.PAYDISK_COOKIE_SECURE === "true"
+      ? true
+      : process.env.PAYDISK_COOKIE_SECURE === "false"
+        ? false
+        : (forwardedProto || new URL(req.url).protocol.replace(":", "")) ===
+          "https";
+
   res.cookies.set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: isHttps,
     path: "/",
     maxAge: 60 * 60 * 12,
   });

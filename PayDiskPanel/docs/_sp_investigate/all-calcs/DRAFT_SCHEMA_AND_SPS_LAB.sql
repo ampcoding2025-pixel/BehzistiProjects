@@ -344,34 +344,47 @@ BEGIN
 
     DECLARE @cnt bigint = @@ROWCOUNT;
 
-    /* Optional — off by default; IT join is the main approve cost. */
-    IF @SyncIt = 1 AND OBJECT_ID(N'IT.dbo.tbl_PayedContinusPayment_ReceiverNID', N'U') IS NOT NULL
+    /* Optional — off by default; IT join is the main approve cost.
+       Prefer ReceiverNID_New (155); fall back to legacy ReceiverNID. */
+    IF @SyncIt = 1
+       AND (
+         OBJECT_ID(N'IT.dbo.tbl_PayedContinusPayment_ReceiverNID_New', N'U') IS NOT NULL
+         OR OBJECT_ID(N'IT.dbo.tbl_PayedContinusPayment_ReceiverNID', N'U') IS NOT NULL
+       )
     BEGIN
-      DECLARE @itSupply TABLE (SupplyLocationId bigint PRIMARY KEY);
-      INSERT INTO @itSupply (SupplyLocationId) VALUES
-        (1),(2),(3),(4),(9),(10),(11),(12),(13),(14),(15),(16),(17),(18),(19),(20),
-        (21),(22),(23),(24),(25),(26),(27),(28),(29),(30),(31),(32),(33),(34),(35),(36),(38);
+      DECLARE @itTable nvarchar(256) =
+        CASE
+          WHEN OBJECT_ID(N'IT.dbo.tbl_PayedContinusPayment_ReceiverNID_New', N'U') IS NOT NULL
+            THEN N'IT.dbo.tbl_PayedContinusPayment_ReceiverNID_New'
+          ELSE N'IT.dbo.tbl_PayedContinusPayment_ReceiverNID'
+        END;
 
-      DELETE FROM IT.dbo.tbl_PayedContinusPayment_ReceiverNID WHERE TransactionId = @TrId;
+      DECLARE @itSql nvarchar(max) = N'
+        DECLARE @itSupply TABLE (SupplyLocationId bigint PRIMARY KEY);
+        INSERT INTO @itSupply (SupplyLocationId) VALUES
+          (1),(2),(3),(4),(9),(10),(11),(12),(13),(14),(15),(16),(17),(18),(19),(20),
+          (21),(22),(23),(24),(25),(26),(27),(28),(29),(30),(31),(32),(33),(34),(35),(36),(38);
+        DELETE FROM ' + @itTable + N' WHERE TransactionId = @pTrId;
+        INSERT INTO ' + @itTable + N' (
+          Id, PersonId, FamilyCount, SupplyLocationId, BankId, AccountNumber, Money,
+          TransactionId, Date, CenterRegistrarId, ContinusPaymentId, EndDate,
+          AcceptorUserId, IsActive, RegistrationReasonId, IntroducerId, ReceiverNID,
+          ReceiverTitle, StartDate, RegistrarUserId, RegistrationDate
+        )
+        SELECT
+          PCP.Id, PCP.PersonId, PCP.FamilyCount, PCP.SupplyLocationId, PCP.BankId,
+          PCP.AccountNumber, PCP.Money, PCP.TransactionId, PCP.Date, PCP.CenterRegistrarId,
+          CP.ContinusPaymentId, CP.EndDate, CP.AcceptorUserId, CP.IsActive,
+          CP.RegistrationReasonId, CP.IntroducerId, CP.ReceiverNID, CP.ReceiverTitle,
+          CP.StartDate, CP.RegistrarUserId, CP.RegistrationDate
+        FROM dbo.PayedContinusPayment AS PCP WITH (NOLOCK)
+        INNER JOIN dbo.ContinusPayment AS CP WITH (NOLOCK)
+          ON CP.PersonId = PCP.PersonId
+         AND CP.ContinusPaymentSupplyLocationId = PCP.SupplyLocationId
+        INNER JOIN @itSupply AS S ON S.SupplyLocationId = PCP.SupplyLocationId
+        WHERE PCP.TransactionId = @pTrId;';
 
-      INSERT INTO IT.dbo.tbl_PayedContinusPayment_ReceiverNID (
-        Id, PersonId, FamilyCount, SupplyLocationId, BankId, AccountNumber, Money,
-        TransactionId, Date, CenterRegistrarId, ContinusPaymentId, EndDate,
-        AcceptorUserId, IsActive, RegistrationReasonId, IntroducerId, ReceiverNID,
-        ReceiverTitle, StartDate, RegistrarUserId, RegistrationDate
-      )
-      SELECT
-        PCP.Id, PCP.PersonId, PCP.FamilyCount, PCP.SupplyLocationId, PCP.BankId,
-        PCP.AccountNumber, PCP.Money, PCP.TransactionId, PCP.Date, PCP.CenterRegistrarId,
-        CP.ContinusPaymentId, CP.EndDate, CP.AcceptorUserId, CP.IsActive,
-        CP.RegistrationReasonId, CP.IntroducerId, CP.ReceiverNID, CP.ReceiverTitle,
-        CP.StartDate, CP.RegistrarUserId, CP.RegistrationDate
-      FROM dbo.PayedContinusPayment AS PCP WITH (NOLOCK)
-      INNER JOIN dbo.ContinusPayment AS CP WITH (NOLOCK)
-        ON CP.PersonId = PCP.PersonId
-       AND CP.ContinusPaymentSupplyLocationId = PCP.SupplyLocationId
-      INNER JOIN @itSupply AS S ON S.SupplyLocationId = PCP.SupplyLocationId
-      WHERE PCP.TransactionId = @TrId;
+      EXEC sp_executesql @itSql, N'@pTrId bigint', @pTrId = @TrId;
     END
 
     /* Keep draft rows for post-approve draft↔live compare; next Calculate*_Draft clears them. */

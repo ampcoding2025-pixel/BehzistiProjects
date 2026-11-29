@@ -92,13 +92,21 @@ export const AMAR_DB = {
   trustServerCertificate: SQL_TRUST,
 } as const;
 
+function defaultLabConnectionString(driver: string) {
+  return `Driver={${driver}};Server=${TEST_HOST};Database=${TEST_DB_NAME};Trusted_Connection=Yes;TrustServerCertificate=Yes;LoginTimeout=10;`;
+}
+
 /** @deprecated use DB_TARGETS.test */
 export const TEST_DB = {
   host: DB_TARGETS.test.host,
   database: DB_TARGETS.test.database,
   connectionString:
     process.env.PAYDISK_TEST_SQL_CONNECTION ||
-    `Driver={ODBC Driver 18 for SQL Server};Server=${TEST_HOST};Database=${TEST_DB_NAME};Trusted_Connection=Yes;TrustServerCertificate=Yes;LoginTimeout=10;`,
+    // Prefer 18; this host currently ships 17 until ODBC 18 reboot finishes.
+    defaultLabConnectionString(
+      process.env.PAYDISK_TEST_SQL_ODBC_DRIVER ||
+        "ODBC Driver 17 for SQL Server",
+    ),
 } as const;
 
 /** Fallback when no data/db-target.json yet */

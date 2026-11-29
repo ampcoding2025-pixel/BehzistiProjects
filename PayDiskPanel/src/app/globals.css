@@ -818,6 +818,11 @@ table.data .col-actions {
   border-color: color-mix(in srgb, var(--brand) 45%, var(--line));
 }
 
+.ui-switch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .ui-switch__track {
   position: relative;
   flex: 0 0 2.5rem;

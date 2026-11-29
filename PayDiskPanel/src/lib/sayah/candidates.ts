@@ -75,7 +75,9 @@ export async function loadMostamariIbnCandidates(
 }
 
 /**
- * After calculate: pay list Person NID ↔ Sheba for this transaction.
+ * After calculate: Sheba ↔ صاحب حساب for this transaction.
+ * Prefer ContinusPayment.ReceiverNID (matches IBN_AccountNumber.NID); Person.NID
+ * is the مددجو CID and often differs when someone else owns the account.
  */
 export async function loadMostamariPayCandidates(
   trId: number,
@@ -103,27 +105,37 @@ export async function loadMostamariPayCandidates(
   const rs = await req.query(`
     SELECT TOP (${top})
       p.ID AS PersonId,
-      LTRIM(RTRIM(p.NID)) AS NID,
+      LTRIM(RTRIM(p.NID)) AS PersonNID,
+      LTRIM(RTRIM(cp.ReceiverNID)) AS ReceiverNID,
+      LTRIM(RTRIM(i.ReceiverNID)) AS IbnReceiverNID,
+      LTRIM(RTRIM(i.NationalCode)) AS IbnNationalCode,
       LTRIM(RTRIM(p.FirstName)) AS FirstName,
       LTRIM(RTRIM(p.LastName)) AS LastName,
       LTRIM(RTRIM(pay.AccountNumber)) AS AccountNumber,
-      LTRIM(RTRIM(i.IBN)) AS ibn
+      LTRIM(RTRIM(i.ShebaNumber)) AS ibn
     FROM ${payTable} AS pay WITH (NOLOCK)
     INNER JOIN dbo.Person AS p WITH (NOLOCK) ON pay.PersonId = p.ID
-    INNER JOIN dbo.IBN_AccountNumber AS i WITH (NOLOCK)
+    LEFT JOIN dbo.ContinusPayment AS cp WITH (NOLOCK)
+      ON cp.PersonId = pay.PersonId
+     AND cp.ContinusPaymentSupplyLocationId = pay.SupplyLocationId
+    INNER JOIN dbo.IBN_AccountNumber_Calculate AS i WITH (NOLOCK)
       ON i.AccountNumber = pay.AccountNumber
     WHERE pay.TransactionId = @id
-      AND i.IBN IS NOT NULL
-      AND i.IBN <> N''
-      AND i.IBN <> N'null'
-      AND p.NID IS NOT NULL
-      AND LTRIM(RTRIM(p.NID)) <> N''
+      AND i.ShebaNumber IS NOT NULL
+      AND LTRIM(RTRIM(i.ShebaNumber)) <> N''
+      AND LOWER(LTRIM(RTRIM(i.ShebaNumber))) <> N'null'
     ORDER BY pay.Id DESC
   `);
 
   const candidates: SayahCandidate[] = [];
   for (const row of rs.recordset as Record<string, unknown>[]) {
-    const nid = normalizeNationalId(String(row.NID || ""));
+    // Owner id for Sheba: CP.ReceiverNID → Calculate.ReceiverNID → NationalCode → Person.NID
+    const ownerRaw =
+      String(row.ReceiverNID || "").trim() ||
+      String(row.IbnReceiverNID || "").trim() ||
+      String(row.IbnNationalCode || "").trim() ||
+      String(row.PersonNID || "").trim();
+    const nid = normalizeNationalId(ownerRaw);
     const sheba = normalizeShebaId(String(row.ibn || ""));
     if (!nid || !sheba) continue;
     candidates.push({

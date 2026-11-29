@@ -44,8 +44,12 @@ type Props = {
   onNext?: () => void;
   nextDisabled?: boolean;
   nextLabel?: string;
-  /** Optional trailing controls (e.g. Mostamari NavButtons extras). */
-  footerExtra?: ReactNode;
+  /** Controls rendered immediately beside «اجرای تطبیق سیاح». */
+  besideSayah?: ReactNode;
+  /** Keep سیاح as the highlighted primary action (default true). */
+  sayahPrimary?: boolean;
+  /** Fired when user starts «اجرای تطبیق سیاح». */
+  onSayahClick?: () => void;
   /** When true, render only the body (parent supplies NavButtons). */
   hideNav?: boolean;
 };
@@ -86,6 +90,7 @@ export function SayahMatchPanel(props: Props) {
   }, []);
 
   const run = useCallback(async () => {
+    props.onSayahClick?.();
     setRunning(true);
     props.onBusy?.(true);
     props.onError?.(null);
@@ -144,7 +149,7 @@ export function SayahMatchPanel(props: Props) {
       <p className="text-sm text-[var(--ink-soft)] leading-7">
         {props.hint || (
           <>
-            قبل از محاسبه، تعلق شبا به کد/شناسه ملی در سامانه سیاح بانک مرکزی
+            قبل از محاسبه، تعلق شبا به شناسه صاحب حساب (ReceiverNID) در سامانه سیاح بانک مرکزی
             بررسی می‌شود تا دیسکت با عدم تطابق صادر نشود.
           </>
         )}
@@ -218,7 +223,7 @@ export function SayahMatchPanel(props: Props) {
         <FaDataTable
           columns={["nationalId", "shebaId", "message"]}
           columnTitles={{
-            nationalId: "کد/شناسه",
+            nationalId: "شناسه صاحب حساب",
             shebaId: "شبا",
             message: "نتیجه",
           }}
@@ -245,13 +250,16 @@ export function SayahMatchPanel(props: Props) {
           ) : null}
           <button
             type="button"
-            className="btn btn-primary"
+            className={
+              props.sayahPrimary === false ? "btn btn-ghost" : "btn btn-primary"
+            }
             disabled={locked || svc?.configured === false}
             onClick={() => void run()}
           >
             {running ? <LoadingSpinner size="sm" inline /> : null}
             اجرای تطبیق سیاح
           </button>
+          {props.besideSayah}
           {props.onNext ? (
             <button
               type="button"
@@ -262,18 +270,22 @@ export function SayahMatchPanel(props: Props) {
               {props.nextLabel || "ادامه به محاسبه"}
             </button>
           ) : null}
-          {props.footerExtra}
         </div>
       ) : (
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={locked || svc?.configured === false}
-          onClick={() => void run()}
-        >
-          {running ? <LoadingSpinner size="sm" inline /> : null}
-          اجرای تطبیق سیاح
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className={
+              props.sayahPrimary === false ? "btn btn-ghost" : "btn btn-primary"
+            }
+            disabled={locked || svc?.configured === false}
+            onClick={() => void run()}
+          >
+            {running ? <LoadingSpinner size="sm" inline /> : null}
+            اجرای تطبیق سیاح
+          </button>
+          {props.besideSayah}
+        </div>
       )}
 
       {!props.gateOk && props.checked && props.isAdmin ? (

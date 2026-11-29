@@ -166,6 +166,23 @@ export async function POST(req: Request) {
         ? ` · ${batch.transports.join("+")}`
         : "";
 
+    const sampleErr =
+      (Array.isArray(batch.errors) &&
+        batch.errors[0] &&
+        typeof batch.errors[0] === "object" &&
+        (batch.errors[0] as { result?: { message?: string | null } }).result
+          ?.message) ||
+      null;
+    const transportHint =
+      sampleErr &&
+      /مهلت|timeout|econnrefused|enotfound|network|tls|cert|unreachable/i.test(
+        sampleErr,
+      )
+        ? ` — سرویس سیاح از این سرور در دسترس نیست (${sampleErr}). مسیر HTTPS به gservices.nix.gov.ir و gsbservices.iran.gov.ir را باز کنید.`
+        : sampleErr
+          ? ` — ${sampleErr}`
+          : "";
+
     return NextResponse.json({
       ok: true,
       scope,
@@ -177,7 +194,7 @@ export async function POST(req: Request) {
         ? `تطبیق موفق: ${batch.matchCount.toLocaleString("fa-IR")} از ${batch.checked.toLocaleString("fa-IR")}${via}`
         : batch.mismatchCount > 0
           ? `${batch.mismatchCount.toLocaleString("fa-IR")} عدم تطبیق شبا↔کد ملی — قبل از محاسبه رفع کنید`
-          : `${batch.errorCount.toLocaleString("fa-IR")} خطا از سرویس سیاح — دوباره تلاش کنید`,
+          : `${batch.errorCount.toLocaleString("fa-IR")} خطا از سرویس سیاح${transportHint}`,
       dbLabel: getActiveDbLabel(),
     });
   } catch (err) {

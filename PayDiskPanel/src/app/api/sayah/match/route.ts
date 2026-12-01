@@ -51,6 +51,7 @@ export async function POST(req: Request) {
     /** mostamari-ibn | mostamari-pay | yarane-center | single */
     scope?: string;
     trId?: number;
+    supplyLocationId?: number;
     limit?: number;
     delayMs?: number;
     concurrency?: number;
@@ -126,12 +127,22 @@ export async function POST(req: Request) {
       }
       loaded = await loadMostamariPayCandidates(trId, limit);
     } else if (scope === "yarane-center") {
-      loaded = await loadYaraneCenterCandidates(limit);
+      const trId = Number(body?.trId || 0);
+      if (!trId) {
+        return NextResponse.json(
+          { ok: false, message: "trId برای yarane-center لازم است" },
+          { status: 400 },
+        );
+      }
+      const supplyLocationId = Number(body?.supplyLocationId || 0) || undefined;
+      loaded = await loadYaraneCenterCandidates(trId, limit, supplyLocationId);
     } else {
       loaded = await loadMostamariIbnCandidates(limit);
     }
 
     if (loaded.candidates.length === 0) {
+      // Empty Yarane scope must block approve; Mostamari ibn sampling can stay soft.
+      const gateOk = scope !== "yarane-center" && scope !== "mostamari-pay";
       return NextResponse.json({
         ok: true,
         scope,
@@ -148,7 +159,7 @@ export async function POST(req: Request) {
             ? "ردیفی با کد ملی و شبا برای تطبیق یافت نشد"
             : "نمونه قابل ارسال به سیاح نبود (فرمت شبا/کد ملی)",
         dbLabel: getActiveDbLabel(),
-        gateOk: true,
+        gateOk,
       });
     }
 

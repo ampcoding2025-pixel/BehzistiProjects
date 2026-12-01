@@ -1,6 +1,10 @@
 import { getReadPool, sql } from "@/lib/db/pool";
-import { resolveMostamariPayTable } from "@/lib/lab/calc-draft";
 import {
+  resolveMostamariPayTable,
+  resolveYaranePayTable,
+} from "@/lib/lab/calc-draft";
+import {
+  fixShebaId,
   normalizeNationalId,
   normalizeShebaId,
   type SayahAccountOwnerType,
@@ -152,47 +156,15 @@ export async function loadMostamariPayCandidates(
   return { candidates, totalEligible };
 }
 
-/**
- * Yarane pre-calculate: Center NationalId ↔ Center.IBN (حقیقی/حقوقی via IsPersonal).
- */
-export async function loadYaraneCenterCandidates(
-  limit = 40,
-): Promise<{ candidates: SayahCandidate[]; totalEligible: number }> {
-  const pool = await getReadPool();
-  const top = clampLimit(limit);
-
-  const countRs = await pool.request().query(`
-    SELECT COUNT_BIG(*) AS cnt
-    FROM dbo.Center WITH (NOLOCK)
-    WHERE IBN IS NOT NULL
-      AND LTRIM(RTRIM(IBN)) <> N''
-      AND IBN <> N'null'
-      AND NationalId IS NOT NULL
-      AND LTRIM(RTRIM(NationalId)) <> N''
-  `);
-  const totalEligible = Number(countRs.recordset[0]?.cnt || 0);
-
-  const req = pool.request();
-  req.timeout = 60_000;
-  const rs = await req.query(`
-    SELECT TOP (${top})
-      CenterId,
-      LTRIM(RTRIM(CenterTitle)) AS CenterTitle,
-      LTRIM(RTRIM(IBN)) AS ibn,
-      LTRIM(RTRIM(NationalId)) AS NationalId,
-      ISNULL(IsPersonal, 0) AS IsPersonal
-    FROM dbo.Center WITH (NOLOCK)
-    WHERE IBN IS NOT NULL
-      AND LTRIM(RTRIM(IBN)) <> N''
-      AND IBN <> N'null'
-      AND NationalId IS NOT NULL
-      AND LTRIM(RTRIM(NationalId)) <> N''
-    ORDER BY CenterId DESC
-  `);
-
+function mapYaraneCenterRows(
+  rows: Array<Record<string, unknown>>,
+): SayahCandidate[] {
   const candidates: SayahCandidate[] = [];
-  for (const row of rs.recordset as Record<string, unknown>[]) {
-    const sheba = normalizeShebaId(String(row.ibn || ""));
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const fromIbn = fixShebaId(String(row.ibn || ""));
+    const fromAcc = fixShebaId(String(row.Account || ""));
+    const sheba = fromIbn.sheba || fromAcc.sheba;
     if (!sheba) continue;
     const isPersonal = Number(row.IsPersonal) === 1;
     const natRaw = String(row.NationalId || "").replace(/\D/g, "");
@@ -202,21 +174,24 @@ export async function loadYaraneCenterCandidates(
     let nationalId: string;
     let legalId: string;
 
-    if (isPersonal) {
+    if (isPersonal && natRaw.length === 10) {
       accountOwnerType = "1";
       const nid = normalizeNationalId(natRaw);
       if (!nid) continue;
       nationalId = nid;
       legalId = "0";
     } else {
-      // حقوقی ایرانی — شناسه ملی/حقوقی در legalId
+      // حقوقی (or NationalId not 10 digits) — شناسه ملی/حقوقی در legalId
       accountOwnerType = "2";
       nationalId = "0";
       legalId = natRaw;
     }
 
+    const id = `c-${row.CenterId}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
     candidates.push({
-      id: `c-${row.CenterId}`,
+      id,
       label: String(row.CenterTitle || row.CenterId),
       source: "yarane-center",
       accountOwnerType,
@@ -225,5 +200,173 @@ export async function loadYaraneCenterCandidates(
       shebaId: sheba,
     });
   }
-  return { candidates, totalEligible };
+  return candidates;
+}
+
+async function resolveSupplyForTxn(
+  trId: number,
+  hint?: number,
+): Promise<number | undefined> {
+  if (hint && hint > 0) return hint;
+  const pool = await getReadPool();
+  const req = pool.request();
+  req.timeout = 30_000;
+  req.input("id", sql.Int, trId);
+  try {
+    const rs = await req.query(`
+      SELECT TOP 1 sid FROM (
+        SELECT MakeOverSupplyLocationId AS sid
+        FROM dbo.PayedMakeOvers WITH (NOLOCK)
+        WHERE TransactionId = @id AND MakeOverSupplyLocationId IS NOT NULL
+        UNION ALL
+        SELECT TRY_CONVERT(int, NULLIF(LTRIM(RTRIM(Key1)), N'')) AS sid
+        FROM dbo.MakeOverTransactions WITH (NOLOCK)
+        WHERE Id = @id
+      ) x
+      WHERE sid IS NOT NULL AND sid > 0
+    `);
+    const sid = Number(rs.recordset[0]?.sid || 0);
+    if (sid > 0) return sid;
+  } catch {
+    /* fall through */
+  }
+  try {
+    const draftReq = pool.request();
+    draftReq.timeout = 30_000;
+    draftReq.input("id", sql.Int, trId);
+    const drs = await draftReq.query(`
+      SELECT TOP 1 MakeOverSupplyLocationId AS sid
+      FROM dbo.PayedMakeOvers_Draft WITH (NOLOCK)
+      WHERE TransactionId = @id AND MakeOverSupplyLocationId IS NOT NULL
+    `);
+    const sid = Number(drs.recordset[0]?.sid || 0);
+    return sid > 0 ? sid : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const CENTER_SELECT = `
+  cntr.CenterId,
+  LTRIM(RTRIM(cntr.CenterTitle)) AS CenterTitle,
+  LTRIM(RTRIM(cntr.IBN)) AS ibn,
+  LTRIM(RTRIM(cntr.Account)) AS Account,
+  LTRIM(RTRIM(cntr.NationalId)) AS NationalId,
+  ISNULL(cntr.IsPersonal, 0) AS IsPersonal
+`;
+
+const CENTER_HAS_ID_SHEBA = `
+  cntr.NationalId IS NOT NULL
+  AND LTRIM(RTRIM(cntr.NationalId)) <> N''
+  AND (
+    (cntr.IBN IS NOT NULL AND LTRIM(RTRIM(cntr.IBN)) <> N'' AND cntr.IBN <> N'null')
+    OR (cntr.Account IS NOT NULL AND LTRIM(RTRIM(cntr.Account)) <> N'')
+  )
+`;
+
+async function queryCentersForTxn(
+  trId: number,
+  top: number,
+): Promise<Array<Record<string, unknown>>> {
+  const pool = await getReadPool();
+  // Try draft ∪ live first; if Draft missing, fall back to resolved single table.
+  try {
+    const req = pool.request();
+    req.timeout = 90_000;
+    req.input("id", sql.Int, trId);
+    const rs = await req.query(`
+      SELECT TOP (${top})
+        ${CENTER_SELECT}
+      FROM (
+        SELECT DISTINCT CenterId
+        FROM (
+          SELECT CenterId FROM dbo.PayedMakeOvers_Draft WITH (NOLOCK)
+          WHERE TransactionId = @id AND CenterId IS NOT NULL
+          UNION
+          SELECT CenterId FROM dbo.PayedMakeOvers WITH (NOLOCK)
+          WHERE TransactionId = @id AND CenterId IS NOT NULL
+        ) u
+      ) x
+      INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON cntr.CenterId = x.CenterId
+      WHERE ${CENTER_HAS_ID_SHEBA}
+      ORDER BY cntr.CenterId DESC
+    `);
+    return rs.recordset as Array<Record<string, unknown>>;
+  } catch {
+    const payTable = await resolveYaranePayTable(trId);
+    const req = pool.request();
+    req.timeout = 90_000;
+    req.input("id", sql.Int, trId);
+    const rs = await req.query(`
+      SELECT TOP (${top})
+        ${CENTER_SELECT}
+      FROM (
+        SELECT DISTINCT CenterId
+        FROM ${payTable} WITH (NOLOCK)
+        WHERE TransactionId = @id AND CenterId IS NOT NULL
+      ) x
+      INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON cntr.CenterId = x.CenterId
+      WHERE ${CENTER_HAS_ID_SHEBA}
+      ORDER BY cntr.CenterId DESC
+    `);
+    return rs.recordset as Array<Record<string, unknown>>;
+  }
+}
+
+async function queryCentersForSupply(
+  supplyId: number,
+  top: number,
+): Promise<Array<Record<string, unknown>>> {
+  const pool = await getReadPool();
+  const req = pool.request();
+  req.timeout = 90_000;
+  req.input("sid", sql.Int, supplyId);
+  const rs = await req.query(`
+    SELECT TOP (${top})
+      ${CENTER_SELECT}
+    FROM (
+      SELECT DISTINCT TOP (800) p.CenterId
+      FROM dbo.PayedMakeOvers AS p WITH (NOLOCK)
+      WHERE p.MakeOverSupplyLocationId = @sid
+        AND p.CenterId IS NOT NULL
+      ORDER BY p.CenterId DESC
+    ) x
+    INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON cntr.CenterId = x.CenterId
+    WHERE ${CENTER_HAS_ID_SHEBA}
+    ORDER BY cntr.CenterId DESC
+  `);
+  return rs.recordset as Array<Record<string, unknown>>;
+}
+
+/**
+ * Yarane Sayah: Center.NationalId ↔ Center.IBN/Account for centers related to a txn.
+ * Reads draft ∪ live for the TrId; else same supplyLocationId history.
+ */
+export async function loadYaraneCenterCandidates(
+  trId: number,
+  limit = 40,
+  supplyLocationId?: number,
+): Promise<{ candidates: SayahCandidate[]; totalEligible: number }> {
+  if (!Number.isFinite(trId) || trId <= 0) {
+    throw new Error("trId برای تطبیق مراکز یارانه لازم است");
+  }
+  const top = clampLimit(limit);
+  const supplyId = await resolveSupplyForTxn(trId, supplyLocationId);
+
+  let rows = await queryCentersForTxn(trId, top);
+  let source: "txn" | "supply" | "none" = rows.length ? "txn" : "none";
+
+  if (!rows.length && supplyId && supplyId > 0) {
+    rows = await queryCentersForSupply(supplyId, top);
+    if (rows.length) source = "supply";
+  }
+
+  const candidates = mapYaraneCenterRows(rows);
+  const totalEligible =
+    source === "none" ? 0 : Math.max(rows.length, candidates.length);
+
+  return {
+    candidates,
+    totalEligible,
+  };
 }

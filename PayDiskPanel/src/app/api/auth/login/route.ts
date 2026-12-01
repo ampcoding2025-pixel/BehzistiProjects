@@ -17,6 +17,15 @@ import {
 const NO_ACCESS_FA = "شما حق دسترسی ندارید";
 const BAD_CREDS_FA = "نام کاربری یا رمز عبور نادرست است";
 
+function withTimeout<T>(p: Promise<T>, ms: number) {
+  return Promise.race<T | undefined>([
+    p.catch(() => undefined),
+    new Promise<undefined>((resolve) =>
+      setTimeout(() => resolve(undefined), ms),
+    ),
+  ]);
+}
+
 export async function POST(req: Request) {
   const client = clientInfoFromRequest(req);
   const body = (await req.json().catch(() => null)) as {
@@ -24,8 +33,13 @@ export async function POST(req: Request) {
     password?: string;
   } | null;
 
+  // Never block HTTP login on App DB (often unreachable off lab VPN).
+  const audit = (opts: Parameters<typeof recordLoginEvent>[0]) => {
+    void withTimeout(recordLoginEvent(opts), 1500);
+  };
+
   if (!body?.username || !body?.password) {
-    await recordLoginEvent({
+    audit({
       username: body?.username ? normalizeLoginId(body.username) : null,
       outcome: "missing_fields",
       client,
@@ -39,12 +53,12 @@ export async function POST(req: Request) {
   const username = normalizeLoginId(body.username);
   const password = body.password.trim();
 
-  // Hydrate allowlist from PayDiskPanel DB before checks.
-  await refreshPanelUsersCache().catch(() => undefined);
+  // Hydrate allowlist briefly; fall back to DEFAULT_USERS if App DB hangs.
+  await withTimeout(refreshPanelUsersCache(), 2000);
 
   // Strict allowlist: unknown usernames never reach DB auth.
   if (!isLoginAllowed(username)) {
-    await recordLoginEvent({
+    audit({
       username,
       outcome: "not_allowlisted",
       client,
@@ -57,7 +71,7 @@ export async function POST(req: Request) {
 
   // Prefer hashed/encrypted password in app DB; sync findUser as fallback.
   let user =
-    (await verifyPanelLocalPassword(username, password).catch(() => undefined)) ||
+    (await withTimeout(verifyPanelLocalPassword(username, password), 2000)) ||
     findUser(username, password);
 
   if (!user) {
@@ -65,7 +79,7 @@ export async function POST(req: Request) {
     // Local-bypass accounts must not fall through to DB with wrong password
     // and accidentally succeed if a same-named DB user exists.
     if (entry?.localBypass) {
-      await recordLoginEvent({
+      audit({
         username,
         outcome: "bad_password",
         client,
@@ -78,7 +92,10 @@ export async function POST(req: Request) {
     }
 
     try {
-      const db = await authenticateDbUser(username, password);
+      const db = await withTimeout(
+        authenticateDbUser(username, password),
+        8000,
+      );
       if (db) {
         user = {
           username: db.username,
@@ -88,7 +105,7 @@ export async function POST(req: Request) {
         };
       }
     } catch {
-      await recordLoginEvent({
+      audit({
         username,
         outcome: "db_unreachable",
         client,
@@ -97,7 +114,7 @@ export async function POST(req: Request) {
   }
 
   if (!user) {
-    await recordLoginEvent({
+    audit({
       username,
       outcome: "bad_password",
       client,
@@ -115,7 +132,7 @@ export async function POST(req: Request) {
     role: user.role,
   });
 
-  await recordLoginEvent({
+  audit({
     username: user.username,
     outcome: "success",
     client,

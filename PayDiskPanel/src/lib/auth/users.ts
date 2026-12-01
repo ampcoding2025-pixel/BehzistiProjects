@@ -58,11 +58,21 @@ export function findUser(username: string, password: string) {
   const pwd = password.trim();
   const row = entry as PanelUserRow;
   if (row.isEnabled === false) return undefined;
-  if (entry.localBypass && entry.password && entry.password === pwd) {
-    return entry;
+  // App-DB rows may have empty plaintext when PasswordEnc decrypt fails —
+  // fall back to seeded DEFAULT_USERS password for local-bypass accounts.
+  const seeded = DEFAULT_USERS.find(
+    (u) => u.username.toLowerCase() === normalizeLoginId(username).toLowerCase(),
+  );
+  const expected =
+    (entry.password && entry.password.length > 0
+      ? entry.password
+      : seeded?.password) || "";
+  if (!expected) return undefined;
+  if ((entry.localBypass || seeded?.localBypass) && expected === pwd) {
+    return { ...entry, password: expected, localBypass: true };
   }
-  if (!entry.localBypass && entry.password && entry.password === pwd) {
-    return entry;
+  if (!entry.localBypass && expected === pwd) {
+    return { ...entry, password: expected };
   }
   return undefined;
 }

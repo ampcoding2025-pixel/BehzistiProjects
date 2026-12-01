@@ -129,13 +129,14 @@ export default function MostamariReturnsPage() {
             افرادی که در مرحلهٔ تایید از پرداخت این دوره کنار گذاشته شده‌اند اینجا
             می‌مانند تا بعداً بررسی و پرداخت شوند. دیسکت بانک آن‌ها را شامل نمی‌شود.
           </p>
-          {backend === "app-db" ? (
+          {backend === "pay-table" ? (
             <p className="text-xs text-[var(--ink-soft)]">
-              ذخیره در دیتابیس برنامهٔ PayDiskPanel (۱۰.۰.۲۸.۱۰).
+              فلگ <code>IsNotPaid</code> روی ردیف محاسبه در دیتابیس فعال (۱۵۵) —
+              ۱ = عدم پرداخت، ۰ = پرداخت. جدول جداگانه نیست.
             </p>
-          ) : backend === "file" ? (
+          ) : backend === "app-db" || backend === "file" ? (
             <p className="text-xs text-[var(--ink-soft)]">
-              پشتیبان فایل محلی — دیتابیس برنامه در دسترس نبود.
+              ذخیرهٔ قدیمی — پنل را ری‌استارت کنید تا فلگ روی جدول محاسبه استفاده شود.
             </p>
           ) : null}
 

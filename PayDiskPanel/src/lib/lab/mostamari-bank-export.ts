@@ -2,10 +2,7 @@ import { createWriteStream } from "fs";
 import { once } from "events";
 import path from "path";
 import { getReadPool, sql } from "@/lib/db/pool";
-import {
-  getActiveMostamariHoldKeySet,
-  isRowHeld,
-} from "@/lib/lab/mostamari-pay-hold";
+import { ensureMostamariNotPaidColumns, sqlIsPayable } from "@/lib/lab/pay-not-paid";
 import { yaraneDisketteUncRoot } from "@/lib/lab/yarane-export";
 import type { MostamariExportIbnScope } from "@/lib/mostamari/export-formats";
 
@@ -74,7 +71,9 @@ export async function* iterateMostamariBankDiskette(
   const scope = normalizeIbnScope(ibnScope);
   const scopePred = ibnScopeSql(scope);
   const needsIbn = scope !== "all";
-  const holdKeys = await getActiveMostamariHoldKeySet(trId);
+  // Ensure IsNotPaid exists on 155; diskette only pays rows with flag 0.
+  await ensureMostamariNotPaidColumns().catch(() => undefined);
+  const payablePred = `AND ${sqlIsPayable("p")}`;
   const pool = await getReadPool();
   let afterId = 0;
 
@@ -98,6 +97,7 @@ export async function* iterateMostamariBankDiskette(
         ON i.AccountNumber = p.AccountNumber
       WHERE p.TransactionId = @id
         AND p.Id > @afterId
+        ${payablePred}
         ${scopePred}
       ORDER BY p.Id
     `
@@ -110,6 +110,7 @@ export async function* iterateMostamariBankDiskette(
       FROM dbo.PayedContinusPayment AS p WITH (NOLOCK)
       WHERE p.TransactionId = @id
         AND p.Id > @afterId
+        ${payablePred}
       ORDER BY p.Id
     `,
     );
@@ -124,9 +125,6 @@ export async function* iterateMostamariBankDiskette(
 
     let chunk = "";
     for (const row of rows) {
-      if (holdKeys.size && isRowHeld(holdKeys, row.PersonId, row.AccountNumber)) {
-        continue;
-      }
       chunk += `${formatMostamariBankRecord(row.AccountNumber, row.Money)}\r\n`;
     }
     if (chunk) yield chunk;

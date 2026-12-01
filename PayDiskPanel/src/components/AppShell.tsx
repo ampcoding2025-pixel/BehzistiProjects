@@ -35,6 +35,11 @@ const NAV_GROUPS: NavGroup[] = [
         hint: "ویزارد یارانه",
         wizardReset: true,
       },
+      {
+        href: "/mostamari/returns",
+        label: "برگشتی مستمری",
+        hint: "ثبت مبالغ منفی پس از برگشتی",
+      },
     ],
   },
   {
@@ -76,11 +81,6 @@ const NAV_GROUPS: NavGroup[] = [
         href: "/settings/yarane-thresholds",
         label: "مبالغ یارانه",
         hint: "سقف و کف محل تأمین (فقط مشاهده)",
-      },
-      {
-        href: "/mostamari/returns",
-        label: "برگشتی مستمری",
-        hint: "ثبت مبالغ منفی پس از برگشتی",
       },
     ],
   },

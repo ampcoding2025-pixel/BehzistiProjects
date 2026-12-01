@@ -1118,6 +1118,15 @@ export async function labExportMostamariBank(trId: number, fileName?: string) {
     errors.push(err instanceof Error ? err.message : String(err));
   }
 
+  // dbo.Export ignores IsNotPaid — only safe when there are no برگشتی rows.
+  const holdCount = await countActiveMostamariHolds(trId).catch(() => 0);
+  if (holdCount > 0) {
+    throw new Error(
+      `ساخت دیسکت بانک ناموفق (UNC: ${errors[0] || "—"}).\n` +
+        `dbo.Export استفاده نشد چون ${holdCount.toLocaleString("fa-IR")} ردیف IsNotPaid=1 دارد و SP فلگ را رعایت نمی‌کند.`,
+    );
+  }
+
   try {
     assertSqlProc("Export");
     await labExecProc("Export", { trId });

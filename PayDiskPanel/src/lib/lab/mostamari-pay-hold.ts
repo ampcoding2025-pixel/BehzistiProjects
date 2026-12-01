@@ -1,18 +1,18 @@
 /**
- * Hold / «برگشتی قبل از پرداخت» — excluded from bank pay for later assessment.
- * Primary store: PayDiskPanel app DB (10.0.28.10). JSON file is emergency fallback.
+ * Hold / «برگشتی قبل از پرداخت» — flag on the calc row itself (155).
+ * IsNotPaid = 1 → will not be paid; 0 → will be paid.
+ * No separate MostamariPayHold table.
  */
-import { promises as fs } from "fs";
-import path from "path";
-import { randomUUID } from "crypto";
 import {
-  appDbEnabled,
-  ensureAppSchema,
-  getAppPool,
-  getAppSql,
-  migrateJsonHoldsIfNeeded,
-  writeAppAudit,
-} from "@/lib/db/app-db";
+  ensureMostamariNotPaidColumns,
+  IS_NOT_PAID_COL,
+  NOT_PAID_REASON_COL,
+  NOT_PAID_REVIEWED_COL,
+  sqlIsNotPaid,
+} from "@/lib/lab/pay-not-paid";
+import { resolveMostamariPayTable } from "@/lib/lab/calc-draft";
+import { getReadPool, getWritePool, sql } from "@/lib/db/pool";
+import { targetAllowsWrites } from "@/lib/db/config";
 
 export type MostamariHoldStatus = "pending" | "assessed" | "released";
 
@@ -40,14 +40,7 @@ export type MostamariPayHoldKey = {
 
 export type MostamariHoldPayScope = "all" | "pay" | "hold";
 
-const HOLD_FILE = path.join(process.cwd(), "data", "mostamari-pay-holds.json");
-
-type FileStore = { version: 1; rows: MostamariPayHoldRow[] };
-type Backend = "app-db" | "file";
-
-let backend: Backend | null = null;
-let fileLock: Promise<void> = Promise.resolve();
-let migratedOnce = false;
+type Backend = "pay-table";
 
 function holdKey(personId: number, accountNumber: string) {
   return `${personId}|${String(accountNumber || "").trim()}`;
@@ -57,99 +50,30 @@ function normalizeAcc(acc: unknown) {
   return String(acc ?? "").trim();
 }
 
-async function withFileLock<T>(fn: () => Promise<T>): Promise<T> {
-  const prev = fileLock;
-  let release!: () => void;
-  fileLock = new Promise<void>((r) => {
-    release = r;
-  });
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-  }
+function statusFromFlags(isNotPaid: number, reviewed: number): MostamariHoldStatus {
+  if (!isNotPaid) return "released";
+  return reviewed ? "assessed" : "pending";
 }
 
-async function readFileStore(): Promise<FileStore> {
-  try {
-    const raw = await fs.readFile(HOLD_FILE, "utf8");
-    const parsed = JSON.parse(raw) as FileStore;
-    if (!parsed || !Array.isArray(parsed.rows)) return { version: 1, rows: [] };
-    return { version: 1, rows: parsed.rows };
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (code === "ENOENT") return { version: 1, rows: [] };
-    throw err;
-  }
+async function payTablesForTr(trId: number): Promise<string[]> {
+  const primary = await resolveMostamariPayTable(trId);
+  const tables = [primary];
+  const other =
+    primary === "dbo.PayedContinusPayment"
+      ? "dbo.PayedContinusPayment_Draft"
+      : "dbo.PayedContinusPayment";
+  if (!tables.includes(other)) tables.push(other);
+  return tables;
 }
 
-async function writeFileStore(store: FileStore) {
-  await fs.mkdir(path.dirname(HOLD_FILE), { recursive: true });
-  const tmp = `${HOLD_FILE}.${process.pid}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(store, null, 2), "utf8");
-  await fs.rename(tmp, HOLD_FILE);
-}
-
-function mapSqlRow(r: Record<string, unknown>): MostamariPayHoldRow {
-  return {
-    id: String(r.RowKey || r.Id || ""),
-    transactionId: Number(r.TransactionId),
-    personId: Number(r.PersonId),
-    accountNumber: normalizeAcc(r.AccountNumber),
-    supplyLocationId:
-      r.SupplyLocationId == null ? null : Number(r.SupplyLocationId),
-    nid: r.NID == null ? null : String(r.NID),
-    firstName: r.FirstName == null ? null : String(r.FirstName),
-    lastName: r.LastName == null ? null : String(r.LastName),
-    money: r.Money == null ? null : Number(r.Money),
-    reason: r.Reason == null ? null : String(r.Reason),
-    status: (String(r.Status || "pending") as MostamariHoldStatus) || "pending",
-    heldAt:
-      r.HeldAt instanceof Date
-        ? r.HeldAt.toISOString()
-        : String(r.HeldAt || new Date().toISOString()),
-    heldBy: r.HeldBy == null ? null : String(r.HeldBy),
-    notes: r.Notes == null ? null : String(r.Notes),
-  };
-}
-
-/** Prefer PayDiskPanel app DB; fall back to local JSON within ~2s. */
+/** Prefer 155 pay-table flags; always this backend. */
 export async function ensureMostamariPayHoldStore(): Promise<Backend> {
-  if (backend) return backend;
-  const useFile = async (): Promise<Backend> => {
-    backend = "file";
-    await withFileLock(async () => {
-      const s = await readFileStore();
-      await writeFileStore(s);
-    });
-    return backend;
-  };
-  if (!appDbEnabled()) return useFile();
-  try {
-    const kind = await Promise.race([
-      (async (): Promise<Backend> => {
-        await ensureAppSchema();
-        if (!migratedOnce) {
-          migratedOnce = true;
-          await migrateJsonHoldsIfNeeded().catch(() => ({ migrated: 0 }));
-        }
-        backend = "app-db";
-        return "app-db";
-      })(),
-      new Promise<Backend>((resolve) =>
-        setTimeout(() => resolve("file"), 2000),
-      ),
-    ]);
-    if (kind === "app-db" && backend === "app-db") return "app-db";
-    return useFile();
-  } catch {
-    return useFile();
-  }
+  await ensureMostamariNotPaidColumns();
+  return "pay-table";
 }
 
-export function mostamariPayHoldBackend() {
-  return backend;
+export function mostamariPayHoldBackend(): Backend | null {
+  return "pay-table";
 }
 
 export async function listMostamariPayHolds(opts: {
@@ -166,123 +90,150 @@ export async function listMostamariPayHolds(opts: {
   pageSize: number;
   totalPages: number;
 }> {
-  const backendKind = await ensureMostamariPayHoldStore();
+  await ensureMostamariNotPaidColumns();
   const page = Math.max(1, Math.floor(opts.page || 1));
   const pageSize = Math.min(200, Math.max(1, Math.floor(opts.pageSize || 20)));
   const status = opts.status || "pending";
   const q = (opts.q || "").trim();
 
-  if (backendKind === "app-db") {
-    const pool = await getAppPool();
-    const sql = await getAppSql();
-    const whereParts: string[] = ["1=1"];
-    if (opts.trId && opts.trId > 0) whereParts.push("TransactionId = @trId");
-    if (status !== "all") whereParts.push("Status = @status");
-    if (q) {
-      whereParts.push(
-        "(NID LIKE @q OR FirstName LIKE @q OR LastName LIKE @q OR CAST(PersonId AS nvarchar(30)) LIKE @q)",
-      );
-    }
-    const whereSql = `WHERE ${whereParts.join(" AND ")}`;
+  const pool = await getReadPool();
+  const payTable =
+    opts.trId && opts.trId > 0
+      ? await resolveMostamariPayTable(opts.trId)
+      : "dbo.PayedContinusPayment";
 
-    const bindFilters = (req: {
-      input: (n: string, t: unknown, v: unknown) => unknown;
-    }) => {
-      if (opts.trId && opts.trId > 0) req.input("trId", sql.Int, opts.trId);
-      if (status !== "all") req.input("status", sql.NVarChar, status);
-      if (q) req.input("q", sql.NVarChar, `%${q}%`);
-    };
-
-    const countReq = pool.request();
-    bindFilters(countReq);
-    const countRs = await countReq.query(`
-      SELECT COUNT_BIG(*) AS total
-      FROM dbo.MostamariPayHold WITH (NOLOCK)
-      ${whereSql}
-    `);
-    const total = Number(countRs.recordset[0]?.total || 0);
-
-    const dataReq = pool.request();
-    dataReq.input("offset", sql.Int, (page - 1) * pageSize);
-    dataReq.input("fetchN", sql.Int, pageSize);
-    bindFilters(dataReq);
-    const data = await dataReq.query(`
-      SELECT *
-      FROM dbo.MostamariPayHold WITH (NOLOCK)
-      ${whereSql}
-      ORDER BY HeldAt DESC, Id DESC
-      OFFSET @offset ROWS FETCH NEXT @fetchN ROWS ONLY
-    `);
-    return {
-      backend: "app-db",
-      rows: (data.recordset as Record<string, unknown>[]).map(mapSqlRow),
-      total,
-      page,
-      pageSize,
-      totalPages: Math.max(1, Math.ceil(total / pageSize) || 1),
-    };
+  const whereParts: string[] = [sqlIsNotPaid("p")];
+  if (opts.trId && opts.trId > 0) whereParts.push("p.TransactionId = @trId");
+  if (status === "pending") {
+    whereParts.push(`ISNULL(p.${NOT_PAID_REVIEWED_COL}, 0) = 0`);
+  } else if (status === "assessed") {
+    whereParts.push(`ISNULL(p.${NOT_PAID_REVIEWED_COL}, 0) = 1`);
+  } else if (status === "released") {
+    // released rows are IsNotPaid=0 — not in this list by design
+    whereParts.push("1=0");
   }
+  if (q) {
+    whereParts.push(
+      `(LTRIM(RTRIM(per.NID)) LIKE @q OR per.FirstName LIKE @q OR per.LastName LIKE @q OR CAST(p.PersonId AS nvarchar(30)) LIKE @q)`,
+    );
+  }
+  const whereSql = `WHERE ${whereParts.join(" AND ")}`;
 
-  return withFileLock(async () => {
-    const store = await readFileStore();
-    let rows = store.rows.filter((r) => {
-      if (opts.trId && opts.trId > 0 && r.transactionId !== opts.trId) return false;
-      if (status !== "all" && r.status !== status) return false;
-      if (q) {
-        const hay = `${r.nid || ""} ${r.firstName || ""} ${r.lastName || ""} ${r.personId}`;
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-    rows = rows.sort((a, b) => (a.heldAt < b.heldAt ? 1 : -1));
-    const total = rows.length;
-    const slice = rows.slice((page - 1) * pageSize, page * pageSize);
+  const bind = (req: {
+    input: (n: string, t: unknown, v: unknown) => unknown;
+  }) => {
+    if (opts.trId && opts.trId > 0) req.input("trId", sql.Int, opts.trId);
+    if (q) req.input("q", sql.NVarChar, `%${q}%`);
+  };
+
+  const countReq = pool.request();
+  countReq.timeout = 90_000;
+  bind(countReq);
+  const countRs = await countReq.query(`
+    SELECT COUNT_BIG(*) AS total
+    FROM ${payTable} AS p WITH (NOLOCK)
+    LEFT JOIN dbo.Person AS per WITH (NOLOCK) ON per.ID = p.PersonId
+    ${whereSql}
+  `);
+  const total = Number(countRs.recordset[0]?.total || 0);
+
+  const dataReq = pool.request();
+  dataReq.timeout = 90_000;
+  dataReq.input("offset", sql.Int, (page - 1) * pageSize);
+  dataReq.input("fetchN", sql.Int, pageSize);
+  bind(dataReq);
+  const data = await dataReq.query(`
+    SELECT
+      p.Id AS PayId,
+      p.TransactionId,
+      p.PersonId,
+      LTRIM(RTRIM(p.AccountNumber)) AS AccountNumber,
+      p.SupplyLocationId,
+      LTRIM(RTRIM(per.NID)) AS NID,
+      LTRIM(RTRIM(per.FirstName)) AS FirstName,
+      LTRIM(RTRIM(per.LastName)) AS LastName,
+      p.Money,
+      p.${NOT_PAID_REASON_COL} AS Reason,
+      p.${IS_NOT_PAID_COL} AS IsNotPaid,
+      p.${NOT_PAID_REVIEWED_COL} AS Reviewed
+    FROM ${payTable} AS p WITH (NOLOCK)
+    LEFT JOIN dbo.Person AS per WITH (NOLOCK) ON per.ID = p.PersonId
+    ${whereSql}
+    ORDER BY p.Id DESC
+    OFFSET @offset ROWS FETCH NEXT @fetchN ROWS ONLY
+  `);
+
+  const rows: MostamariPayHoldRow[] = (
+    data.recordset as Record<string, unknown>[]
+  ).map((r) => {
+    const reviewed = Number(r.Reviewed) === 1;
+    const isNotPaid = Number(r.IsNotPaid) === 1;
     return {
-      backend: "file",
-      rows: slice,
-      total,
-      page,
-      pageSize,
-      totalPages: Math.max(1, Math.ceil(total / pageSize) || 1),
+      id: String(r.PayId),
+      transactionId: Number(r.TransactionId),
+      personId: Number(r.PersonId),
+      accountNumber: normalizeAcc(r.AccountNumber),
+      supplyLocationId:
+        r.SupplyLocationId == null ? null : Number(r.SupplyLocationId),
+      nid: r.NID == null ? null : String(r.NID),
+      firstName: r.FirstName == null ? null : String(r.FirstName),
+      lastName: r.LastName == null ? null : String(r.LastName),
+      money: r.Money == null ? null : Number(r.Money),
+      reason: r.Reason == null ? null : String(r.Reason),
+      status: statusFromFlags(isNotPaid ? 1 : 0, reviewed ? 1 : 0),
+      heldAt: new Date().toISOString(),
+      heldBy: null,
+      notes: null,
     };
   });
+
+  return {
+    backend: "pay-table",
+    rows,
+    total,
+    page,
+    pageSize,
+    totalPages: Math.max(1, Math.ceil(total / pageSize) || 1),
+  };
 }
 
 export async function getActiveMostamariHoldKeySet(
   trId: number,
 ): Promise<Set<string>> {
-  const backendKind = await ensureMostamariPayHoldStore();
+  await ensureMostamariNotPaidColumns();
   const set = new Set<string>();
-  if (backendKind === "app-db") {
-    const pool = await getAppPool();
-    const sql = await getAppSql();
-    const req = pool.request();
-    req.input("trId", sql.Int, trId);
-    const rs = await req.query(`
-      SELECT PersonId, AccountNumber
-      FROM dbo.MostamariPayHold WITH (NOLOCK)
-      WHERE TransactionId = @trId AND Status = N'pending'
-    `);
-    for (const r of rs.recordset as Array<{
-      PersonId: unknown;
-      AccountNumber: unknown;
-    }>) {
-      set.add(holdKey(Number(r.PersonId), normalizeAcc(r.AccountNumber)));
-    }
-    return set;
-  }
-  const store = await readFileStore();
-  for (const r of store.rows) {
-    if (r.transactionId === trId && r.status === "pending") {
-      set.add(holdKey(r.personId, r.accountNumber));
-    }
+  const pool = await getReadPool();
+  const payTable = await resolveMostamariPayTable(trId);
+  const req = pool.request();
+  req.timeout = 60_000;
+  req.input("trId", sql.Int, trId);
+  const rs = await req.query(`
+    SELECT DISTINCT p.PersonId, LTRIM(RTRIM(p.AccountNumber)) AS AccountNumber
+    FROM ${payTable} AS p WITH (NOLOCK)
+    WHERE p.TransactionId = @trId AND ${sqlIsNotPaid("p")}
+  `);
+  for (const r of rs.recordset as Array<{
+    PersonId: unknown;
+    AccountNumber: unknown;
+  }>) {
+    set.add(holdKey(Number(r.PersonId), normalizeAcc(r.AccountNumber)));
   }
   return set;
 }
 
 export async function countActiveMostamariHolds(trId: number): Promise<number> {
-  const set = await getActiveMostamariHoldKeySet(trId);
-  return set.size;
+  await ensureMostamariNotPaidColumns();
+  const pool = await getReadPool();
+  const payTable = await resolveMostamariPayTable(trId);
+  const req = pool.request();
+  req.timeout = 60_000;
+  req.input("trId", sql.Int, trId);
+  const rs = await req.query(`
+    SELECT COUNT_BIG(DISTINCT CONCAT(p.PersonId, N'|', LTRIM(RTRIM(p.AccountNumber)))) AS cnt
+    FROM ${payTable} AS p WITH (NOLOCK)
+    WHERE p.TransactionId = @trId AND ${sqlIsNotPaid("p")}
+  `);
+  return Number(rs.recordset[0]?.cnt || 0);
 }
 
 export async function addMostamariPayHolds(opts: {
@@ -300,124 +251,60 @@ export async function addMostamariPayHolds(opts: {
   heldBy?: string | null;
   notes?: string | null;
 }): Promise<{ added: number; skipped: number; backend: Backend }> {
-  const backendKind = await ensureMostamariPayHoldStore();
+  if (!targetAllowsWrites()) {
+    throw new Error(
+      "ثبت برگشتی نیاز به هدف نوشتنی دارد — تولید (155) با PAYDISK_HQ_WRITES",
+    );
+  }
+  await ensureMostamariNotPaidColumns();
   const reason = (opts.reason || "عدم پرداخت — بررسی بعدی").slice(0, 400);
-  const heldBy = (opts.heldBy || "").slice(0, 100) || null;
-  const notes = (opts.notes || "").slice(0, 500) || null;
-  const now = new Date().toISOString();
-
   const incoming = opts.rows
     .map((r) => ({
       personId: Number(r.personId),
       accountNumber: normalizeAcc(r.accountNumber),
-      supplyLocationId:
-        r.supplyLocationId == null ? null : Number(r.supplyLocationId),
-      nid: r.nid == null ? null : String(r.nid).slice(0, 20),
-      firstName: r.firstName == null ? null : String(r.firstName).slice(0, 100),
-      lastName: r.lastName == null ? null : String(r.lastName).slice(0, 100),
-      money: r.money == null ? null : Number(r.money),
     }))
     .filter((r) => Number.isFinite(r.personId) && r.personId > 0);
 
   if (!incoming.length) {
-    return { added: 0, skipped: 0, backend: backendKind };
+    return { added: 0, skipped: 0, backend: "pay-table" };
   }
 
-  if (backendKind === "app-db") {
-    const pool = await getAppPool();
-    const sql = await getAppSql();
-    let added = 0;
-    let skipped = 0;
-    for (const r of incoming) {
-      const rowKey = randomUUID().replace(/-/g, "").slice(0, 32);
+  const pool = await getWritePool();
+  const tables = await payTablesForTr(opts.trId);
+  let added = 0;
+  let skipped = 0;
+
+  for (const r of incoming) {
+    let touched = 0;
+    for (const table of tables) {
       const req = pool.request();
+      req.timeout = 60_000;
       req.input("trId", sql.Int, opts.trId);
       req.input("personId", sql.BigInt, r.personId);
       req.input("acc", sql.NVarChar, r.accountNumber);
-      req.input("sl", sql.Int, r.supplyLocationId);
-      req.input("nid", sql.NVarChar, r.nid);
-      req.input("fn", sql.NVarChar, r.firstName);
-      req.input("ln", sql.NVarChar, r.lastName);
-      req.input("money", sql.NVarChar, r.money == null ? null : String(r.money));
       req.input("reason", sql.NVarChar, reason);
-      req.input("heldBy", sql.NVarChar, heldBy);
-      req.input("notes", sql.NVarChar, notes);
-      req.input("rowKey", sql.NVarChar, rowKey);
       try {
         const rs = await req.query(`
-          IF EXISTS (
-            SELECT 1 FROM dbo.MostamariPayHold WITH (UPDLOCK, HOLDLOCK)
-            WHERE TransactionId = @trId AND PersonId = @personId
-              AND AccountNumber = @acc AND Status = N'pending'
-          )
-            SELECT 0 AS added;
-          ELSE
-          BEGIN
-            INSERT INTO dbo.MostamariPayHold (
-              TransactionId, PersonId, SupplyLocationId, AccountNumber,
-              NID, FirstName, LastName, Money, Reason, Status, HeldBy, Notes, RowKey
-            )
-            VALUES (
-              @trId, @personId, @sl, @acc,
-              @nid, @fn, @ln, TRY_CONVERT(decimal(18,0), @money), @reason,
-              N'pending', @heldBy, @notes, @rowKey
-            );
-            SELECT 1 AS added;
-          END
+          UPDATE ${table}
+          SET ${IS_NOT_PAID_COL} = 1,
+              ${NOT_PAID_REASON_COL} = @reason,
+              ${NOT_PAID_REVIEWED_COL} = 0
+          WHERE TransactionId = @trId
+            AND PersonId = @personId
+            AND LTRIM(RTRIM(AccountNumber)) = @acc
+            AND ISNULL(${IS_NOT_PAID_COL}, 0) = 0;
+          SELECT @@ROWCOUNT AS n;
         `);
-        if (Number(rs.recordset[0]?.added) === 1) added++;
-        else skipped++;
+        touched += Number(rs.recordset[0]?.n || 0);
       } catch {
-        skipped++;
+        /* draft table may be missing — ignore */
       }
     }
-    void writeAppAudit({
-      actor: heldBy,
-      action: "hold-add",
-      entity: "MostamariPayHold",
-      entityId: String(opts.trId),
-      detail: { added, skipped, reason },
-    });
-    return { added, skipped, backend: "app-db" };
+    if (touched > 0) added++;
+    else skipped++;
   }
 
-  return withFileLock(async () => {
-    const store = await readFileStore();
-    let added = 0;
-    let skipped = 0;
-    for (const r of incoming) {
-      const exists = store.rows.some(
-        (x) =>
-          x.transactionId === opts.trId &&
-          x.personId === r.personId &&
-          x.accountNumber === r.accountNumber &&
-          x.status === "pending",
-      );
-      if (exists) {
-        skipped++;
-        continue;
-      }
-      store.rows.push({
-        id: randomUUID(),
-        transactionId: opts.trId,
-        personId: r.personId,
-        accountNumber: r.accountNumber,
-        supplyLocationId: r.supplyLocationId,
-        nid: r.nid,
-        firstName: r.firstName,
-        lastName: r.lastName,
-        money: r.money,
-        reason,
-        status: "pending",
-        heldAt: now,
-        heldBy,
-        notes,
-      });
-      added++;
-    }
-    await writeFileStore(store);
-    return { added, skipped, backend: "file" };
-  });
+  return { added, skipped, backend: "pay-table" };
 }
 
 export async function releaseMostamariPayHolds(opts: {
@@ -425,114 +312,114 @@ export async function releaseMostamariPayHolds(opts: {
   keys: MostamariPayHoldKey[];
   heldBy?: string | null;
 }): Promise<{ released: number; backend: Backend }> {
-  const backendKind = await ensureMostamariPayHoldStore();
+  if (!targetAllowsWrites()) {
+    throw new Error(
+      "آزادسازی برگشتی نیاز به هدف نوشتنی دارد — تولید (155) با PAYDISK_HQ_WRITES",
+    );
+  }
+  await ensureMostamariNotPaidColumns();
   const keys = opts.keys
     .map((k) => ({
       personId: Number(k.personId),
       accountNumber: normalizeAcc(k.accountNumber),
     }))
     .filter((k) => Number.isFinite(k.personId) && k.personId > 0);
-  if (!keys.length) return { released: 0, backend: backendKind };
+  if (!keys.length) return { released: 0, backend: "pay-table" };
 
-  if (backendKind === "app-db") {
-    const pool = await getAppPool();
-    const sql = await getAppSql();
-    let released = 0;
-    for (const k of keys) {
+  const pool = await getWritePool();
+  const tables = await payTablesForTr(opts.trId);
+  let released = 0;
+
+  for (const k of keys) {
+    let touched = 0;
+    for (const table of tables) {
       const req = pool.request();
+      req.timeout = 60_000;
       req.input("trId", sql.Int, opts.trId);
       req.input("personId", sql.BigInt, k.personId);
       req.input("acc", sql.NVarChar, k.accountNumber);
-      const rs = await req.query(`
-        UPDATE dbo.MostamariPayHold
-        SET Status = N'released'
-        WHERE TransactionId = @trId AND PersonId = @personId
-          AND AccountNumber = @acc AND Status = N'pending';
-        SELECT @@ROWCOUNT AS n;
-      `);
-      released += Number(rs.recordset[0]?.n || 0);
-    }
-    void writeAppAudit({
-      actor: opts.heldBy,
-      action: "hold-release",
-      entity: "MostamariPayHold",
-      entityId: String(opts.trId),
-      detail: { released },
-    });
-    return { released, backend: "app-db" };
-  }
-
-  return withFileLock(async () => {
-    const store = await readFileStore();
-    let released = 0;
-    const want = new Set(keys.map((k) => holdKey(k.personId, k.accountNumber)));
-    for (const r of store.rows) {
-      if (
-        r.transactionId === opts.trId &&
-        r.status === "pending" &&
-        want.has(holdKey(r.personId, r.accountNumber))
-      ) {
-        r.status = "released";
-        released++;
+      try {
+        const rs = await req.query(`
+          UPDATE ${table}
+          SET ${IS_NOT_PAID_COL} = 0,
+              ${NOT_PAID_REASON_COL} = NULL,
+              ${NOT_PAID_REVIEWED_COL} = 0
+          WHERE TransactionId = @trId
+            AND PersonId = @personId
+            AND LTRIM(RTRIM(AccountNumber)) = @acc
+            AND ISNULL(${IS_NOT_PAID_COL}, 0) = 1;
+          SELECT @@ROWCOUNT AS n;
+        `);
+        touched += Number(rs.recordset[0]?.n || 0);
+      } catch {
+        /* ignore missing draft */
       }
     }
-    await writeFileStore(store);
-    return { released, backend: "file" };
-  });
+    if (touched > 0) released++;
+  }
+
+  return { released, backend: "pay-table" };
 }
 
 export async function markMostamariPayHoldsAssessed(opts: {
   ids?: string[];
   trId?: number;
 }): Promise<{ updated: number; backend: Backend }> {
-  const backendKind = await ensureMostamariPayHoldStore();
-  if (backendKind === "app-db") {
-    const pool = await getAppPool();
-    const sql = await getAppSql();
-    if (opts.ids?.length) {
-      let updated = 0;
-      for (const id of opts.ids) {
-        const r = pool.request();
-        r.input("id", sql.NVarChar, id);
-        const rs = await r.query(`
-          UPDATE dbo.MostamariPayHold
-          SET Status = N'assessed'
-          WHERE RowKey = @id AND Status = N'pending';
+  if (!targetAllowsWrites()) {
+    throw new Error(
+      "ثبت بررسی برگشتی نیاز به هدف نوشتنی دارد — تولید (155) با PAYDISK_HQ_WRITES",
+    );
+  }
+  await ensureMostamariNotPaidColumns();
+  const pool = await getWritePool();
+  let updated = 0;
+
+  if (opts.ids?.length) {
+    for (const id of opts.ids) {
+      const payId = Number(id);
+      if (!Number.isFinite(payId) || payId <= 0) continue;
+      for (const table of [
+        "dbo.PayedContinusPayment",
+        "dbo.PayedContinusPayment_Draft",
+      ] as const) {
+        const req = pool.request();
+        req.input("id", sql.BigInt, payId);
+        try {
+          const rs = await req.query(`
+            UPDATE ${table}
+            SET ${NOT_PAID_REVIEWED_COL} = 1
+            WHERE Id = @id AND ISNULL(${IS_NOT_PAID_COL}, 0) = 1;
+            SELECT @@ROWCOUNT AS n;
+          `);
+          updated += Number(rs.recordset[0]?.n || 0);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    return { updated, backend: "pay-table" };
+  }
+
+  if (opts.trId && opts.trId > 0) {
+    const tables = await payTablesForTr(opts.trId);
+    for (const table of tables) {
+      const req = pool.request();
+      req.input("trId", sql.Int, opts.trId);
+      try {
+        const rs = await req.query(`
+          UPDATE ${table}
+          SET ${NOT_PAID_REVIEWED_COL} = 1
+          WHERE TransactionId = @trId AND ISNULL(${IS_NOT_PAID_COL}, 0) = 1;
           SELECT @@ROWCOUNT AS n;
         `);
         updated += Number(rs.recordset[0]?.n || 0);
+      } catch {
+        /* ignore */
       }
-      return { updated, backend: "app-db" };
     }
-    const req = pool.request();
-    let where = "WHERE Status = N'pending'";
-    if (opts.trId && opts.trId > 0) {
-      req.input("trId", sql.Int, opts.trId);
-      where += " AND TransactionId = @trId";
-    }
-    const rs = await req.query(`
-      UPDATE dbo.MostamariPayHold
-      SET Status = N'assessed'
-      ${where};
-      SELECT @@ROWCOUNT AS n;
-    `);
-    return { updated: Number(rs.recordset[0]?.n || 0), backend: "app-db" };
   }
 
-  return withFileLock(async () => {
-    const store = await readFileStore();
-    let updated = 0;
-    const idSet = opts.ids?.length ? new Set(opts.ids) : null;
-    for (const r of store.rows) {
-      if (r.status !== "pending") continue;
-      if (opts.trId && r.transactionId !== opts.trId) continue;
-      if (idSet && !idSet.has(r.id)) continue;
-      r.status = "assessed";
-      updated++;
-    }
-    await writeFileStore(store);
-    return { updated, backend: "file" };
-  });
+  return { updated, backend: "pay-table" };
 }
 
 export function isRowHeld(

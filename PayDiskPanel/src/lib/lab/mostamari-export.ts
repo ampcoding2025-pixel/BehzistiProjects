@@ -1,5 +1,10 @@
 import { getReadPool, getWritePool, sql, targetAllowsWrites } from "@/lib/db/pool";
 import { resolveMostamariPayTable } from "@/lib/lab/calc-draft";
+import { getActiveMostamariHoldKeySet } from "@/lib/lab/mostamari-pay-hold";
+import {
+  ensureMostamariNotPaidColumns,
+  sqlIsPayable,
+} from "@/lib/lab/pay-not-paid";
 import {
   marhaleForMostamariTrId,
   queryMostamariOpsPayListPage,
@@ -166,6 +171,7 @@ function exportSelectSql(
       WHERE ix.AccountNumber = l.AccountNumber
     ) AS i
     WHERE l.TransactionId = @id
+      AND ${sqlIsPayable("l")}
       ${scopePred}
     ORDER BY l.Id
   `;
@@ -355,6 +361,7 @@ async function* iterateKeysetFallback(
       ) AS i
       WHERE l.TransactionId = @id
         AND l.Id > @afterId
+        AND ${sqlIsPayable("l")}
         ${scopePred}
       ORDER BY l.Id
     `);
@@ -410,8 +417,9 @@ export async function countMostamariExportRows(
   if (scope === "all") {
     const rs = await req.query(`
       SELECT COUNT_BIG(*) AS cnt
-      FROM ${payTable} WITH (NOLOCK)
-      WHERE TransactionId = @id
+      FROM ${payTable} AS l WITH (NOLOCK)
+      WHERE l.TransactionId = @id
+        AND ${sqlIsPayable("l")}
     `);
     return Number(rs.recordset[0]?.cnt || 0);
   }
@@ -425,6 +433,7 @@ export async function countMostamariExportRows(
     LEFT JOIN ${fromIbn} AS i WITH (NOLOCK)
       ON i.AccountNumber = l.AccountNumber
     WHERE l.TransactionId = @id
+      AND ${sqlIsPayable("l")}
       ${scopePred}
   `);
   return Number(rs.recordset[0]?.cnt || 0);
@@ -465,6 +474,8 @@ export async function* iterateMostamariPayListExport(
   if (!Number.isFinite(trId) || trId <= 0) {
     throw new Error("TransactionId نامعتبر");
   }
+  // Exclude IsNotPaid=1 (برگشتی) from payable export streams.
+  await ensureMostamariNotPaidColumns().catch(() => undefined);
   const scope = normalizeIbnScope(ibnScope);
   const marhale = await marhaleForMostamariTrId(trId);
   const payTable = await resolveMostamariPayTable(trId);
@@ -510,6 +521,9 @@ export async function* iterateMostamariPayListExport(
 
   if (format === "csv" || format === "csv-excel") yield "\uFEFF";
   yield `${headerLine(format)}\r\n`;
+  const excludeHoldKeys = await getActiveMostamariHoldKeySet(trId).catch(
+    () => new Set<string>(),
+  );
   let offset = 0;
   for (;;) {
     const { rows } = await queryMostamariOpsPayListPage({
@@ -518,6 +532,7 @@ export async function* iterateMostamariPayListExport(
       fetchN: BATCH,
       marhale,
       ibnScope: scope,
+      excludeHoldKeys,
     });
     if (!rows.length) break;
     let chunk = "";

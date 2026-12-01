@@ -218,8 +218,8 @@ export function MostamariPayFilterPanel({
           </h3>
           <p className="text-sm text-[var(--ink-soft)] leading-6 mt-1 max-w-2xl">
             افرادی که نباید در دیسکت بانک این دوره پرداخت شوند را انتخاب و به
-            «برگشتی» منتقل کنید تا بعداً بررسی و پرداخت شوند. دیسکت بانک خودکار
-            این افراد را حذف می‌کند.
+            «برگشتی» منتقل کنید (<code>IsNotPaid=1</code> روی همان ردیف محاسبه در
+            ۱۵۵). دیسکت فقط ردیف‌های ۰ را می‌نویسد.
           </p>
         </div>
         <div className="text-sm rounded-lg bg-white border border-[var(--line)] px-3 py-2">

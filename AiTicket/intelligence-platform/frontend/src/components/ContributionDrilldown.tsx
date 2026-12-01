@@ -11,6 +11,10 @@ export type ContributionRow = {
   name: string;
   value: number;
   share_percent?: number;
+  rate_percent?: number;
+  volume_share_percent?: number;
+  deviationPullVsTargetPp?: number;
+  measureType?: string;
 };
 
 export type DrillLevel = "region" | "department" | "subject";
@@ -125,14 +129,23 @@ function ChartPanel({
 
   const top = sliced[0];
   const selectedRow = selected ? sliced.find((r) => r.name === selected) : undefined;
+  const rateMode = sliced.some((r) => r.measureType === "kpi_rate");
 
   return (
     <ChartCard title={title}>
       {top ? (
         <p className="mb-2 text-[11px] leading-5 text-slate-600">
-          بیشترین سهم: «{top.name}»
-          {top.share_percent != null ? ` · حدود ${formatFaPercent(top.share_percent)}` : null}
-          {` · ${formatFaNumber(top.value)} مورد`}
+          {rateMode ? "بیشترین کشش انحراف: " : "بیشترین سهم: "}«{top.name}»
+          {rateMode && top.rate_percent != null
+            ? ` · نرخ ${formatFaPercent(top.rate_percent)}`
+            : null}
+          {rateMode && top.deviationPullVsTargetPp != null
+            ? ` · کشش ${formatFaNumber(top.deviationPullVsTargetPp, 2)}`
+            : null}
+          {!rateMode && top.share_percent != null
+            ? ` · حدود ${formatFaPercent(top.share_percent)}`
+            : null}
+          {!rateMode ? ` · ${formatFaNumber(top.value)} مورد` : null}
           <span className="text-slate-400"> — برای دریل، روی میله کلیک کنید</span>
         </p>
       ) : null}

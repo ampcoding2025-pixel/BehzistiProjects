@@ -8,11 +8,20 @@ export type ExecutiveKpi = {
   label: string;
   value: number | null;
   unit?: "count" | "percent" | "days";
+  /** Relative % change: 100*(curr-prior)/|prior| — NOT percentage points */
   deltaPercent?: number | null;
+  deltaRelativePercent?: number | null;
+  /** Absolute change (percentage points when unit=percent) */
+  deltaPercentagePoints?: number | null;
+  deltaKind?: string;
+  numerator?: number | null;
+  denominator?: number | null;
+  observation?: Record<string, unknown>;
   tone?: KpiTone;
   hint?: string;
   feasibility?: KpiFeasibility;
   priorValue?: number | null;
+  higherIsBetter?: boolean | null;
   target?: {
     targetValue: number;
     unit?: string;
@@ -28,6 +37,12 @@ export type NamedValue = {
   name: string;
   value: number;
   share_percent?: number;
+  rate_percent?: number;
+  volume_share_percent?: number;
+  deviationPullVsTargetPp?: number;
+  measureType?: string;
+  numerator?: number;
+  denominator?: number;
 };
 
 export type RelatedKpiMeta = {
@@ -121,6 +136,24 @@ export type ManagementReport = {
   followUp: string;
   actionsWorked: string;
   epistemicStatus?: Record<string, string | boolean>;
+  executiveSummary?: string;
+  where?: string;
+  contribution?: string;
+  rootCause?: string;
+  unknowns?: string;
+  pdca?: string;
+  actionDetails?: {
+    id?: string;
+    title?: string;
+    why?: string;
+    owner?: string;
+    priority?: string;
+    deadline?: string;
+    expectedOutcome?: string;
+    successMetric?: string;
+    publishAsEvidenceBased?: boolean;
+  }[];
+  sections?: Record<string, unknown>;
 };
 
 export type InvestigateFilters = {
@@ -149,7 +182,25 @@ export type InvestigationResponse = {
     subject: NamedValue[];
   };
   deepDive?: DeepDive | null;
-  hypotheses?: { id: string; statement: string; status: string; category?: string }[];
+  hypotheses?: {
+    id: string;
+    statement: string;
+    status: string;
+    category?: string;
+    evidenceStatus?: string;
+    confidence?: string;
+    strength?: string;
+  }[];
+  caseLevelAssociation?: {
+    enabled?: boolean;
+    evidenceStatus?: string;
+    causallyValidated?: boolean;
+    delayDifferenceDays?: number | null;
+    interpretation?: string;
+    caveat?: string;
+    voice?: { cases?: number; avgDelayDays?: number | null };
+    nonVoice?: { cases?: number; avgDelayDays?: number | null };
+  } | null;
   fishbone?: {
     diagramType?: string;
     effect: { label: string; detail?: string; kpiId?: string };
@@ -203,6 +254,14 @@ export type InvestigationResponse = {
     riskSignals?: string[];
   };
   evaluation?: Record<string, unknown>;
+  evidenceValidation?: {
+    ok: boolean;
+    blocking: string[];
+    warnings: string[];
+    notes?: string[];
+    publishAsEvidenceBased?: boolean;
+  };
+  contributionMeasure?: string;
   narrative: {
     mode: string;
     text: string;
@@ -210,7 +269,7 @@ export type InvestigationResponse = {
     warning?: string | null;
   };
   methodsUsed: string[];
-  epistemicStatus: Record<string, string | boolean>;
+  epistemicStatus: Record<string, string | boolean | Record<string, string>>;
 };
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL?.trim() || "/intelligence-api";

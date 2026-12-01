@@ -12,6 +12,9 @@ import { FishboneDiagram } from "@/components/fishbone/FishboneDiagram";
 import { HintTip } from "@/components/HintTip";
 import { KpiCard } from "@/components/KpiCard";
 import { MagicPenButton } from "@/components/MagicPenButton";
+import { EvidenceStatusBadge } from "@/components/EvidenceStatusBadge";
+import { EvidenceValidationPanel } from "@/components/EvidenceValidationPanel";
+import { RateContributionTable } from "@/components/RateContributionTable";
 import { RelatedKpiCharts } from "@/components/RelatedKpiCharts";
 import { RelatedKpiDiscovery } from "@/components/RelatedKpiDiscovery";
 import {
@@ -564,11 +567,29 @@ export function InvestigationWorkspace() {
                   </p>
                 </div>
                 <div className="rounded-lg border border-slate-100 bg-white px-3 py-3">
-                  <p className="text-[11px] text-slate-500">تغییر نسبت به دوره قبل</p>
+                  <p className="text-[11px] text-slate-500">تغییر دوره قبل (نسبی / واحد درصدی)</p>
                   <p className="mt-1 text-xl font-bold tabular-nums text-slate-900">
-                    {investigation.kpi.deltaPercent != null
-                      ? formatFaPercent(investigation.kpi.deltaPercent)
+                    {(investigation.kpi as { deltaRelativePercent?: number | null }).deltaRelativePercent !=
+                      null || investigation.kpi.deltaPercent != null
+                      ? formatFaPercent(
+                          (investigation.kpi as { deltaRelativePercent?: number | null })
+                            .deltaRelativePercent ?? investigation.kpi.deltaPercent ?? 0,
+                        )
                       : "—"}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    نسبی٪
+                    {(investigation.kpi as { deltaPercentagePoints?: number | null }).deltaPercentagePoints !=
+                    null
+                      ? ` · مطلق: ${formatFaNumber(
+                          (investigation.kpi as { deltaPercentagePoints?: number | null })
+                            .deltaPercentagePoints ?? 0,
+                          1,
+                        )} واحد درصدی`
+                      : ""}
+                    {investigation.kpi.priorValue != null
+                      ? ` · قبل: ${formatFaNumber(investigation.kpi.priorValue, 1)}`
+                      : ""}
                   </p>
                   {selectedAlert ? (
                     <p className="mt-1 text-[11px] text-slate-500">شدت: {faSeverity(selectedAlert.severity)}</p>
@@ -577,18 +598,74 @@ export function InvestigationWorkspace() {
               </div>
             </section>
 
+            <EvidenceValidationPanel
+              validation={investigation.evidenceValidation}
+              epistemic={investigation.epistemicStatus}
+              caseAssociation={
+                investigation.caseLevelAssociation ||
+                (investigation.process as { caseLevelAssociation?: InvestigationResponse["caseLevelAssociation"] } | undefined)
+                  ?.caseLevelAssociation
+              }
+            />
+
             {investigation.managementReport ? (
               <section className="rounded-xl border border-[var(--border)] bg-white p-4">
-                <SectionTitle step="۴." title="خلاصه مدیریتی" subtitle="چه شد، چرا، و چه باید کرد" />
+                <SectionTitle
+                  step="۴."
+                  title="گزارش مدیریتی (A–J)"
+                  subtitle="حقایق، فرضیه‌ها، محدودیت‌ها و PDCA — بدون ادعای علّی ساختگی"
+                />
                 <div className="space-y-4 text-sm leading-7 text-slate-700">
+                  {investigation.managementReport.executiveSummary ? (
+                    <div>
+                      <h3 className="font-semibold text-slate-900">A. خلاصه اجرایی</h3>
+                      <p className="mt-1">{investigation.managementReport.executiveSummary}</p>
+                    </div>
+                  ) : null}
                   <div>
-                    <h3 className="font-semibold text-slate-900">چه اتفاقی افتاد؟</h3>
+                    <h3 className="font-semibold text-slate-900">B. چه اتفاقی افتاد؟</h3>
                     <p className="mt-1">{investigation.managementReport.whatHappened}</p>
                   </div>
+                  {investigation.managementReport.where ? (
+                    <div>
+                      <h3 className="font-semibold text-slate-900">C. کجا رخ داد؟</h3>
+                      <p className="mt-1">{investigation.managementReport.where}</p>
+                    </div>
+                  ) : null}
+                  {investigation.managementReport.contribution ? (
+                    <div>
+                      <h3 className="font-semibold text-slate-900">D. چه چیزی به انحراف کمک کرد؟</h3>
+                      <p className="mt-1">{investigation.managementReport.contribution}</p>
+                    </div>
+                  ) : null}
                   <div>
-                    <h3 className="font-semibold text-slate-900">فرضیه‌های اصلی</h3>
+                    <h3 className="font-semibold text-slate-900">E. فرضیه‌های اصلی</h3>
                     <p className="mt-1">{investigation.managementReport.why}</p>
+                    {investigation.hypotheses?.length ? (
+                      <ul className="mt-2 space-y-2">
+                        {investigation.hypotheses.slice(0, 6).map((h) => (
+                          <li
+                            key={h.id}
+                            className="rounded-md border border-slate-100 bg-slate-50/70 px-2.5 py-2 text-xs"
+                          >
+                            <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                              <EvidenceStatusBadge status={h.evidenceStatus || h.status} />
+                              {h.category ? (
+                                <span className="text-slate-500">{h.category}</span>
+                              ) : null}
+                            </div>
+                            <p className="text-slate-700">{h.statement}</p>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
                   </div>
+                  {investigation.managementReport.rootCause ? (
+                    <div>
+                      <h3 className="font-semibold text-slate-900">F. علت ریشه‌ای محتمل</h3>
+                      <p className="mt-1">{investigation.managementReport.rootCause}</p>
+                    </div>
+                  ) : null}
                   {investigation.managementReport.evidence?.length ? (
                     <div>
                       <h3 className="font-semibold text-slate-900">شواهد کلیدی</h3>
@@ -601,7 +678,7 @@ export function InvestigationWorkspace() {
                   ) : null}
                   {investigation.managementReport.whatToDo?.length ? (
                     <div>
-                      <h3 className="font-semibold text-slate-900">پیشنهاد اقدام</h3>
+                      <h3 className="font-semibold text-slate-900">G. پیشنهاد اقدام</h3>
                       <ul className="mt-1 list-disc space-y-1 pr-5">
                         {investigation.managementReport.whatToDo.map((t) => (
                           <li key={t}>{t}</li>
@@ -615,9 +692,21 @@ export function InvestigationWorkspace() {
                       <p className="mt-1">{investigation.managementReport.expectedImpact}</p>
                     </div>
                   ) : null}
+                  {investigation.managementReport.unknowns ? (
+                    <div>
+                      <h3 className="font-semibold text-slate-900">H. آنچه هنوز نمی‌دانیم</h3>
+                      <p className="mt-1 text-amber-950">{investigation.managementReport.unknowns}</p>
+                    </div>
+                  ) : null}
+                  {investigation.managementReport.pdca ? (
+                    <div>
+                      <h3 className="font-semibold text-slate-900">I. برنامه PDCA</h3>
+                      <p className="mt-1">{investigation.managementReport.pdca}</p>
+                    </div>
+                  ) : null}
                   {investigation.managementReport.actionsWorked ? (
                     <div className="rounded-lg border border-amber-100 bg-amber-50/60 px-3 py-2 text-xs text-amber-950">
-                      <span className="font-semibold">یادگیری از اقدامات قبلی: </span>
+                      <span className="font-semibold">J. یادگیری از اقدامات قبلی: </span>
                       {investigation.managementReport.actionsWorked}
                       {investigation.managementReport.followUp
                         ? ` — ${investigation.managementReport.followUp}`
@@ -663,6 +752,18 @@ export function InvestigationWorkspace() {
                 onSelectionChange={(next) => void applyDrillSelection(next)}
                 loading={drillLoading}
               />
+              <div className="mt-4 grid gap-3 lg:grid-cols-2">
+                <RateContributionTable
+                  title="جدول کشش استان‌ها"
+                  rows={investigation.contribution.region}
+                  measure={investigation.contributionMeasure}
+                />
+                <RateContributionTable
+                  title="جدول کشش واحدها"
+                  rows={investigation.contribution.department}
+                  measure={investigation.contributionMeasure}
+                />
+              </div>
             </section>
 
             {investigation.process?.byStatus?.length ? (

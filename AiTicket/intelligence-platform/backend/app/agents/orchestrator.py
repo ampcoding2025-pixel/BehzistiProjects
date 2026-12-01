@@ -11,11 +11,7 @@ from app.agents.root_cause_agent import RootCauseAnalystAgent
 from app.agents.statistical_agent import StatisticalAnalystAgent
 from app.agents.text_agent import TextAnalystAgent
 from app.agents.tools import ApprovedAnalyticalTools
-from app.agents.types import (
-    AgentResult,
-    InvestigationContext,
-    ManagementIntelligenceReport,
-)
+from app.agents.types import AgentResult, InvestigationContext
 from app.db.app_db import AppRepository
 from app.didban.filters import PeriodFilter
 from app.didban.repository import DidbanRepository
@@ -56,9 +52,13 @@ class ChiefOrchestrator:
     def plan_investigation(self, kpi: dict[str, Any]) -> list[str]:
         """Decide which specialists are required for this KPI alert/question."""
         from app.semantic.kpi_registry import get_kpi_def
+        from app.services.investigation_planner import build_investigation_plan
 
+        structured = build_investigation_plan(kpi)
         plan = ["kpi"]
-        delta = kpi.get("deltaPercent")
+        delta = kpi.get("deltaRelativePercent")
+        if delta is None:
+            delta = kpi.get("deltaPercent")
         kpi_def = get_kpi_def(kpi.get("id") or "") or {}
         needs_stats = bool(
             kpi.get("missesTarget")
@@ -67,13 +67,25 @@ class ChiefOrchestrator:
         )
         if needs_stats:
             plan.append("statistical")
-        if kpi.get("missesTarget") or (delta is not None and abs(float(delta)) >= 3):
+        process_needed = any(
+            t.get("tool") in {"process_flow_delays", "case_level_process_association"}
+            for t in (structured.get("tasks") or [])
+        )
+        if process_needed or kpi.get("missesTarget") or (
+            delta is not None and abs(float(delta)) >= 3
+        ):
             plan.append("process")
         plan.append("root_cause")
         # text stays off unless Chief explicitly enables (PII / aggregates policy)
         plan.append("improvement")
         plan.append("evaluation")
         return plan
+
+    @staticmethod
+    def build_structured_plan(kpi: dict[str, Any]) -> dict[str, Any]:
+        from app.services.investigation_planner import build_investigation_plan
+
+        return build_investigation_plan(kpi)
 
     @staticmethod
     def _enforce_contract(agent_id: str, result: AgentResult) -> AgentResult:
@@ -229,6 +241,7 @@ class ChiefOrchestrator:
             raise ValueError(f"Unknown or missing KPI: {kpi_id}")
 
         plan = self.plan_investigation(kpi)
+        structured_plan = self.build_structured_plan(kpi)
         ctx = InvestigationContext(
             kpi_id=kpi_id,
             filt=filt,
@@ -237,7 +250,10 @@ class ChiefOrchestrator:
             kpi=kpi,
             tools=self.tools,
             investigation_plan=plan,
+            structured_plan=structured_plan,
         )
+
+        from app.services.investigation_planner import mark_task
 
         trace: list[AgentResult] = []
         for agent_id in plan:
@@ -250,23 +266,146 @@ class ChiefOrchestrator:
             if agent_id == "kpi":
                 kpi = result.outputs.get("kpi") or kpi
                 ctx.kpi = kpi
+                mark_task(
+                    structured_plan,
+                    "kpi_observation",
+                    status="done",
+                    result_summary=result.summary,
+                    evidence_status="OBSERVATION",
+                )
+                mark_task(
+                    structured_plan,
+                    "discover_related_kpis",
+                    status="done",
+                    result_summary="related KPIs ranked",
+                    evidence_status="ASSOCIATION",
+                )
+                measure = ctx.shared.get("contributionMeasure")
+                mark_task(
+                    structured_plan,
+                    "rate_contribution" if measure == "kpi_rate" else "volume_contribution",
+                    status="done",
+                    result_summary=f"contributionMeasure={measure}",
+                    evidence_status="ANALYTICAL_FINDING",
+                )
+            elif agent_id == "process":
+                assoc = ctx.shared.get("caseLevelAssociation") or {}
+                tool = (
+                    "case_level_process_association"
+                    if assoc
+                    else "process_flow_delays"
+                )
+                mark_task(
+                    structured_plan,
+                    tool,
+                    status="done",
+                    result_summary=result.summary,
+                    evidence_status=str(
+                        assoc.get("evidenceStatus") or "ASSOCIATION"
+                    ),
+                )
+            elif agent_id == "evaluation":
+                mark_task(
+                    structured_plan,
+                    "pdca_evaluation",
+                    status="done",
+                    result_summary=result.summary,
+                    evidence_status="OBSERVATION",
+                )
+            elif agent_id == "root_cause":
+                mark_task(
+                    structured_plan,
+                    "causal_readiness_check",
+                    status="done",
+                    result_summary="no causal claim without validation",
+                    evidence_status="INSUFFICIENT_EVIDENCE",
+                )
 
         # Prefer agent-discovered related KPIs (with whyRelated); fallback to service.
         related_kpis = ctx.shared.get("relatedKpis") or discover_related_kpis(
             kpi_id, overview.get("kpis") or []
         )
+        # Tag relationship types so UI/report do not treat registry links as causation.
+        for row in related_kpis:
+            if row.get("isPrimary"):
+                row["relationshipType"] = "primary"
+            elif not row.get("relationshipType"):
+                keys = " ".join(row.get("whyRelated") or [])
+                if "یال تشخیصی" in keys:
+                    row["relationshipType"] = "diagnostic_hypothesis"
+                elif "هم‌خانواده" in keys or "رجیستری" in keys:
+                    row["relationshipType"] = "semantic_registry"
+                elif "هدف" in keys or "هم‌جهت" in keys:
+                    row["relationshipType"] = "statistical_association"
+                else:
+                    row["relationshipType"] = "association"
+                row["causallyValidated"] = False
         ctx.shared["relatedKpis"] = related_kpis
+
+        # Normalize hypothesis evidence statuses for persistence / UI
+        hyps = ctx.shared.get("hypotheses") or []
+        assoc = ctx.shared.get("caseLevelAssociation") or {}
+        for h in hyps:
+            if not h.get("evidenceStatus"):
+                status = str(h.get("status") or "hypothesis").lower()
+                if status in {"causal_supported", "human_verified"}:
+                    h["evidenceStatus"] = status.upper()
+                elif "unlinked" in str(h.get("id") or ""):
+                    h["evidenceStatus"] = str(
+                        assoc.get("evidenceStatus") or "INSUFFICIENT_EVIDENCE"
+                    )
+                else:
+                    h["evidenceStatus"] = "HYPOTHESIS"
+            h.setdefault("confidence", h.get("strength") or "medium")
+        ctx.shared["hypotheses"] = hyps
 
         questions = answer_investigative_questions(ctx.shared, kpi, overview)
         ctx.shared["investigativeQuestions"] = questions
 
-        report = self._build_report(ctx, questions)
         all_findings = [f.to_dict() for r in trace for f in r.findings]
         all_evidence = [e.to_dict() for r in trace for e in r.evidence]
         contribution = ctx.shared.get("contribution") or {"region": [], "department": [], "subject": []}
         deep = ctx.shared.get("deepDive")
         process = ctx.shared.get("process")
         statistical = ctx.shared.get("statistical")
+        recommendations = ctx.shared.get("recommendations") or []
+
+        from app.services.evidence_validator import validate_investigation_payload
+        from app.services.management_report import build_management_report_aj
+
+        # Pre-validate before final report so section A reflects gate status
+        draft_for_gate = {
+            "kpi": kpi,
+            "meta": {"relatedKpis": related_kpis},
+            "managementReport": {},
+            "recommendations": recommendations,
+            "contribution": contribution,
+            "hypotheses": hyps,
+            "relatedKpis": related_kpis,
+            "fishbone": ctx.shared.get("fishbone"),
+        }
+        evidence_validation = validate_investigation_payload(draft_for_gate)
+        ctx.shared["evidenceValidation"] = evidence_validation
+        if not evidence_validation.get("ok"):
+            for rec in recommendations:
+                rec["evidenceGate"] = "blocked_or_warning"
+                rec["consistencyNotes"] = evidence_validation.get("blocking") or []
+            recommendations = [
+                {
+                    **r,
+                    "publishAsEvidenceBased": False,
+                }
+                for r in recommendations
+            ]
+            ctx.shared["recommendations"] = recommendations
+
+        report = build_management_report_aj(
+            ctx.shared,
+            kpi=kpi,
+            questions=questions,
+            agent_results=ctx.agent_results,
+            investigation_plan=structured_plan,
+        )
 
         narrative = self.narrative.build(
             kpi=kpi,
@@ -278,7 +417,7 @@ class ChiefOrchestrator:
             use_llm=use_llm,
             extra_context={
                 **(deep or {}),
-                "hypotheses": ctx.shared.get("hypotheses"),
+                "hypotheses": hyps,
                 "recommendations": ctx.shared.get("recommendations"),
                 "evaluation": ctx.shared.get("evaluation"),
                 "process": process,
@@ -287,7 +426,13 @@ class ChiefOrchestrator:
                 "investigativeQuestions": questions,
                 "managementReport": report.to_dict(),
                 "investigationPlan": plan,
+                "structuredPlan": structured_plan,
+                "caseLevelAssociation": assoc,
             },
+        )
+
+        root_status = (report.epistemic_status or {}).get(
+            "rootCauseStatus", "insufficient_evidence"
         )
 
         return {
@@ -296,6 +441,7 @@ class ChiefOrchestrator:
                 **overview["meta"],
                 "orchestrator": "ChiefAIAnalyst",
                 "investigationPlan": plan,
+                "structuredInvestigationPlan": structured_plan,
                 "planRationale": self._plan_rationale(kpi, plan),
                 "relatedKpis": related_kpis,
                 "preferredChart": preferred_chart_for(kpi_id),
@@ -313,16 +459,26 @@ class ChiefOrchestrator:
             "findings": all_findings,
             "evidence": all_evidence,
             "contribution": contribution,
+            "contributionMeasure": ctx.shared.get("contributionMeasure"),
+            "caseLevelAssociation": assoc or None,
             "deepDive": deep,
             "process": process,
             "statistical": statistical,
-            "hypotheses": ctx.shared.get("hypotheses") or [],
+            "hypotheses": hyps,
             "fishbone": ctx.shared.get("fishbone"),
             "recommendations": ctx.shared.get("recommendations") or [],
+            "evidenceValidation": evidence_validation,
             "evaluation": ctx.shared.get("evaluation") or {},
             "narrative": narrative,
             "methodsUsed": self._methods_used(trace, deep, process),
-            "epistemicStatus": report.epistemic_status,
+            "epistemicStatus": {
+                **(report.epistemic_status or {}),
+                "rootCauseStatus": root_status,
+                "deltaSemantics": {
+                    "deltaPercentMeans": "relative_percent_change",
+                    "deltaPercentagePointsMeans": "absolute_percentage_point_change",
+                },
+            },
         }
 
     @staticmethod
@@ -364,153 +520,10 @@ class ChiefOrchestrator:
             methods.append("mean_shift_changepoint")
         if process and process.get("enabled"):
             methods.append("cookieflow_delay_proxy")
+        if process and (process.get("caseLevelAssociation") or {}).get("enabled"):
+            methods.append("case_level_voice_process_association")
         if any(t.agent_id == "text" and t.status == "stubbed" for t in trace):
             methods.append("text_nlp_stubbed")
+        methods.append("management_report_sections_a_j")
+        methods.append("structured_investigation_planner")
         return methods
-
-    def _build_report(
-        self,
-        ctx: InvestigationContext,
-        questions: list[dict[str, Any]],
-    ) -> ManagementIntelligenceReport:
-        """Build manager-facing summary in fluent Persian (no English jargon)."""
-        from app.services.fa_format import fa_delay_days, fa_number, fa_percent
-
-        kpi = ctx.kpi
-        label = kpi.get("label") or kpi.get("id") or "شاخص"
-        value = kpi.get("value")
-        unit = kpi.get("unit")
-        value_txt = fa_percent(value) if unit == "percent" and value is not None else fa_number(value)
-        delta = kpi.get("deltaPercent")
-        target = kpi.get("target") or {}
-        target_val = target.get("targetValue")
-        gap = kpi.get("gapToTarget")
-        hib = target.get("higherIsBetter", True)
-
-        # ——— چه اتفاقی افتاد؟ ———
-        what_parts = [f"شاخص «{label}» در دوره بررسی برابر {value_txt} است."]
-        if target_val is not None:
-            t_txt = fa_percent(target_val) if unit == "percent" else fa_number(target_val)
-            if gap is not None:
-                direction = "کمتر از هدف" if (hib and float(gap) < 0) or (not hib and float(gap) > 0) else "فاصله از هدف"
-                what_parts.append(
-                    f"هدف رسمی {t_txt} تعیین شده و {direction} حدود {fa_number(abs(float(gap)))} واحد است."
-                )
-            else:
-                what_parts.append(f"هدف رسمی این شاخص {t_txt} است.")
-        if delta is not None:
-            trend = "کاهش" if float(delta) < 0 else "افزایش"
-            what_parts.append(
-                f"نسبت به دوره قبل، مقدار شاخص حدود {fa_number(abs(float(delta)))} درصد {trend} یافته است."
-            )
-        if kpi.get("missesTarget"):
-            what_parts.append("بر این اساس، شاخص از هدف تعیین‌شده فاصله گرفته و نیازمند توجه مدیریتی است.")
-        what = " ".join(what_parts)
-
-        # ——— چرا؟ (فرضیه، نه علت قطعی) ———
-        hyps = ctx.shared.get("hypotheses") or []
-        process = ctx.shared.get("process") or {}
-        contribution = ctx.shared.get("contribution") or {}
-        why_bits: list[str] = []
-        for h in hyps[:3]:
-            stmt = (h.get("statement") or "").strip()
-            if stmt:
-                why_bits.append(stmt)
-        if process.get("byStatus"):
-            top = process["byStatus"][0]
-            why_bits.append(
-                f"در گردش کار، مرحله «{top.get('name')}» با میانگین تأخیر حدود "
-                f"{fa_delay_days(top.get('avgDelay'))} بیشترین تمرکز تأخیر را نشان می‌دهد."
-            )
-        regions = contribution.get("region") or []
-        if regions and regions[0].get("share_percent") is not None:
-            why_bits.append(
-                f"از نظر جغرافیایی، «{regions[0].get('name')}» حدود {fa_percent(regions[0].get('share_percent'))} "
-                f"از شکایت‌های دوره را به خود اختصاص داده است."
-            )
-        related = [r for r in (ctx.shared.get("relatedKpis") or []) if not r.get("isPrimary")]
-        if related:
-            names = "، ".join(f"«{r.get('label')}»" for r in related[:3])
-            why_bits.append(
-                f"عامل KPI برای ریشه‌یابی، شاخص‌های مرتبط {names} را نیز پیشنهاد کرده است "
-                f"(خانواده معنایی، یال تشخیصی، یا هم‌حرکتی نامطلوب)."
-            )
-        if why_bits:
-            why = (
-                "بر اساس شواهد فعلی، این فرضیه‌ها قابل بررسی‌اند (هنوز علت ریشه‌ای تأیید نشده است): "
-                + " ".join(f"({i}) {b}" for i, b in enumerate(why_bits, start=1))
-            )
-        else:
-            why = (
-                "هنوز شواهد کافی برای تبیین روشن انحراف در دست نیست؛ "
-                "پیشنهاد می‌شود پایش هدف و سهم استان/واحد ادامه یابد."
-            )
-
-        # ——— شواهد ———
-        evidence_summary: list[str] = []
-        for result in ctx.agent_results.values():
-            for f in result.findings:
-                if f.type in {"limitation"}:
-                    continue
-                title = (f.title or "").strip()
-                detail = (f.detail or "").strip()
-                if title and detail:
-                    evidence_summary.append(f"{title}: {detail}")
-                elif title:
-                    evidence_summary.append(title)
-                if len(evidence_summary) >= 8:
-                    break
-            if len(evidence_summary) >= 8:
-                break
-        for q in questions:
-            if q.get("status") in {"answered", "partial"} and q.get("answer"):
-                evidence_summary.append(f"{q['question']} {q['answer']}")
-            if len(evidence_summary) >= 12:
-                break
-
-        # ——— چه باید کرد؟ ———
-        recs = ctx.shared.get("recommendations") or []
-        what_to_do = [r["title"] for r in recs if r.get("title")] or [
-            "ثبت برنامه و اقدام اصلاحی با مالک مشخص و خط پایه اندازه‌گیری"
-        ]
-
-        if recs:
-            expected_bits = []
-            for r in recs[:3]:
-                impact = (r.get("expectedImpact") or "").strip()
-                title = (r.get("title") or "").strip()
-                if title and impact:
-                    expected_bits.append(f"با اجرای «{title}»، انتظار می‌رود {impact}.")
-                elif impact:
-                    expected_bits.append(impact)
-            expected = " ".join(expected_bits) if expected_bits else (
-                "پس از تعیین مالک و ثبت اقدام، اثر مورد انتظار قابل اندازه‌گیری خواهد بود."
-            )
-        else:
-            expected = "پس از تعیین مالک و ثبت اقدام، اثر مورد انتظار قابل اندازه‌گیری خواهد بود."
-
-        evaluation = ctx.shared.get("evaluation") or {}
-        actions_worked = evaluation.get("actionsWorkedNarrative") or (
-            "تا کنون اقدام تکمیل‌شده‌ای با خط پایه قابل مقایسه برای این شاخص ثبت نشده است."
-        )
-        follow_up = (
-            "پس از ثبت برنامه و اقدام، با تکمیل اجرا می‌توان اثر قبل و بعد شاخص را سنجید "
-            "و در دوره بعد همان سؤالات تحقیقی را تکرار کرد."
-        )
-
-        return ManagementIntelligenceReport(
-            what_happened=what,
-            why=why,
-            evidence_summary=evidence_summary[:12],
-            what_to_do=what_to_do,
-            expected_impact=expected,
-            follow_up=follow_up,
-            actions_worked=actions_worked,
-            epistemic_status={
-                "facts": "مقادیر شاخص، هدف، سهم‌بندی و تجمیع تأخیر گردش کار",
-                "associations": "بخش‌ها، نقطه تغییر، میانگین تأخیر گردش کار، مقایسه قبل/بعد",
-                "hypotheses": f"{len(hyps)} فرضیه تولیدشده",
-                "causalClaims": "ادعای علّی قطعی مطرح نشده است",
-                "humanVerificationRequired": True,
-            },
-        )

@@ -47,14 +47,33 @@ class KpiAnalystAgent(BaseAgent):
         related = tools.discover_related_kpis(ctx.kpi_id, overview_kpis, max_related=6)
         ctx.shared["relatedKpis"] = related
 
-        by_region = tools.contribution(filt, "region", subject_class_id=1)
-        by_department = tools.contribution(filt, "department", subject_class_id=1)
-        by_subject = tools.contribution(filt, "subject", subject_class_id=1)
-
         from app.semantic.kpi_registry import get_kpi_def
+        from app.services.kpi_math import trend_worsening
+
+        kpi_def = get_kpi_def(ctx.kpi_id) or {}
+        target_rate = None
+        if target_payload and target_payload.get("targetValue") is not None:
+            target_rate = float(target_payload["targetValue"])
+        elif kpi_def.get("defaultTarget") is not None:
+            target_rate = float(kpi_def["defaultTarget"])
+
+        # Rate KPIs need rate contribution; volume Pareto alone is insufficient.
+        if ctx.kpi_id == "voice-noise-share":
+            by_region = tools.voice_noise_contribution(
+                filt, "region", target_rate_pct=target_rate or 15.0
+            )
+            by_department = tools.voice_noise_contribution(
+                filt, "department", target_rate_pct=target_rate or 15.0
+            )
+            by_subject = tools.contribution(filt, "subject", subject_class_id=1)
+            ctx.shared["contributionMeasure"] = "kpi_rate"
+        else:
+            by_region = tools.contribution(filt, "region", subject_class_id=1)
+            by_department = tools.contribution(filt, "department", subject_class_id=1)
+            by_subject = tools.contribution(filt, "subject", subject_class_id=1)
+            ctx.shared["contributionMeasure"] = "volume_share"
 
         deep = None
-        kpi_def = get_kpi_def(ctx.kpi_id) or {}
         if kpi_def.get("deepDive") == "d1x" or ctx.kpi_id == "d1-complaint-ex-voice":
             series = [p for p in tools.d1x_monthly_series(filt, months=12) if p.get("value") is not None]
             subject_drill = tools.d1x_subject_drill(filt, top_n=12)
@@ -162,16 +181,36 @@ class KpiAnalystAgent(BaseAgent):
                 )
             )
 
-        delta = kpi.get("deltaPercent")
-        direction = "بهبود" if (delta or 0) > 0 else "افت" if (delta or 0) < 0 else "ثبات"
+        delta_rel = kpi.get("deltaRelativePercent")
+        if delta_rel is None:
+            delta_rel = kpi.get("deltaPercent")
+        delta_pp = kpi.get("deltaPercentagePoints")
+        hib = kpi.get("higherIsBetter")
+        if hib is None:
+            hib = kpi_def.get("higherIsBetter")
+        worsen = trend_worsening(delta_rel, higher_is_better=hib, kind="relative_percent")
+        if worsen is True:
+            direction = "بدتر شدن"
+        elif worsen is False:
+            direction = "بهبود"
+        else:
+            direction = "ثبات" if (delta_rel or 0) == 0 else "تغییر"
+
+        delta_bits = []
+        if delta_pp is not None and kpi.get("unit") == "percent":
+            delta_bits.append(f"تغییر مطلق ≈ {delta_pp:+.1f} واحد درصدی (percentage points)")
+        if delta_rel is not None:
+            delta_bits.append(f"تغییر نسبی ≈ {delta_rel:+.1f}٪ نسبت به دوره قبل ({direction})")
+        if kpi.get("priorValue") is not None:
+            delta_bits.append(f"مقدار دوره قبل = {kpi.get('priorValue')}")
         findings.append(
             Finding(
                 id="kpi-delta",
                 type="observation",
-                title="تغییر نسبت به دوره قبل",
+                title="تغییر نسبت به دوره قبل (تفکیک نسبی / واحد درصدی)",
                 detail=(
                     f"«{kpi.get('label')}» = {kpi.get('value')}"
-                    + (f" · تغییر دوره‌ای ≈ {abs(delta):.1f}٪ ({direction})" if delta is not None else "")
+                    + ((" · " + " · ".join(delta_bits)) if delta_bits else " · مقدار دوره قبل در دسترس نیست")
                 ),
                 agent=self.agent_id,
             )
@@ -179,26 +218,63 @@ class KpiAnalystAgent(BaseAgent):
 
         if by_region:
             top = by_region[0]
-            findings.append(
-                Finding(
-                    id="kpi-region",
-                    type="association",
-                    title="سهم استانی غالب",
-                    detail=f"«{top['name']}» ≈ {top['share_percent']}٪ (تعداد {top['value']})",
-                    agent=self.agent_id,
+            if top.get("measureType") == "kpi_rate":
+                findings.append(
+                    Finding(
+                        id="kpi-region",
+                        type="analytical_finding",
+                        title="استان با بیشترین کشش انحراف نرخ",
+                        detail=(
+                            f"«{top['name']}» نرخ ≈ {top.get('rate_percent')}٪ "
+                            f"(صورت {top.get('numerator')} / مخرج {top.get('denominator')}) · "
+                            f"سهم حجمی مخرج ≈ {top.get('volume_share_percent')}٪ · "
+                            f"کشش نسبت به هدف ≈ {top.get('deviationPullVsTargetPp')} واحد درصدی"
+                        ),
+                        agent=self.agent_id,
+                    )
                 )
-            )
+            else:
+                findings.append(
+                    Finding(
+                        id="kpi-region",
+                        type="association",
+                        title="تمرکز حجمی شکایت (نه لزوماً نرخ KPI)",
+                        detail=(
+                            f"«{top['name']}» ≈ {top['share_percent']}٪ از حجم شکایت "
+                            f"(تعداد {top['value']}). این سهم حجمی به‌تنهایی عملکرد نرخ KPI را ثابت نمی‌کند."
+                        ),
+                        agent=self.agent_id,
+                    )
+                )
         if by_department:
             top = by_department[0]
-            findings.append(
-                Finding(
-                    id="kpi-dept",
-                    type="association",
-                    title="سهم واحد غالب",
-                    detail=f"«{top['name']}» ≈ {top['share_percent']}٪ (تعداد {top['value']})",
-                    agent=self.agent_id,
+            if top.get("measureType") == "kpi_rate":
+                findings.append(
+                    Finding(
+                        id="kpi-dept",
+                        type="analytical_finding",
+                        title="واحد با بیشترین کشش انحراف نرخ",
+                        detail=(
+                            f"«{top['name']}» نرخ ≈ {top.get('rate_percent')}٪ · "
+                            f"کشش نسبت به هدف ≈ {top.get('deviationPullVsTargetPp')} واحد درصدی · "
+                            f"نمونه {top.get('denominator')}"
+                        ),
+                        agent=self.agent_id,
+                    )
                 )
-            )
+            else:
+                findings.append(
+                    Finding(
+                        id="kpi-dept",
+                        type="association",
+                        title="تمرکز حجمی واحد (نه لزوماً نرخ KPI)",
+                        detail=(
+                            f"«{top['name']}» ≈ {top['share_percent']}٪ از حجم شکایت "
+                            f"(تعداد {top['value']})."
+                        ),
+                        agent=self.agent_id,
+                    )
+                )
 
         ctx.shared["contribution"] = {
             "region": by_region,

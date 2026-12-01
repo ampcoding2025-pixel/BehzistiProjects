@@ -95,6 +95,39 @@ CREATE TABLE IF NOT EXISTS fishbone_diagrams (
 
 CREATE INDEX IF NOT EXISTS idx_fishbone_investigation
   ON fishbone_diagrams(investigation_id);
+
+CREATE TABLE IF NOT EXISTS investigation_hypotheses (
+  id TEXT PRIMARY KEY,
+  investigation_id TEXT NOT NULL,
+  hypothesis_id TEXT NOT NULL,
+  statement TEXT,
+  status TEXT NOT NULL DEFAULT 'hypothesis',
+  evidence_status TEXT NOT NULL DEFAULT 'HYPOTHESIS',
+  category TEXT,
+  confidence TEXT,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (investigation_id) REFERENCES investigations(id)
+);
+
+CREATE TABLE IF NOT EXISTS investigation_evidence (
+  id TEXT PRIMARY KEY,
+  investigation_id TEXT NOT NULL,
+  evidence_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  claim TEXT,
+  support TEXT,
+  confidence TEXT,
+  agent TEXT,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (investigation_id) REFERENCES investigations(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_inv_hyp_investigation
+  ON investigation_hypotheses(investigation_id);
+CREATE INDEX IF NOT EXISTS idx_inv_ev_investigation
+  ON investigation_evidence(investigation_id);
 """
 
 # Seed targets from semantic KPI registry (single definition source).
@@ -191,7 +224,77 @@ class AppRepository:
                     _utc_now(),
                 ),
             )
+        self.save_investigation_artifacts(inv_id, payload)
         return inv_id
+
+    def save_investigation_artifacts(self, investigation_id: str, payload: dict[str, Any]) -> None:
+        """Persist structured hypotheses + evidence rows (epistemic statuses)."""
+        now = _utc_now()
+        hyps = payload.get("hypotheses") or []
+        evidence = payload.get("evidence") or []
+        with self._conn() as conn:
+            for h in hyps:
+                hid = str(h.get("id") or uuid4())
+                conn.execute(
+                    """
+                    INSERT INTO investigation_hypotheses (
+                      id, investigation_id, hypothesis_id, statement, status,
+                      evidence_status, category, confidence, payload_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(uuid4()),
+                        investigation_id,
+                        hid,
+                        h.get("statement"),
+                        str(h.get("status") or "hypothesis"),
+                        str(h.get("evidenceStatus") or "HYPOTHESIS"),
+                        h.get("category"),
+                        h.get("confidence") or h.get("strength"),
+                        json.dumps(h, ensure_ascii=False),
+                        now,
+                    ),
+                )
+            for e in evidence:
+                eid = str(e.get("id") or uuid4())
+                conn.execute(
+                    """
+                    INSERT INTO investigation_evidence (
+                      id, investigation_id, evidence_id, kind, claim, support,
+                      confidence, agent, payload_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(uuid4()),
+                        investigation_id,
+                        eid,
+                        str(e.get("kind") or "observation"),
+                        e.get("claim"),
+                        e.get("support"),
+                        e.get("confidence"),
+                        e.get("agent"),
+                        json.dumps(e, ensure_ascii=False),
+                        now,
+                    ),
+                )
+
+    def list_investigation_hypotheses(self, investigation_id: str) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT hypothesis_id, statement, status, evidence_status, category, confidence, payload_json, created_at
+                FROM investigation_hypotheses
+                WHERE investigation_id = ?
+                ORDER BY created_at
+                """,
+                (investigation_id,),
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["payload"] = json.loads(d.pop("payload_json"))
+            out.append(d)
+        return out
 
     def list_investigations(self, limit: int = 20) -> list[dict[str, Any]]:
         with self._conn() as conn:

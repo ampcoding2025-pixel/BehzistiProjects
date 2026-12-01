@@ -8,18 +8,16 @@ from app.didban.connection import DidbanConnection, DidbanError
 from app.didban.filters import VOICE_NOISE_SUBJECT_ID, PeriodFilter, build_cookie_where
 
 
+from app.services.kpi_math import absolute_change, relative_percent_change, safe_pct
+
+
 def _pct(num: float | int | None, den: float | int | None) -> float | None:
-    if den is None or num is None or float(den) == 0:
-        return None
-    return round(100.0 * float(num) / float(den), 1)
+    return safe_pct(num, den)
 
 
 def _delta(curr: float | None, prior: float | None) -> float | None:
-    if curr is None or prior is None:
-        return None
-    if prior == 0:
-        return None if curr == 0 else 100.0
-    return round(100.0 * (curr - prior) / abs(prior), 1)
+    """Deprecated alias — relative percent change. Prefer relative_percent_change / absolute_change."""
+    return relative_percent_change(curr, prior)
 
 
 class DidbanRepository:
@@ -158,8 +156,166 @@ class DidbanRepository:
                     "name": r["name"],
                     "value": value,
                     "share_percent": round(100.0 * value / total, 1),
+                    "measureType": "volume_share",
+                    "measureNote": "سهم حجمی شکایت — نرخ KPI نیست",
                 }
             )
+        return out
+
+    def voice_noise_contribution(
+        self,
+        filt: PeriodFilter,
+        dimension: str,
+        *,
+        target_rate_pct: float | None = 15.0,
+        top_n: int = 12,
+        min_denominator: int = 20,
+    ) -> list[dict[str, Any]]:
+        """
+        Per-segment voice-noise rate and contribution to national N1 deviation.
+
+        Returns rate + volume + deviationPullVsTargetPp (not raw complaint volume alone).
+        """
+        from app.services.kpi_math import contribution_to_rate_deviation
+
+        if not self._live:
+            return self._mock_voice_noise_contribution(dimension, target_rate_pct=target_rate_pct)
+
+        work = PeriodFilter(
+            period=filt.period,
+            from_date=filt.from_date,
+            to_date=filt.to_date,
+            subject_class_id=1,
+            channel_id=filt.channel_id,
+            region_id=filt.region_id,
+            subject_group_id=filt.subject_group_id,
+            department_id=filt.department_id,
+            subject_id=filt.subject_id,
+        )
+        where, params = build_cookie_where(work, self.settings.didban_default_cookie_type_id)
+        voice = VOICE_NOISE_SUBJECT_ID
+
+        if dimension == "region":
+            sql = f"""
+                SELECT
+                  r.RegionId AS id,
+                  r.RegionName AS name,
+                  SUM(CASE WHEN c.SubjectClassId = 1 THEN 1 ELSE 0 END) AS den,
+                  SUM(CASE WHEN c.SubjectClassId = 1 AND c.SubjectId = {voice} THEN 1 ELSE 0 END) AS num
+                FROM dbo.Cookie c
+                INNER JOIN dbo.Inform i ON i.CookieId = c.CookieId
+                INNER JOIN dbo.Region r ON r.RegionId = i.RegionId
+                {where}
+                GROUP BY r.RegionId, r.RegionName
+                HAVING SUM(CASE WHEN c.SubjectClassId = 1 THEN 1 ELSE 0 END) >= {int(min_denominator)}
+                """
+        elif dimension == "department":
+            sql = f"""
+                SELECT
+                  d.DepartmentId AS id,
+                  d.DepartmentName AS name,
+                  SUM(CASE WHEN c.SubjectClassId = 1 THEN 1 ELSE 0 END) AS den,
+                  SUM(CASE WHEN c.SubjectClassId = 1 AND c.SubjectId = {voice} THEN 1 ELSE 0 END) AS num
+                FROM dbo.Cookie c
+                INNER JOIN dbo.Department d ON d.DepartmentId = c.DepartmentId
+                {where}
+                GROUP BY d.DepartmentId, d.DepartmentName
+                HAVING SUM(CASE WHEN c.SubjectClassId = 1 THEN 1 ELSE 0 END) >= {int(min_denominator)}
+                """
+        else:
+            raise DidbanError(f"voice_noise_contribution unsupported dimension: {dimension}")
+
+        rows = self._conn().query_all(sql, params)
+        national_num = sum(int(r["num"] or 0) for r in rows)
+        national_den = sum(int(r["den"] or 0) for r in rows)
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            num = int(r["num"] or 0)
+            den = int(r["den"] or 0)
+            parts = contribution_to_rate_deviation(
+                unit_num=num,
+                unit_den=den,
+                national_num=national_num,
+                national_den=national_den or 1,
+                target_rate_pct=target_rate_pct,
+            )
+            out.append(
+                {
+                    "id": int(r["id"]) if r["id"] is not None else None,
+                    "name": r["name"],
+                    "value": parts["unitRatePct"] if parts["unitRatePct"] is not None else 0,
+                    "numerator": num,
+                    "denominator": den,
+                    "rate_percent": parts["unitRatePct"],
+                    "volume_share_percent": parts["volumeSharePct"],
+                    "share_percent": parts["volumeSharePct"],
+                    "absoluteContributionToNationalRatePct": parts["absoluteContributionToNationalRatePct"],
+                    "deviationPullVsTargetPp": parts["deviationPullVsTargetPp"],
+                    "measureType": "kpi_rate",
+                    "measureNote": "نرخ سهم پیام صوتی غیرقابل پیگیری در این واحد",
+                    "evidenceQuality": "ok" if den >= min_denominator else "low_sample",
+                    "investigationPriority": round(
+                        abs(float(parts["deviationPullVsTargetPp"] or 0))
+                        + 0.01 * float(parts["volumeSharePct"] or 0),
+                        3,
+                    ),
+                }
+            )
+        out.sort(key=lambda x: float(x.get("investigationPriority") or 0), reverse=True)
+        return out[:top_n]
+
+    def _mock_voice_noise_contribution(
+        self,
+        dimension: str,
+        *,
+        target_rate_pct: float | None = 15.0,
+    ) -> list[dict[str, Any]]:
+        from app.services.kpi_math import contribution_to_rate_deviation
+
+        if dimension == "region":
+            raw = [
+                (1, "تهران", 420, 1400),
+                (2, "خراسان رضوی", 90, 500),
+                (3, "اصفهان", 55, 380),
+                (4, "فارس", 40, 300),
+                (5, "قم", 18, 120),
+            ]
+        else:
+            raw = [
+                (11, "مسئول مدیریت عملکرد استان تهران", 200, 700),
+                (12, "مسئول مدیریت عملکرد استان قم", 35, 150),
+                (13, "ستاد توانبخشی", 80, 400),
+            ]
+        national_num = sum(n for _, _, n, _ in raw)
+        national_den = sum(d for _, _, _, d in raw)
+        out = []
+        for rid, name, num, den in raw:
+            parts = contribution_to_rate_deviation(
+                unit_num=num,
+                unit_den=den,
+                national_num=national_num,
+                national_den=national_den,
+                target_rate_pct=target_rate_pct,
+            )
+            out.append(
+                {
+                    "id": rid,
+                    "name": name,
+                    "value": parts["unitRatePct"] or 0,
+                    "numerator": num,
+                    "denominator": den,
+                    "rate_percent": parts["unitRatePct"],
+                    "volume_share_percent": parts["volumeSharePct"],
+                    "share_percent": parts["volumeSharePct"],
+                    "absoluteContributionToNationalRatePct": parts["absoluteContributionToNationalRatePct"],
+                    "deviationPullVsTargetPp": parts["deviationPullVsTargetPp"],
+                    "measureType": "kpi_rate",
+                    "measureNote": "نرخ سهم پیام صوتی غیرقابل پیگیری در این واحد (mock)",
+                    "evidenceQuality": "ok",
+                    "investigationPriority": round(abs(float(parts["deviationPullVsTargetPp"] or 0)), 3),
+                }
+            )
+        out.sort(key=lambda x: float(x.get("investigationPriority") or 0), reverse=True)
         return out
 
     def monthly_trend(self, filt: PeriodFilter) -> list[dict[str, Any]]:
@@ -630,10 +786,156 @@ class DidbanRepository:
             "referralShareOfDelayed": round(100.0 * referral / delayed, 1) if delayed else None,
         }
 
+    def voice_vs_nonvoice_process_association(
+        self,
+        filt: PeriodFilter,
+        *,
+        top_n: int = 8,
+    ) -> dict[str, Any]:
+        """
+        Case-level association probe: compare CookieFlow delay stats for
+        SubjectId=357 complaints vs other complaints.
+
+        This is ASSOCIATION only — not causal identification.
+        """
+        from app.services.fa_format import delay_raw_to_days
+
+        if not self._live:
+            return {
+                "enabled": True,
+                "mode": "mock",
+                "evidenceStatus": "ASSOCIATION",
+                "causallyValidated": False,
+                "caveat": "مقایسه تأخیر صوت/غیرصوت نمونه است؛ علت تأیید نشده",
+                "voice": {
+                    "cases": 180,
+                    "flowSteps": 540,
+                    "avgDelay": 28.0,
+                    "avgDelayDays": delay_raw_to_days(28.0),
+                },
+                "nonVoice": {
+                    "cases": 540,
+                    "flowSteps": 2100,
+                    "avgDelay": 26.5,
+                    "avgDelayDays": delay_raw_to_days(26.5),
+                },
+                "delayDifferenceDays": round(delay_raw_to_days(28.0) - delay_raw_to_days(26.5), 2),
+                "topStatusesVoice": [
+                    {
+                        "name": "عدم رضایت پیامکی",
+                        "steps": 90,
+                        "avgDelayDays": delay_raw_to_days(40),
+                    },
+                ],
+                "interpretation": (
+                    "اختلاف تأخیر جزئی است؛ بدون کنترل مخدوش‌گرها نمی‌توان تأخیر را علت N1 دانست."
+                ),
+            }
+
+        work = PeriodFilter(
+            period=filt.period,
+            from_date=filt.from_date,
+            to_date=filt.to_date,
+            subject_class_id=1,
+            channel_id=filt.channel_id,
+            region_id=filt.region_id,
+            subject_group_id=filt.subject_group_id,
+            department_id=filt.department_id,
+            subject_id=filt.subject_id,
+        )
+        where, params = build_cookie_where(work, self.settings.didban_default_cookie_type_id)
+        voice = VOICE_NOISE_SUBJECT_ID
+
+        summary_sql = f"""
+            SELECT
+              CASE WHEN c.SubjectId = {voice} THEN 1 ELSE 0 END AS isVoice,
+              COUNT(DISTINCT c.CookieId) AS cases,
+              COUNT_BIG(*) AS flowSteps,
+              AVG(CAST(ISNULL(f.CookieFlowDelayTime, 0) AS float)) AS avgDelay
+            FROM dbo.CookieFlow f
+            INNER JOIN dbo.Cookie c ON c.CookieId = f.CookieId
+            {where}
+            GROUP BY CASE WHEN c.SubjectId = {voice} THEN 1 ELSE 0 END
+            """
+        status_sql = f"""
+            SELECT TOP ({top_n})
+              cs.CookieStatusName AS name,
+              COUNT_BIG(*) AS steps,
+              AVG(CAST(ISNULL(f.CookieFlowDelayTime, 0) AS float)) AS avgDelay
+            FROM dbo.CookieFlow f
+            INNER JOIN dbo.Cookie c ON c.CookieId = f.CookieId
+            INNER JOIN dbo.CookieStatus cs ON cs.CookieStatusId = f.CookieStatusId
+            {where}
+              AND c.SubjectId = {voice}
+            GROUP BY cs.CookieStatusName
+            ORDER BY avgDelay DESC
+            """
+        rows = self._conn().query_all(summary_sql, params)
+        voice_row = next((r for r in rows if int(r.get("isVoice") or 0) == 1), None)
+        non_row = next((r for r in rows if int(r.get("isVoice") or 0) == 0), None)
+        status_rows = self._conn().query_all(status_sql, params)
+
+        def pack(r: dict[str, Any] | None) -> dict[str, Any]:
+            if not r:
+                return {"cases": 0, "flowSteps": 0, "avgDelay": None, "avgDelayDays": None}
+            raw = float(r.get("avgDelay") or 0)
+            return {
+                "cases": int(r.get("cases") or 0),
+                "flowSteps": int(r.get("flowSteps") or 0),
+                "avgDelay": round(raw, 2),
+                "avgDelayDays": delay_raw_to_days(raw),
+            }
+
+        v = pack(voice_row)
+        n = pack(non_row)
+        diff = None
+        if v.get("avgDelayDays") is not None and n.get("avgDelayDays") is not None:
+            diff = round(float(v["avgDelayDays"]) - float(n["avgDelayDays"]), 2)
+
+        material = diff is not None and abs(diff) >= 0.5 and (v.get("cases") or 0) >= 30
+        return {
+            "enabled": True,
+            "mode": "didban",
+            "evidenceStatus": "ASSOCIATION" if material else "INSUFFICIENT_EVIDENCE",
+            "causallyValidated": False,
+            "caveat": (
+                "مقایسه میانگین تأخیر صوت در برابر غیرصوت بدون کنترل مخدوش‌گر "
+                "(استان، موضوع، دوره) — فقط association"
+            ),
+            "voice": v,
+            "nonVoice": n,
+            "delayDifferenceDays": diff,
+            "topStatusesVoice": [
+                {
+                    "name": r.get("name"),
+                    "steps": int(r.get("steps") or 0),
+                    "avgDelayDays": delay_raw_to_days(float(r.get("avgDelay") or 0)),
+                }
+                for r in status_rows
+            ],
+            "interpretation": (
+                "اختلاف تأخیر قابل‌توجه و نمونه کافی است؛ فرضیه پیوند فرآیند-N1 قابل پیگیری است "
+                "ولی علّیت تأیید نشده."
+                if material
+                else "شواهد کافی برای پیوند عملیاتی تأخیر گردش‌کار با N1 نیست "
+                "(نمونه کم یا اختلاف ناچیز)."
+            ),
+        }
+
+
+# metricKey → (numerator_key, denominator_key) for rate KPIs
+_RATE_PARTS: dict[str, tuple[str, str]] = {
+    "complaint_share": ("complaints", "total"),
+    "d1_complaint": ("complaint_with_reply", "complaints"),
+    "d1_complaint_ex_voice": ("complaint_ex_voice_with_reply", "complaint_ex_voice"),
+    "voice_noise_share": ("voice_complaints", "complaints"),
+}
+
 
 def kpi_values_from_volume(vol: dict[str, Any], prior: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Build KPI cards from volume aggregates using the semantic registry (single source of truth)."""
     from app.semantic.kpi_registry import list_kpi_defs
+    from app.services.kpi_math import build_kpi_observation
 
     prior = prior or {}
     cards: list[dict[str, Any]] = []
@@ -641,7 +943,28 @@ def kpi_values_from_volume(vol: dict[str, Any], prior: dict[str, Any] | None) ->
         value_key = defn["metricKey"]
         value = vol.get(value_key)
         pval = prior.get(value_key)
-        delta = _delta(float(value) if value is not None else None, float(pval) if pval is not None else None)
+        curr_f = float(value) if value is not None else None
+        prior_f = float(pval) if pval is not None else None
+        # Backward-compatible field: relative % change (NOT percentage points).
+        delta_rel = relative_percent_change(curr_f, prior_f)
+        delta_pp = absolute_change(curr_f, prior_f)
+        num_key, den_key = _RATE_PARTS.get(value_key, (None, None))
+        numerator = vol.get(num_key) if num_key else (value if defn.get("unit") == "count" else None)
+        denominator = vol.get(den_key) if den_key else None
+        observation = build_kpi_observation(
+            kpi_id=defn["id"],
+            label=defn["label"],
+            unit=defn.get("unit") or "count",
+            value=curr_f,
+            prior_value=prior_f,
+            target_value=float(defn["defaultTarget"]) if defn.get("defaultTarget") is not None else None,
+            higher_is_better=defn.get("higherIsBetter"),
+            numerator=numerator,
+            denominator=denominator,
+            formula=defn.get("formula"),
+            period_label=None,
+            source="didban",
+        )
         cards.append(
             {
                 "id": defn["id"],
@@ -649,12 +972,18 @@ def kpi_values_from_volume(vol: dict[str, Any], prior: dict[str, Any] | None) ->
                 "label": defn["label"],
                 "value": value,
                 "unit": defn.get("unit") or "count",
-                "deltaPercent": delta,
+                "deltaPercent": delta_rel,
+                "deltaRelativePercent": delta_rel,
+                "deltaPercentagePoints": delta_pp,
+                "deltaKind": "relative_percent",
                 "tone": defn.get("tone") or "neutral",
                 "feasibility": defn.get("feasibility") or "feasible",
                 "formula": defn.get("formula"),
                 "higherIsBetter": defn.get("higherIsBetter"),
                 "priorValue": pval,
+                "numerator": numerator,
+                "denominator": denominator,
+                "observation": observation,
                 "deepDive": defn.get("deepDive"),
             }
         )

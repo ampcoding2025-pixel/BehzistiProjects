@@ -56,10 +56,14 @@ class EvaluationAnalystAgent(BaseAgent):
             else:
                 worsened.append(a_view)
 
+        learn_status = "no_prior_actions"
         if not actions and not plans:
             status = "insufficient_data"
             summary = "هیچ اقدام قبلی برای ارزیابی وجود ندارد."
-            actions_worked = "نامشخص — هنوز اقدامی ثبت/تکمیل نشده است."
+            actions_worked = (
+                "یادگیری PDCA قابل ادعا نیست — هنوز اقدامی با baseline/post ثبت نشده است."
+            )
+            learn_status = "no_prior_actions"
             findings.append(
                 Finding(
                     id="eval-none",
@@ -72,7 +76,10 @@ class EvaluationAnalystAgent(BaseAgent):
         elif not done:
             status = "insufficient_data"
             summary = f"{len(actions)} اقدام ثبت شده اما هیچ‌کدام done نیستند."
-            actions_worked = "هنوز قابل قضاوت نیست — اقدام تکمیل‌شده وجود ندارد."
+            actions_worked = (
+                "یادگیری PDCA هنوز ممکن نیست — اقدام تکمیل‌شده با اندازه‌گیری پس از اجرا وجود ندارد."
+            )
+            learn_status = "actions_in_progress"
             findings.append(
                 Finding(
                     id="eval-pending",
@@ -85,7 +92,11 @@ class EvaluationAnalystAgent(BaseAgent):
         elif not measurable:
             status = "insufficient_data"
             summary = f"{len(done)} اقدام done است اما baseline/post کامل نیست."
-            actions_worked = "اقدام تکمیل شده؛ اندازه کمی قبل/بعد ناقص است."
+            actions_worked = (
+                "اقدام تکمیل شده اما جفت baseline/post ناقص است — "
+                "از ساختن روایت یادگیری سازمانی خودداری می‌شود."
+            )
+            learn_status = "missing_baseline_post"
             findings.append(
                 Finding(
                     id="eval-missing-metrics",
@@ -101,17 +112,22 @@ class EvaluationAnalystAgent(BaseAgent):
                 f"{len(measurable)} اقدام قابل اندازه‌گیری: "
                 f"{len(improved)} بهبود · {len(worsened)} بدون بهبود/بدتر."
             )
+            learn_status = "measured_association_only"
             if improved and not worsened:
                 actions_worked = (
-                    f"بله — {len(improved)} اقدام پس از اجرا با حرکت مطلوب شاخص همراه بوده است "
-                    f"(هم‌زمانی زمانی مشاهده شده؛ علت قطعی اثبات نشده)."
+                    f"هم‌زمانی مطلوب در {len(improved)} اقدام مشاهده شد "
+                    f"(baseline→post)؛ این association زمانی است و علّیت مداخله اثبات نشده."
                 )
             elif improved and worsened:
                 actions_worked = (
-                    f"مختلط — {len(improved)} بهبود و {len(worsened)} بدون بهبود مشاهده شد."
+                    f"نتایج مختلط — {len(improved)} بهبود و {len(worsened)} بدون بهبود "
+                    f"(association زمانی؛ نه اثبات علّی)."
                 )
             else:
-                actions_worked = "خیر/نامشخص — حرکت KPI پس از اقدام‌ها مطلوب نبوده است."
+                actions_worked = (
+                    "حرکت KPI پس از اقدام‌ها مطلوب نبوده است "
+                    "(association زمانی؛ عوامل مخدوش‌گر کنترل نشده‌اند)."
+                )
             findings.append(
                 Finding(
                     id="eval-measured",
@@ -143,6 +159,9 @@ class EvaluationAnalystAgent(BaseAgent):
             "improved": improved,
             "worsened": worsened,
             "actionsWorkedNarrative": actions_worked,
+            "learnStatus": learn_status,
+            "causallyValidated": False,
+            "fabricatedLearning": False,
         }
         return AgentResult(
             agent_id=self.agent_id,

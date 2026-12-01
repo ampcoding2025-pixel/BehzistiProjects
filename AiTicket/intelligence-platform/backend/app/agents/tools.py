@@ -8,6 +8,7 @@ from app.didban.repository import DidbanRepository
 from app.services.changepoint import detect_mean_shift_changepoint
 
 ContributionDim = Literal["region", "department", "subject"]
+RateContributionDim = Literal["region", "department"]
 
 
 class ApprovedAnalyticalTools:
@@ -36,6 +37,18 @@ class ApprovedAnalyticalTools:
     ) -> list[dict[str, Any]]:
         return self._repo.contribution(filt, dimension, subject_class_id=subject_class_id)
 
+    def voice_noise_contribution(
+        self,
+        filt: PeriodFilter,
+        dimension: Literal["region", "department"],
+        *,
+        target_rate_pct: float | None = 15.0,
+        top_n: int = 12,
+    ) -> list[dict[str, Any]]:
+        return self._repo.voice_noise_contribution(
+            filt, dimension, target_rate_pct=target_rate_pct, top_n=top_n
+        )
+
     def d1x_monthly_series(self, filt: PeriodFilter, *, months: int = 12) -> list[dict[str, Any]]:
         return self._repo.d1x_monthly_series(filt, months=months)
 
@@ -45,6 +58,15 @@ class ApprovedAnalyticalTools:
     # --- Process Analyst ---
     def process_flow_delays(self, filt: PeriodFilter, *, top_n: int = 10) -> dict[str, Any]:
         return self._repo.process_flow_delays(filt, top_n=top_n)
+
+    def case_level_process_association(
+        self,
+        filt: PeriodFilter,
+        *,
+        top_n: int = 8,
+    ) -> dict[str, Any]:
+        """Voice (SubjectId=357) vs non-voice CookieFlow delay association — not causal."""
+        return self._repo.voice_vs_nonvoice_process_association(filt, top_n=top_n)
 
     # --- Statistical Analyst ---
     def detect_mean_shift_changepoint(self, series: list[dict[str, Any]]) -> dict[str, Any]:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from app.agents.base import BaseAgent
 from app.agents.types import AgentResult, EvidenceItem, Finding, InvestigationContext
-from app.services.fa_format import fa_count, fa_delay_days, fa_percent
+from app.services.fa_format import fa_count, fa_delay_days, fa_number, fa_percent
 
 
 class ProcessAnalystAgent(BaseAgent):
@@ -47,7 +47,25 @@ class ProcessAnalystAgent(BaseAgent):
                 error=str(exc),
             )
 
+        case_link: dict | None = None
+        kpi_id = str(ctx.kpi_id or (ctx.kpi or {}).get("id") or "")
+        if kpi_id == "voice-noise-share":
+            try:
+                case_link = tools.case_level_process_association(ctx.filt, top_n=8)
+                process = {**process, "caseLevelAssociation": case_link}
+            except Exception as exc:  # noqa: BLE001
+                case_link = {
+                    "enabled": False,
+                    "error": str(exc),
+                    "evidenceStatus": "INSUFFICIENT_EVIDENCE",
+                    "causallyValidated": False,
+                }
+                process = {**process, "caseLevelAssociation": case_link}
+
         ctx.shared["process"] = process
+        if case_link is not None:
+            ctx.shared["caseLevelAssociation"] = case_link
+
         findings: list[Finding] = []
         evidence: list[EvidenceItem] = []
 
@@ -112,6 +130,39 @@ class ProcessAnalystAgent(BaseAgent):
                 )
             )
 
+        if case_link and case_link.get("enabled"):
+            status = str(case_link.get("evidenceStatus") or "INSUFFICIENT_EVIDENCE")
+            diff = case_link.get("delayDifferenceDays")
+            voice = case_link.get("voice") or {}
+            non = case_link.get("nonVoice") or {}
+            findings.append(
+                Finding(
+                    id="proc-case-assoc",
+                    type="association" if status == "ASSOCIATION" else "insufficient_evidence",
+                    title="پیوند موردی تأخیر صوت / غیرصوت",
+                    detail=(
+                        f"میانگین تأخیر صوت ≈ {fa_number(voice.get('avgDelayDays'))} روز "
+                        f"({fa_count(voice.get('cases'))} پرونده) در برابر غیرصوت ≈ "
+                        f"{fa_number(non.get('avgDelayDays'))} روز "
+                        f"({fa_count(non.get('cases'))} پرونده)"
+                        + (f" · اختلاف ≈ {fa_number(diff)} روز" if diff is not None else "")
+                        + f". وضعیت شواهد: {status}. "
+                        + str(case_link.get("interpretation") or "")
+                    ),
+                    agent=self.agent_id,
+                )
+            )
+            evidence.append(
+                EvidenceItem(
+                    id="ev-proc-case-assoc",
+                    kind="association" if status == "ASSOCIATION" else "insufficient_evidence",
+                    claim="مقایسه تأخیر CookieFlow برای SubjectId=357 در برابر سایر شکایات",
+                    support=str(case_link.get("caveat") or "association_only"),
+                    confidence="medium" if status == "ASSOCIATION" else "low",
+                    agent=self.agent_id,
+                )
+            )
+
         findings.append(
             Finding(
                 id="proc-caveat",
@@ -133,16 +184,29 @@ class ProcessAnalystAgent(BaseAgent):
             )
         )
 
+        summary = "تحلیل تأخیرهای گردش کار تکمیل شد."
+        if case_link and case_link.get("enabled"):
+            summary += (
+                f" پیوند موردی صوت/غیرصوت: {case_link.get('evidenceStatus')}."
+            )
+
         return AgentResult(
             agent_id=self.agent_id,
             agent_name=self.agent_name,
             role=self.role,
             status="completed",
-            summary="تحلیل تأخیرهای گردش کار تکمیل شد.",
+            summary=summary,
             findings=findings,
             evidence=evidence,
             outputs=process,
-            decisions_made=["use_flow_delay_aggregates"],
+            decisions_made=[
+                "use_flow_delay_aggregates",
+                *(
+                    ["case_level_voice_association"]
+                    if case_link and case_link.get("enabled")
+                    else []
+                ),
+            ],
             needs_human_approval=["confirm_delay_field_business_meaning"],
             next_agents_suggested=["root_cause", "improvement"],
         )

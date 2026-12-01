@@ -6,9 +6,13 @@ from typing import Any, Literal
 AgentStatus = Literal["completed", "skipped", "insufficient_data", "stubbed", "failed"]
 EpistemicKind = Literal[
     "observation",
+    "analytical_finding",
     "association",
     "hypothesis",
     "causal_supported",
+    "human_verified",
+    "rejected",
+    "insufficient_evidence",
     "limitation",
     "recommendation",
 ]
@@ -73,7 +77,7 @@ class AgentResult:
 
 @dataclass
 class ManagementIntelligenceReport:
-    """What happened → Why → Evidence → What to do → Expected impact → Follow-up."""
+    """Management report sections A–J (backward-compatible flat fields retained)."""
 
     what_happened: str
     why: str
@@ -83,6 +87,14 @@ class ManagementIntelligenceReport:
     follow_up: str
     actions_worked: str
     epistemic_status: dict[str, Any] = field(default_factory=dict)
+    executive_summary: str = ""
+    where: str = ""
+    contribution: str = ""
+    root_cause: str = ""
+    unknowns: str = ""
+    pdca: str = ""
+    action_details: list[dict[str, Any]] = field(default_factory=list)
+    sections: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -94,6 +106,14 @@ class ManagementIntelligenceReport:
             "followUp": self.follow_up,
             "actionsWorked": self.actions_worked,
             "epistemicStatus": self.epistemic_status,
+            "executiveSummary": self.executive_summary,
+            "where": self.where,
+            "contribution": self.contribution,
+            "rootCause": self.root_cause,
+            "unknowns": self.unknowns,
+            "pdca": self.pdca,
+            "actionDetails": self.action_details,
+            "sections": self.sections,
         }
 
 
@@ -108,3 +128,4 @@ class InvestigationContext:
     shared: dict[str, Any] = field(default_factory=dict)
     tools: Any = None  # ApprovedAnalyticalTools — injected by Chief only
     investigation_plan: list[str] = field(default_factory=list)
+    structured_plan: dict[str, Any] = field(default_factory=dict)

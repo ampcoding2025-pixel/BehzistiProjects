@@ -94,11 +94,14 @@ class RootCauseAnalystAgent(BaseAgent):
         by_person = process.get("byPerson") or []
         by_dept_delay = process.get("byDepartment") or []
 
-        if by_person:
+        primary_is_voice = str(kpi.get("id") or ctx.kpi_id or "") == "voice-noise-share"
+        # Process/person delays are not case-linked to N1 without further study.
+        if by_person and not primary_is_voice:
             for i, row in enumerate(by_person[:4], start=1):
                 name = str(row.get("name") or "").strip()
                 if not name:
                     continue
+                steps = row.get("steps")
                 add_cause(
                     "workforce",
                     label="نیروی انسانی",
@@ -107,7 +110,12 @@ class RootCauseAnalystAgent(BaseAgent):
                     title=name,
                     statement=(
                         f"میانگین تأخیر «{name}» حدود {fa_delay_days(row.get('avgDelay'))} "
-                        f"در {fa_count(row.get('steps'))} گام است."
+                        f"در {fa_count(steps)} گام است."
+                        + (
+                            " نمونه کوچک است؛ قطعیت پایین."
+                            if steps is not None and int(steps) < 20
+                            else ""
+                        )
                     ),
                     evidence_refs=["proc-person-delay"],
                     validation=["workload_per_user", "role_match", "leave_coverage"]
@@ -115,8 +123,24 @@ class RootCauseAnalystAgent(BaseAgent):
                     else ["workload_per_user"],
                     strength="medium" if i == 1 else "low",
                 )
+        elif by_person and primary_is_voice:
+            add_cause(
+                "workforce",
+                label="نیروی انسانی",
+                description="",
+                hyp_id="h-person-delay-unlinked",
+                title="تأخیر فردی بدون پیوند موردی به N1",
+                statement=(
+                    "تأخیرهای فردی روی کل شکایات مشاهده شد، اما پیوند موردی با ثبت "
+                    "پیام صوتی غیرقابل پیگیری (SubjectId=357) هنوز برقرار نشده است "
+                    "(insufficient evidence for attribution)."
+                ),
+                evidence_refs=["proc-person-delay"],
+                validation=["case_level_link_to_subject_357"],
+                strength="low",
+            )
 
-        if by_status:
+        if by_status and not primary_is_voice:
             for i, row in enumerate(by_status[:3], start=1):
                 name = str(row.get("name") or "").strip()
                 if not name:
@@ -142,6 +166,23 @@ class RootCauseAnalystAgent(BaseAgent):
                     else ["queue_age"],
                     strength="high" if i == 1 else "low",
                 )
+        elif by_status and primary_is_voice:
+            top = by_status[0]
+            add_cause(
+                "process-stage",
+                label="روش و فرایند",
+                description="",
+                hyp_id="h-process-delay-unlinked",
+                title=str(top.get("name") or "مرحله پرتأخیر"),
+                statement=(
+                    f"مرحله «{top.get('name')}» میانگین تأخیر حدود "
+                    f"{fa_delay_days(top.get('avgDelay'))} دارد، اما این تأخیر روی کل شکایات "
+                    "محاسبه شده و به‌تنهایی علت افزایش سهم پیام صوتی غیرقابل پیگیری نیست."
+                ),
+                evidence_refs=["proc-status-delay"],
+                validation=["case_level_link_to_subject_357", "queue_age"],
+                strength="low",
+            )
 
         # Org units: only real DepartmentName rows from Didban (delay + contribution)
         org_units: dict[str, dict[str, Any]] = {}
@@ -243,24 +284,49 @@ class RootCauseAnalystAgent(BaseAgent):
                 name = str(row.get("name") or "").strip()
                 if not name:
                     continue
-                share = row.get("share_percent")
-                add_cause(
-                    "geography",
-                    label="محیط و جغرافیا",
-                    description="",
-                    hyp_id=f"h-geo-{i}",
-                    title=name,
-                    statement=(
-                        f"تمرکز شکایت در «{name}»"
-                        + (f" (حدود {fa_percent(share)})" if share is not None else "")
-                        + " ممکن است فشار عملیاتی محلی را توضیح دهد."
-                    ),
-                    evidence_refs=["kpi-region"],
-                    validation=["workload_per_staff", "local_process_change_date"],
-                    strength="high"
-                    if i == 1 and share is not None and float(share) >= 25
-                    else ("medium" if i == 1 else "low"),
-                )
+                if row.get("measureType") == "kpi_rate":
+                    rate = row.get("rate_percent")
+                    pull = row.get("deviationPullVsTargetPp")
+                    vol = row.get("volume_share_percent")
+                    add_cause(
+                        "geography",
+                        label="محیط و جغرافیا",
+                        description="",
+                        hyp_id=f"h-geo-{i}",
+                        title=name,
+                        statement=(
+                            f"نرخ KPI در «{name}» حدود {fa_percent(rate)} است"
+                            + (f" · سهم حجمی مخرج حدود {fa_percent(vol)}" if vol is not None else "")
+                            + (
+                                f" · کشش انحراف نسبت به هدف حدود {fa_number(pull)} واحد درصدی"
+                                if pull is not None
+                                else ""
+                            )
+                            + ". فرضیه: این استان در انحراف ملی نقش دارد — هنوز علت تأییدشده نیست."
+                        ),
+                        evidence_refs=["kpi-region"],
+                        validation=["segment_rate_stability", "sample_size_check"],
+                        strength="high"
+                        if i == 1 and pull is not None and abs(float(pull)) >= 1.5
+                        else ("medium" if i == 1 else "low"),
+                    )
+                else:
+                    share = row.get("share_percent")
+                    add_cause(
+                        "geography",
+                        label="محیط و جغرافیا",
+                        description="",
+                        hyp_id=f"h-geo-{i}",
+                        title=name,
+                        statement=(
+                            f"تمرکز حجمی شکایت در «{name}»"
+                            + (f" (حدود {fa_percent(share)})" if share is not None else "")
+                            + " مشاهده شد. این سهم حجمی به‌تنهایی نشان‌دهنده نرخ بد KPI در آن استان نیست."
+                        ),
+                        evidence_refs=["kpi-region"],
+                        validation=["compute_segment_kpi_rate", "workload_per_staff"],
+                        strength="low",
+                    )
 
         # Cross-KPI bones: agent-discovered related indicators for root-cause context
         for i, sib in enumerate(

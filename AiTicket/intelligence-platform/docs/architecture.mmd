@@ -1,0 +1,78 @@
+%% Organizational Intelligence Platform — Architecture
+%% Paste into https://mermaid.live → Actions → PNG / SVG
+
+flowchart TB
+  subgraph Actors["Actors"]
+    HQ["HQ Executive / Analyst"]
+  end
+
+  subgraph Frontend["Frontend · Next.js :3010"]
+    UI["Investigation Workspace"]
+    KPI["KPI Cards / Overview"]
+    CHARTS["Contribution · Rate tables · Process charts"]
+    FB["Fishbone + PDCA actions"]
+    REP["Report A–J · Evidence badges"]
+    UI --- KPI & CHARTS & FB & REP
+  end
+
+  subgraph Backend["Backend · FastAPI :8091"]
+    API["OpenAPI /v1/*<br/>HTTP API contract for UI<br/>overview · investigate · scan · PDCA"]
+    CHIEF["ChiefOrchestrator"]
+    PLAN["InvestigationPlanner"]
+    VAL["Evidence Validator"]
+    RPT["Management Report A–J"]
+    NAR["NarrativeService"]
+
+    API --> CHIEF
+    CHIEF --> PLAN
+    CHIEF --> VAL
+    CHIEF --> RPT
+    CHIEF --> NAR
+  end
+
+  subgraph Agents["Specialist Agents · approved tools only"]
+    A1["KPI Analyst"]
+    A2["Statistical Analyst"]
+    A3["Process Analyst"]
+    A4["Root Cause Analyst"]
+    A5["Improvement Analyst"]
+    A6["Evaluation Analyst"]
+    A7["Text Analyst · stub"]
+  end
+
+  subgraph Engine["Analytical Engine"]
+    TOOLS["ApprovedAnalyticalTools"]
+    MATH["kpi_math · contribution · changepoint"]
+    ASSOC["Case-level voice association"]
+  end
+
+  subgraph Data["Data Planes"]
+    REG["Semantic KPI Registry<br/>kpi_registry.json<br/>formulas · units · default targets · dimensions"]
+    DIDBAN[("Didban SQL Server<br/>READ-ONLY facts")]
+    APPDB[("App SQLite<br/>targets · PDCA · evidence")]
+  end
+
+  subgraph External["External"]
+    LLM["Optional LLM Gateway<br/>narrates approved aggregates only<br/>never calculates KPIs · no PII / case text"]
+    DOTNET["AiTicket .NET API<br/>unchanged"]
+  end
+
+  HQ --> UI
+  UI -->|"HTTP /intelligence-api"| API
+  CHIEF --> A1 & A2 & A3 & A4 & A5 & A6
+  A7 -.-> CHIEF
+  A1 & A2 & A3 & A6 --> TOOLS
+  TOOLS --> MATH & ASSOC
+  TOOLS --> DIDBAN
+  TOOLS --> APPDB
+  CHIEF --> REG
+  CHIEF --> APPDB
+  NAR -.-> LLM
+  DOTNET -.->|"separate system"| DIDBAN
+
+  classDef store fill:#f1f5f9,stroke:#64748b
+  classDef agent fill:#ecfdf5,stroke:#0f766e
+  classDef ui fill:#eff6ff,stroke:#2563eb
+  class DIDBAN,APPDB,REG store
+  class A1,A2,A3,A4,A5,A6,A7 agent
+  class UI,KPI,CHARTS,FB,REP ui

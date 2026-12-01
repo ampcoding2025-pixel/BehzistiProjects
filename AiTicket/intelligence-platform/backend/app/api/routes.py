@@ -227,7 +227,12 @@ def investigate(
             _persist_agent_fishbone(app_repo, investigation_id, result)
         except Exception:  # noqa: BLE001
             pass
-        result = {**result, "investigationId": investigation_id}
+        result = {
+            **result,
+            "investigationId": investigation_id,
+            "persistedHypotheses": len(result.get("hypotheses") or []),
+            "persistedEvidence": len(result.get("evidence") or []),
+        }
     return result
 
 

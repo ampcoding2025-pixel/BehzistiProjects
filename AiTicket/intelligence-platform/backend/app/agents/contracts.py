@@ -31,6 +31,7 @@ AGENT_CONTRACTS: dict[str, AgentContract] = {
         allowed_tools=(
             "get_target",
             "contribution",
+            "voice_noise_contribution",
             "d1x_monthly_series",
             "d1x_subject_drill",
             "discover_related_kpis",
@@ -50,7 +51,7 @@ AGENT_CONTRACTS: dict[str, AgentContract] = {
         name="Process Analyst",
         role="Workflow delay concentrations from CookieFlow proxy",
         may_recommend=False,
-        allowed_tools=("process_flow_delays",),
+        allowed_tools=("process_flow_delays", "case_level_process_association"),
         status="live",
     ),
     "root_cause": AgentContract(

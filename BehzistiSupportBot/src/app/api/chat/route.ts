@@ -20,6 +20,7 @@ import {
   setSessionStatus,
 } from "@/lib/store";
 import type { ChatApiResponse } from "@/lib/types";
+import { TraceBuilder, saveAgentTrace } from "@/lib/agent-trace";
 
 export const runtime = "nodejs";
 
@@ -35,6 +36,7 @@ export async function OPTIONS() {
 }
 
 export async function POST(req: Request) {
+  const trace = new TraceBuilder();
   try {
     const body = (await req.json()) as {
       sessionId?: string;
@@ -49,14 +51,48 @@ export async function POST(req: Request) {
       "default";
 
     const text = (body.message ?? "").trim();
+    trace.beginStep();
     if (!text) {
+      trace.addStep({
+        id: "intake",
+        label: "Receive message",
+        labelFa: "دریافت پیام",
+        status: "error",
+        detail: "Empty message",
+      });
       return withCors(NextResponse.json({ error: "پیام خالی است." }, { status: 400 }));
     }
 
     let session = body.sessionId ? await getSession(body.sessionId) : null;
+    trace.addStep({
+      id: "intake",
+      label: "Receive message",
+      labelFa: "دریافت پیام",
+      status: "ok",
+      detail: session ? `Existing session ${session.id.slice(0, 8)}…` : "New session will be created",
+      meta: { appId, hasSession: Boolean(session) },
+    });
+
     if (session?.status === "with_agent" || session?.status === "waiting_agent") {
       await appendMessage(session.id, { role: "user", content: text });
       const updated = await getSession(session.id);
+      trace.beginStep();
+      trace.addStep({
+        id: "human-intent",
+        label: "Live agent channel",
+        labelFa: "کانال کارشناس زنده",
+        status: "skip",
+        detail: `Session already ${updated!.status} — bot pipeline skipped`,
+      });
+      const liveTrace = trace.build({
+        sessionId: session.id,
+        appId,
+        question: text,
+        provider: "live-agent",
+        handoffSuggested: false,
+        status: updated!.status,
+      });
+      await saveAgentTrace(liveTrace).catch(() => undefined);
       return withCors(
         NextResponse.json({
           sessionId: session.id,
@@ -67,10 +103,12 @@ export async function POST(req: Request) {
             updated!.status === "waiting_agent"
               ? "در صف کارشناس هستید."
               : "پیام برای کارشناس ارسال شد.",
+          trace: liveTrace,
         }),
       );
     }
 
+    trace.beginStep();
     if (wantsHuman(text)) {
       if (!session) {
         session = await createSession(body.userLabel, appId);
@@ -83,19 +121,54 @@ export async function POST(req: Request) {
           "درخواست شما ثبت شد. در حال اتصال به کارشناس زنده سازمان بهزیستی هستم. لطفاً منتظر بمانید.",
         confidence: 0,
       });
-      const response: ChatApiResponse = {
+      trace.addStep({
+        id: "human-intent",
+        label: "Human handoff intent",
+        labelFa: "تشخیص درخواست کارشناس",
+        status: "ok",
+        detail: "Explicit live-agent request detected — queued",
+      });
+      const response: ChatApiResponse & { trace: unknown } = {
         sessionId: session.id,
         message: msg.messages[msg.messages.length - 1],
         status: "waiting_agent",
         handoffSuggested: true,
+        trace: null,
       };
+      const humanTrace = trace.build({
+        sessionId: session.id,
+        appId,
+        question: text,
+        provider: "handoff",
+        confidence: 0,
+        handoffSuggested: true,
+        status: "waiting_agent",
+      });
+      await saveAgentTrace(humanTrace).catch(() => undefined);
+      response.trace = humanTrace;
       return withCors(NextResponse.json(response));
     }
+    trace.addStep({
+      id: "human-intent",
+      label: "Human handoff intent",
+      labelFa: "تشخیص درخواست کارشناس",
+      status: "ok",
+      detail: "No explicit live-agent request",
+    });
 
     const selectedProvider = await getAiProvider();
+    trace.beginStep();
     if (selectedProvider === "copilot") {
       const status = await getCopilotStatus();
       if (!status.connected) {
+        trace.addStep({
+          id: "provider-gate",
+          label: "AI provider gate",
+          labelFa: "بررسی ارائه‌دهنده هوش مصنوعی",
+          status: "error",
+          detail: status.error ?? "Copilot not connected",
+          meta: { provider: "copilot" },
+        });
         return withCors(
           NextResponse.json(
             {
@@ -107,10 +180,25 @@ export async function POST(req: Request) {
           ),
         );
       }
-    }
-    if (selectedProvider === "openai") {
+      trace.addStep({
+        id: "provider-gate",
+        label: "AI provider gate",
+        labelFa: "بررسی ارائه‌دهنده هوش مصنوعی",
+        status: "ok",
+        detail: "Copilot connected",
+        meta: { provider: "copilot" },
+      });
+    } else if (selectedProvider === "openai") {
       const statuses = await getAiProviderStatuses();
       if (!statuses.openai.connected) {
+        trace.addStep({
+          id: "provider-gate",
+          label: "AI provider gate",
+          labelFa: "بررسی ارائه‌دهنده هوش مصنوعی",
+          status: "error",
+          detail: statuses.openai.error ?? "OpenAI-compatible not connected",
+          meta: { provider: "openai" },
+        });
         return withCors(
           NextResponse.json(
             {
@@ -122,6 +210,26 @@ export async function POST(req: Request) {
           ),
         );
       }
+      trace.addStep({
+        id: "provider-gate",
+        label: "AI provider gate",
+        labelFa: "بررسی ارائه‌دهنده هوش مصنوعی",
+        status: "ok",
+        detail: `OpenAI-compatible ready (${statuses.openai.model ?? "model"})`,
+        meta: { provider: "openai" },
+      });
+    } else {
+      const ollamaCfg = getOllamaConfig();
+      trace.addStep({
+        id: "provider-gate",
+        label: "AI provider gate",
+        labelFa: "بررسی ارائه‌دهنده هوش مصنوعی",
+        status: ollamaCfg.enabled ? "ok" : "warn",
+        detail: ollamaCfg.enabled
+          ? `Ollama selected · model ${ollamaCfg.model}`
+          : "Ollama selected but not fully configured — lexical fallback allowed",
+        meta: { provider: "ollama", model: ollamaCfg.model },
+      });
     }
 
     if (!session) {
@@ -131,8 +239,32 @@ export async function POST(req: Request) {
 
     const scopeAppId = session.appId || appId;
     invalidateKnowledgeCache();
+    trace.beginStep();
     const chunks = await retrieve(text, 3, scopeAppId);
+    trace.addStep({
+      id: "retrieve",
+      label: "Knowledge retrieval",
+      labelFa: "بازیابی دانش",
+      status: chunks.length ? "ok" : "warn",
+      detail: chunks.length
+        ? `Top ${chunks.length} chunk(s): ${chunks.map((c) => c.doc.title).join(" · ")}`
+        : "No knowledge chunks matched",
+      meta: {
+        chunkCount: chunks.length,
+        topScore: chunks[0] ? Number(chunks[0].score.toFixed(3)) : null,
+      },
+    });
+
+    trace.beginStep();
     const built = buildAnswer(text, chunks);
+    trace.addStep({
+      id: "lexical-answer",
+      label: "Lexical answer draft",
+      labelFa: "پاسخ اولیه واژگانی",
+      status: built.confidence > 0 ? "ok" : "warn",
+      detail: `Confidence ${(built.confidence * 100).toFixed(0)}% · handoffSuggested=${built.handoffSuggested}`,
+      meta: { confidence: built.confidence, handoffSuggested: built.handoffSuggested },
+    });
 
     let content = built.content;
     let confidence = built.confidence;
@@ -142,6 +274,7 @@ export async function POST(req: Request) {
     let openaiModel: string | undefined;
     let copilotModel: string | undefined;
 
+    trace.beginStep();
     if (selectedProvider === "copilot") {
       const llm = await generateWithCopilot({
         question: text,
@@ -155,8 +288,23 @@ export async function POST(req: Request) {
         if (/نمی[‌ ]?دانم|کارشناس زنده|اطمینان ندارم/i.test(llm.content)) {
           handoffSuggested = true;
         }
+        trace.addStep({
+          id: "llm-generate",
+          label: "LLM generation",
+          labelFa: "تولید با مدل زبانی",
+          status: "ok",
+          detail: `Copilot · ${llm.model ?? "default"}`,
+          meta: { provider: "copilot", model: llm.model ?? null },
+        });
       } else {
         console.error("[copilot generation]", llm.error);
+        trace.addStep({
+          id: "llm-generate",
+          label: "LLM generation",
+          labelFa: "تولید با مدل زبانی",
+          status: "error",
+          detail: llm.error ?? "Copilot failed",
+        });
         return withCors(
           NextResponse.json(
             {
@@ -186,8 +334,23 @@ export async function POST(req: Request) {
         if (/نمی[‌ ]?دانم|کارشناس زنده|اطمینان ندارم/i.test(llm.content)) {
           handoffSuggested = true;
         }
+        trace.addStep({
+          id: "llm-generate",
+          label: "LLM generation",
+          labelFa: "تولید با مدل زبانی",
+          status: "ok",
+          detail: `OpenAI-compatible · ${llm.model}`,
+          meta: { provider: "openai", model: llm.model ?? null },
+        });
       } else {
         console.error("[openai-compatible generation]", llm.error);
+        trace.addStep({
+          id: "llm-generate",
+          label: "LLM generation",
+          labelFa: "تولید با مدل زبانی",
+          status: "error",
+          detail: llm.error ?? "OpenAI-compatible failed",
+        });
         return withCors(
           NextResponse.json(
             {
@@ -211,15 +374,30 @@ export async function POST(req: Request) {
           content = llm.content;
           provider = "ollama";
           ollamaModel = llm.model;
-          // Keep retrieval confidence; add soft handoff cue if model abstains.
           if (/نمی[‌ ]?دانم|کارشناس زنده|اطمینان ندارم/i.test(llm.content)) {
             handoffSuggested = true;
           }
-        } else if (llm.error) {
-          console.warn("[ollama fallback]", llm.error);
+          trace.addStep({
+            id: "llm-generate",
+            label: "LLM generation",
+            labelFa: "تولید با مدل زبانی",
+            status: "ok",
+            detail: `Ollama · ${llm.model}`,
+            meta: { provider: "ollama", model: llm.model ?? null },
+          });
+        } else {
+          trace.addStep({
+            id: "llm-generate",
+            label: "LLM generation",
+            labelFa: "تولید با مدل زبانی",
+            status: "warn",
+            detail: llm.error
+              ? `Ollama failed — lexical draft kept (${llm.error})`
+              : "Ollama unused — lexical draft kept",
+          });
+          if (llm.error) console.warn("[ollama fallback]", llm.error);
         }
       } else if (ollamaCfg.enabled && chunks.length === 0) {
-        // Still try Ollama with empty context so it can politely abstain.
         const llm = await generateWithOllama({
           question: text,
           chunks: [],
@@ -232,14 +410,53 @@ export async function POST(req: Request) {
           ollamaModel = llm.model;
           confidence = 0;
           handoffSuggested = true;
+          trace.addStep({
+            id: "llm-generate",
+            label: "LLM generation",
+            labelFa: "تولید با مدل زبانی",
+            status: "warn",
+            detail: `Ollama with empty context · ${llm.model}`,
+            meta: { provider: "ollama", model: llm.model ?? null },
+          });
+        } else {
+          trace.addStep({
+            id: "llm-generate",
+            label: "LLM generation",
+            labelFa: "تولید با مدل زبانی",
+            status: "skip",
+            detail: "No chunks and Ollama abstained/failed — lexical abstention",
+          });
         }
+      } else {
+        trace.addStep({
+          id: "llm-generate",
+          label: "LLM generation",
+          labelFa: "تولید با مدل زبانی",
+          status: "skip",
+          detail: "Ollama disabled or unavailable — using lexical draft",
+        });
       }
     }
 
+    trace.beginStep();
     if (confidence === 0) {
       await setSessionStatus(session.id, "waiting_agent");
     }
+    trace.addStep({
+      id: "handoff-decide",
+      label: "Handoff decision",
+      labelFa: "تصمیم ارجاع",
+      status: handoffSuggested || confidence === 0 ? "warn" : "ok",
+      detail:
+        confidence === 0
+          ? "Queued for live agent (confidence=0)"
+          : handoffSuggested
+            ? "Handoff suggested to user"
+            : "Stay with bot",
+      meta: { confidence, handoffSuggested, queued: confidence === 0 },
+    });
 
+    trace.beginStep();
     const assistant = await appendMessage(session.id, {
       id: randomUUID(),
       role: "assistant",
@@ -252,8 +469,28 @@ export async function POST(req: Request) {
         score: Number(c.score.toFixed(3)),
       })),
     });
+    trace.addStep({
+      id: "persist",
+      label: "Persist reply",
+      labelFa: "ذخیره پاسخ",
+      status: "ok",
+      detail: "Assistant message saved with sources",
+    });
 
     const fresh = await getSession(session.id);
+    const model = ollamaModel ?? openaiModel ?? copilotModel ?? null;
+    const builtTrace = trace.build({
+      sessionId: session.id,
+      appId: scopeAppId,
+      question: text,
+      provider,
+      model,
+      confidence,
+      handoffSuggested,
+      status: fresh!.status,
+    });
+    await saveAgentTrace(builtTrace).catch(() => undefined);
+
     const response = {
       sessionId: session.id,
       message: assistant.messages[assistant.messages.length - 1],
@@ -263,11 +500,13 @@ export async function POST(req: Request) {
       ollamaModel: ollamaModel ?? null,
       openaiModel: openaiModel ?? null,
       copilotModel: copilotModel ?? null,
+      trace: builtTrace,
     } satisfies ChatApiResponse & {
       provider: "ollama" | "openai" | "copilot" | "lexical";
       ollamaModel: string | null;
       openaiModel: string | null;
       copilotModel: string | null;
+      trace: typeof builtTrace;
     };
     return withCors(NextResponse.json(response));
   } catch (err) {

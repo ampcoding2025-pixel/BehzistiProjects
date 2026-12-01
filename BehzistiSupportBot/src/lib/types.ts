@@ -29,6 +29,76 @@ export type ChatMessage = {
 
 export type SessionStatus = "bot" | "waiting_agent" | "with_agent" | "closed";
 
+/** How handed-off chats reach live operators */
+export type DistributionMode = "shared_queue" | "least_loaded" | "manual_only";
+
+export type AgentRole = "admin" | "supervisor" | "agent" | "viewer";
+
+export type AccessPermission =
+  | "viewQueue"
+  | "claimConversation"
+  | "assignConversation"
+  | "replyConversation"
+  | "closeConversation"
+  | "manageTeam"
+  | "manageDepartment"
+  | "manageSettings";
+
+export type MemberAccess = Record<AccessPermission, boolean>;
+
+export type Department = {
+  id: string;
+  name: string;
+  description?: string;
+  /** When true, bot answers this department's chats and hands off to its members */
+  aiEnabled?: boolean;
+  /** Colleague ids that belong to this department (can overlap across departments) */
+  memberIds?: string[];
+};
+
+export type Team = {
+  id: string;
+  departmentId: string;
+  name: string;
+  description?: string;
+};
+
+export type LiveAgent = {
+  id: string;
+  name: string;
+  departmentId: string;
+  teamId: string;
+  email?: string;
+  /** Available for automatic assignment */
+  online: boolean;
+  role: AgentRole;
+  access: MemberAccess;
+  /** Soft-deleted operators stay recoverable */
+  deleted?: boolean;
+};
+
+export type BusinessDayHours = {
+  enabled: boolean;
+  start: string;
+  end: string;
+};
+
+export type BusinessHours = {
+  enabled: boolean;
+  timezone: string;
+  days: Record<
+    "sat" | "sun" | "mon" | "tue" | "wed" | "thu" | "fri",
+    BusinessDayHours
+  >;
+};
+
+export type RoutingSettings = {
+  distributionMode: DistributionMode;
+  /** Max open chats per operator before auto-distribution skips them (1–50) */
+  maxOpenChatsPerAgent?: number;
+  businessHours?: BusinessHours;
+};
+
 export type ChatSession = {
   id: string;
   createdAt: string;
@@ -39,6 +109,12 @@ export type ChatSession = {
   appId?: string;
   agentId?: string;
   agentName?: string;
+  departmentId?: string;
+  departmentName?: string;
+  teamId?: string;
+  teamName?: string;
+  /** How this conversation was assigned */
+  assignedBy?: "manual" | "automatic" | "claim";
 };
 
 export type ChatApiResponse = {

@@ -19,8 +19,9 @@ npm run dev
 npm.cmd run dev -- -p 3040
 ```
 
-- گفتگوی کاربر: [http://localhost:3040](http://localhost:3040)
-- پنل کارشناس: [http://localhost:3040/agent](http://localhost:3040/agent)
+- گفتگوی کاربر: [http://localhost:3030](http://localhost:3030) (یا پورتی که با `npm run dev` تنظیم می‌کنید)
+- پنل عامل: [http://localhost:3030](http://localhost:3030) — دانش، آزمون کیفیت، **چگونه کار می‌کند**
+- مشاهده خط لوله عامل‌محور: [http://localhost:3030/how-it-works](http://localhost:3030/how-it-works)
 - ویجت شناور قابل‌نصب در اپ‌ها: گوشه پایین صفحه (رنگ `#00BAD1` + ping)
 
 راهنمای یکپارچه‌سازی: [`docs/INTEGRATION.md`](docs/INTEGRATION.md)  

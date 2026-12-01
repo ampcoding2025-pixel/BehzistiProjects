@@ -8,10 +8,12 @@ import { Copilot } from "./Copilot";
 import { LaunchGuide } from "./LaunchGuide";
 import { Overview } from "./Overview";
 import { Playground } from "./Playground";
+import { HowItWorks } from "./HowItWorks";
 import { Profile } from "./Profile";
 import { Skills } from "./Skills";
 import { AiSettings } from "./AiSettings";
 import { DatabaseSources } from "./DatabaseSources";
+import { Departments } from "./Departments";
 import "./knowledge.css";
 import "./launch-guide.css";
 import "./overview.css";
@@ -19,6 +21,9 @@ import "./profile.css";
 import "./skills.css";
 import "./copilot.css";
 import "./playground.css";
+import "./how-it-works.css";
+import "./departments.css";
+import "./ai-settings.css";
 
 type SourceType = "all" | "url" | "file" | "article" | "faq" | "database";
 
@@ -46,7 +51,9 @@ type NavId =
   | "profile"
   | "skills"
   | "knowledge"
+  | "departments"
   | "playground"
+  | "how-it-works"
   | "copilot"
   | "settings";
 
@@ -56,7 +63,9 @@ const NAV_IDS: NavId[] = [
   "profile",
   "skills",
   "knowledge",
+  "departments",
   "playground",
+  "how-it-works",
   "copilot",
   "settings",
 ];
@@ -143,7 +152,9 @@ export function KnowledgeSources() {
         { id: "profile" as const, label: t.nav.profile },
         { id: "skills" as const, label: t.nav.skills },
         { id: "knowledge" as const, label: t.nav.knowledge, badge: "!" },
+        { id: "departments" as const, label: t.nav.departments },
         { id: "playground" as const, label: t.nav.playground },
+        { id: "how-it-works" as const, label: t.nav.howItWorks },
       ] satisfies Array<{ id: NavId; label: string; badge?: string }>,
     [t],
   );
@@ -454,8 +465,12 @@ export function KnowledgeSources() {
                           ? " kn-agent-main--skills-page"
                           : activeNav === "knowledge"
                             ? " kn-agent-main--knowledge-page"
+                            : activeNav === "departments"
+                              ? " kn-agent-main--departments-page"
                             : activeNav === "playground"
                               ? " kn-agent-main--playground-page"
+                              : activeNav === "how-it-works"
+                                ? " kn-agent-main--how-it-works-page"
                               : activeNav === "copilot"
                                 ? " kn-agent-main--copilot-page"
                                 : activeNav === "settings"
@@ -481,8 +496,12 @@ export function KnowledgeSources() {
                   <Profile />
                 ) : activeNav === "skills" ? (
                   <Skills />
+                ) : activeNav === "departments" ? (
+                  <Departments />
                 ) : activeNav === "playground" ? (
                   <Playground />
+                ) : activeNav === "how-it-works" ? (
+                  <HowItWorks />
                 ) : activeNav === "copilot" ? (
                   <Copilot />
                 ) : activeNav === "settings" ? (
@@ -1127,6 +1146,20 @@ function NavIcon({ id }: { id: NavId }) {
     );
   }
 
+  if (id === "how-it-works") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d="M9 5H7C5.89543 5 5 5.89543 5 7V19C5 20.1046 5.89543 21 7 21H17C18.1046 21 19 20.1046 19 19V7C19 5.89543 18.1046 5 17 5H15M9 5C9 6.10457 9.89543 7 11 7H13C14.1046 7 15 6.10457 15 5M9 5C9 3.89543 9.89543 3 11 3H13C14.1046 3 15 3.89543 15 5M9 12H15M9 16H13"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+
   if (id === "playground") {
     return (
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -1141,7 +1174,24 @@ function NavIcon({ id }: { id: NavId }) {
     );
   }
 
-  const d: Record<Exclude<NavId, "copilot" | "playground" | "settings">, string> = {
+  if (id === "departments") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d="M3 21H21M5 21V7L12 3L19 7V21M9 21V13H15V21"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+
+  const d: Record<
+    Exclude<NavId, "copilot" | "playground" | "how-it-works" | "settings" | "departments">,
+    string
+  > = {
     "launch-guide":
       "M12 5V3M12 13V9M12 22V17M9 5H19L21 7L19 9H9C8.73478 9 8.48043 8.89464 8.29289 8.70711C8.10536 8.51957 8 8.26522 8 8V6C8 5.73478 8.10536 5.48043 8.29289 5.29289C8.48043 5.10536 8.73478 5 9 5ZM13 13H6L4 15L6 17H13C13.2652 17 13.5196 16.8946 13.7071 16.7071C13.8946 16.5196 14 16.2652 14 16V14C14 13.7348 13.8946 13.4804 13.7071 13.2929C13.5196 13.1054 13.2652 13 13 13Z",
     overview:
@@ -1157,7 +1207,14 @@ function NavIcon({ id }: { id: NavId }) {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path
-        d={d[id as Exclude<NavId, "copilot" | "playground" | "settings">] || d.overview}
+        d={
+          d[
+            id as Exclude<
+              NavId,
+              "copilot" | "playground" | "how-it-works" | "settings" | "departments"
+            >
+          ] || d.overview
+        }
         stroke="currentColor"
         strokeWidth="2"
         strokeLinecap="round"

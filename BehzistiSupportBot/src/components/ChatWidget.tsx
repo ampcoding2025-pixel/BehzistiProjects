@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import type { ChatMessage, SessionStatus } from "@/lib/types";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ChatMessage, Department, SessionStatus, Team } from "@/lib/types";
 
 const STATUS_LABEL: Record<SessionStatus, string> = {
   bot: "پاسخ‌گویی هوشمند",
@@ -17,7 +17,26 @@ export function ChatWidget() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [handoffSuggested, setHandoffSuggested] = useState(false);
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [teams, setTeams] = useState<Team[]>([]);
+  const [departmentId, setDepartmentId] = useState("");
+  const [teamId, setTeamId] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  const teamsForDept = useMemo(
+    () => (departmentId ? teams.filter((t) => t.departmentId === departmentId) : []),
+    [teams, departmentId],
+  );
+
+  useEffect(() => {
+    void fetch("/api/routing", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((data) => {
+        setDepartments(data.departments ?? []);
+        setTeams(data.teams ?? []);
+      })
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -88,7 +107,12 @@ export function ChatWidget() {
       const res = await fetch("/api/handoff", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "request", sessionId }),
+        body: JSON.stringify({
+          action: "request",
+          sessionId,
+          departmentId: departmentId || undefined,
+          teamId: teamId || undefined,
+        }),
       });
       const session = await res.json();
       setMessages(session.messages);
@@ -110,9 +134,44 @@ export function ChatWidget() {
           وضعیت: {STATUS_LABEL[status]}
         </span>
         {(handoffSuggested || status === "bot") && status !== "with_agent" && (
-          <button className="btn warn" type="button" disabled={busy || !sessionId} onClick={requestHandoff}>
-            اتصال به کارشناس زنده
-          </button>
+          <div className="handoff-controls">
+            <select
+              value={departmentId}
+              onChange={(e) => {
+                setDepartmentId(e.target.value);
+                setTeamId("");
+              }}
+              aria-label="اداره"
+            >
+              <option value="">اداره (اختیاری)</option>
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={teamId}
+              onChange={(e) => setTeamId(e.target.value)}
+              aria-label="تیم"
+              disabled={!departmentId}
+            >
+              <option value="">تیم (اختیاری)</option>
+              {teamsForDept.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+            <button
+              className="btn warn"
+              type="button"
+              disabled={busy || !sessionId}
+              onClick={() => void requestHandoff()}
+            >
+              اتصال به کارشناس زنده
+            </button>
+          </div>
         )}
       </div>
 

@@ -9,10 +9,121 @@ export type Messages = {
     profile: string;
     skills: string;
     knowledge: string;
+    departments: string;
     playground: string;
+    howItWorks: string;
     copilot: string;
     settings: string;
     aiAgent: string;
+  };
+  howItWorks: {
+    title: string;
+    description: string;
+    activeProvider: string;
+    refresh: string;
+    openPlayground: string;
+    pipelineTitle: string;
+    recentTraces: string;
+    loading: string;
+    emptyTraces: string;
+    stepDetail: string;
+    selectTrace: string;
+    session: string;
+    provider: string;
+    model: string;
+    duration: string;
+    status: string;
+    handoff: string;
+    pipelineLabel: string;
+  };
+  departmentsPage: {
+    title: string;
+    description: string;
+    crumbBots: string;
+    crumbBot: string;
+    crumbTeam: string;
+    tabMembers: string;
+    tabDepartments: string;
+    tabDistribution: string;
+    tabHours: string;
+    teams: string;
+    members: string;
+    addDepartment: string;
+    addTeam: string;
+    addOperator: string;
+    deletedOperators: string;
+    searchPlaceholder: string;
+    newDepartmentPlaceholder: string;
+    newTeamPlaceholder: string;
+    emptyDepartments: string;
+    emptyMembers: string;
+    emptyDeleted: string;
+    colName: string;
+    colRole: string;
+    colEmail: string;
+    colPerformance: string;
+    colActions: string;
+    noEmail: string;
+    role: string;
+    accessHint: string;
+    saveAccess: string;
+    edit: string;
+    remove: string;
+    restore: string;
+    close: string;
+    load: string;
+    rowsPerPage: string;
+    pageOf: string;
+    pagePrev: string;
+    pageNext: string;
+    distributionTitle: string;
+    distributionHint: string;
+    modeSharedQueue: string;
+    modeSharedQueueDesc: string;
+    modeLeastLoaded: string;
+    modeLeastLoadedDesc: string;
+    modeManualOnly: string;
+    modeManualOnlyDesc: string;
+    maxChatsLabel: string;
+    maxChatsHint: string;
+    hoursEnabled: string;
+    hoursHint: string;
+    saveHours: string;
+    days: Record<"sat" | "sun" | "mon" | "tue" | "wed" | "thu" | "fri", string>;
+    loadError: string;
+    saveError: string;
+    saved: string;
+    deptTabIntro: string;
+    newDepartment: string;
+    firstDepartment: string;
+    emptyDeptTitle: string;
+    emptyDeptDesc: string;
+    howDeptWork: string;
+    howDeptRoutingQ: string;
+    howDeptRoutingA: string;
+    howDeptVisibilityQ: string;
+    howDeptVisibilityA: string;
+    howDeptAiQ: string;
+    howDeptAiA: string;
+    howDeptNoneQ: string;
+    howDeptNoneA: string;
+    modalTitle: string;
+    deptNameLabel: string;
+    aiReplyTitle: string;
+    aiReplyDesc: string;
+    deptMembers: string;
+    selectedCount: string;
+    noMemberSelected: string;
+    searchColleague: string;
+    searchColleagueHint: string;
+    noOperatorsYet: string;
+    membersFootnote: string;
+    save: string;
+    cancel: string;
+    closeModal: string;
+    memberCount: string;
+    aiOn: string;
+    aiOff: string;
   };
   knowledge: {
     title: string;
@@ -113,6 +224,9 @@ export type Messages = {
     confidence: string;
     sourcesUsed: string;
     noSourcesMatched: string;
+    howItWorks: string;
+    totalDuration: string;
+    openFullTrace: string;
   };
   profile: {
     name: string;
@@ -244,10 +358,140 @@ export const messages: Record<Locale, Messages> = {
       profile: "Profile",
       skills: "Skills",
       knowledge: "Knowledge",
+      departments: "Team",
       playground: "Playground",
+      howItWorks: "How it works",
       copilot: "Copilot",
       settings: "Settings",
       aiAgent: "Behzisti Smart Assistant",
+    },
+    howItWorks: {
+      title: "How the agentic AI works",
+      description:
+        "Watch the live pipeline: intake → retrieval → lexical draft → LLM → handoff decision. Each Playground or chat reply is recorded as a trace.",
+      activeProvider: "Active provider",
+      refresh: "Refresh",
+      openPlayground: "Open Playground",
+      pipelineTitle: "Configured pipeline",
+      recentTraces: "Recent runs",
+      loading: "Loading traces…",
+      emptyTraces: "No traces yet. Ask a question in Playground to see the agent steps.",
+      stepDetail: "Selected run — step by step",
+      selectTrace: "Select a run on the right to inspect steps.",
+      session: "Session",
+      provider: "Provider",
+      model: "Model",
+      duration: "Duration",
+      status: "Status",
+      handoff: "Handoff suggested",
+      pipelineLabel: "Pipeline",
+    },
+    departmentsPage: {
+      title: "Team",
+      description: "People who answer alongside the bot and receive handoffs from it.",
+      crumbBots: "Bots",
+      crumbBot: "Behzisti assistant",
+      crumbTeam: "Team",
+      tabMembers: "Members",
+      tabDepartments: "Departments",
+      tabDistribution: "Conversation distribution",
+      tabHours: "Business hours",
+      teams: "Teams",
+      members: "members",
+      addDepartment: "Add department",
+      addTeam: "Add team",
+      addOperator: "Add operator",
+      deletedOperators: "Deleted operators",
+      searchPlaceholder: "Search operators",
+      newDepartmentPlaceholder: "New department name",
+      newTeamPlaceholder: "New team name",
+      emptyDepartments: "No departments yet.",
+      emptyMembers: "No active operators yet.",
+      emptyDeleted: "No deleted operators.",
+      colName: "Name",
+      colRole: "Role",
+      colEmail: "Email",
+      colPerformance: "Performance",
+      colActions: "Actions",
+      noEmail: "No email registered",
+      role: "Role",
+      accessHint: "Changing the role resets access to role defaults. You can then fine-tune permissions.",
+      saveAccess: "Save",
+      edit: "Edit",
+      remove: "Delete",
+      restore: "Restore",
+      close: "Close",
+      load: "Load",
+      rowsPerPage: "Rows per page:",
+      pageOf: "of",
+      pagePrev: "Previous page",
+      pageNext: "Next page",
+      distributionTitle: "How conversations reach operators",
+      distributionHint: "Choose how a handed-off conversation is given to an operator.",
+      modeSharedQueue: "Shared queue",
+      modeSharedQueueDesc: "All operators see waiting conversations and pick one up.",
+      modeLeastLoaded: "Least-loaded operator",
+      modeLeastLoadedDesc:
+        "Each conversation is assigned automatically to an available operator with the fewest open chats.",
+      modeManualOnly: "Manual assignment only",
+      modeManualOnlyDesc: "You assign conversations to operators yourself.",
+      maxChatsLabel: "Conversations per operator",
+      maxChatsHint:
+        "Maximum open chats for one operator before auto-distribution skips them (1 to 50).",
+      hoursEnabled: "Enforce business hours",
+      hoursHint: "Outside these hours, handoff can stay queued until an operator is available.",
+      saveHours: "Save business hours",
+      days: {
+        sat: "Saturday",
+        sun: "Sunday",
+        mon: "Monday",
+        tue: "Tuesday",
+        wed: "Wednesday",
+        thu: "Thursday",
+        fri: "Friday",
+      },
+      loadError: "Could not load team settings.",
+      saveError: "Could not save changes.",
+      saved: "Saved.",
+      deptTabIntro:
+        "Departments belong to the bot, not the widget. Each department has colleagues and appears in the widget start form and conversations.",
+      newDepartment: "New department",
+      firstDepartment: "Create first department",
+      emptyDeptTitle: "You haven’t created a department yet",
+      emptyDeptDesc:
+        "By creating departments like Sales or Support, chats go straight to the right colleague.",
+      howDeptWork: "How do departments work?",
+      howDeptRoutingQ: "Who receives the chat?",
+      howDeptRoutingA:
+        "Only online colleagues in that department, using the same Conversation distribution method. If nobody is online, the chat waits for the department and the customer sees the offline message. Owners and managers can always pick it up.",
+      howDeptVisibilityQ: "Who sees what?",
+      howDeptVisibilityA:
+        "A colleague without “see others’ chats” sees their own chats, unassigned chats in their departments, and chats without a department.",
+      howDeptAiQ: "Artificial intelligence",
+      howDeptAiA:
+        "If enabled, AI answers as usual and on handoff routes the chat to colleagues in the same department.",
+      howDeptNoneQ: "Without a department",
+      howDeptNoneA: "A chat without a department still reaches all colleagues, as today.",
+      modalTitle: "New department",
+      deptNameLabel: "Department name",
+      aiReplyTitle: "AI answering",
+      aiReplyDesc:
+        "AI keeps answering this department’s chats as usual, and on handoff the chat goes to colleagues in this department.",
+      deptMembers: "Department colleagues",
+      selectedCount: "{n} selected",
+      noMemberSelected: "Nobody selected yet.",
+      searchColleague: "Search colleague",
+      searchColleagueHint: "Type a name, username, or email",
+      noOperatorsYet:
+        "You don’t have a manager or operator yet. Add one from the Members tab first.",
+      membersFootnote:
+        "Only managers and operators can be added, and each person can belong to several departments. The number next to each person is their list order.",
+      save: "Save",
+      cancel: "Cancel",
+      closeModal: "Close",
+      memberCount: "{n} people",
+      aiOn: "AI on",
+      aiOff: "AI off",
     },
     knowledge: {
       title: "Knowledge",
@@ -356,6 +600,9 @@ export const messages: Record<Locale, Messages> = {
       confidence: "Confidence",
       sourcesUsed: "Sources used",
       noSourcesMatched: "No knowledge sources matched.",
+      howItWorks: "How it worked",
+      totalDuration: "Total",
+      openFullTrace: "Open full How it works",
     },
     profile: {
       name: "Name",
@@ -490,10 +737,141 @@ export const messages: Record<Locale, Messages> = {
       profile: "پروفایل",
       skills: "مهارت‌ها",
       knowledge: "منابع دانش",
+      departments: "تیم",
       playground: "آزمون کیفیت پاسخ ها",
+      howItWorks: "چگونه کار می‌کند",
       copilot: "دستیار کارشناس",
       settings: "تنظیمات",
       aiAgent: "دستیار هوشمند بهزیستی",
+    },
+    howItWorks: {
+      title: "چگونه هوش مصنوعی عامل‌محور کار می‌کند",
+      description:
+        "خط لوله زنده را ببینید: دریافت → بازیابی دانش → پاسخ واژگانی → مدل زبانی → تصمیم ارجاع. هر پاسخ در آزمون کیفیت به‌صورت ردپا ذخیره می‌شود.",
+      activeProvider: "ارائه‌دهنده فعال",
+      refresh: "بازخوانی",
+      openPlayground: "باز کردن آزمون کیفیت",
+      pipelineTitle: "خط لوله پیکربندی‌شده",
+      recentTraces: "اجراهای اخیر",
+      loading: "در حال بارگذاری ردپاها…",
+      emptyTraces: "هنوز ردپایی نیست. در آزمون کیفیت یک سؤال بپرسید تا گام‌های عامل دیده شود.",
+      stepDetail: "اجرای انتخاب‌شده — گام‌به‌گام",
+      selectTrace: "یک اجرا را از سمت راست انتخاب کنید.",
+      session: "جلسه",
+      provider: "ارائه‌دهنده",
+      model: "مدل",
+      duration: "مدت",
+      status: "وضعیت",
+      handoff: "پیشنهاد ارجاع",
+      pipelineLabel: "خط لوله",
+    },
+    departmentsPage: {
+      title: "تیم",
+      description: "افرادی که کنار ربات جواب می‌دهند و ربات به آن‌ها ارجاع می‌دهد.",
+      crumbBots: "ربات‌ها",
+      crumbBot: "دستیار بهزیستی",
+      crumbTeam: "تیم",
+      tabMembers: "اعضا",
+      tabDepartments: "دپارتمان‌ها",
+      tabDistribution: "توزیع گفتگو",
+      tabHours: "ساعت پاسخگویی",
+      teams: "تیم‌ها",
+      members: "عضو",
+      addDepartment: "دپارتمان تازه",
+      addTeam: "افزودن تیم",
+      addOperator: "افزودن اپراتور",
+      deletedOperators: "اپراتورهای حذف‌شده",
+      searchPlaceholder: "جستجوی اپراتور",
+      newDepartmentPlaceholder: "نام اداره جدید",
+      newTeamPlaceholder: "نام تیم جدید",
+      emptyDepartments: "هنوز اداره‌ای تعریف نشده است.",
+      emptyMembers: "هنوز اپراتور فعالی ثبت نشده است.",
+      emptyDeleted: "اپراتور حذف‌شده‌ای وجود ندارد.",
+      colName: "نام",
+      colRole: "نقش",
+      colEmail: "ایمیل",
+      colPerformance: "عملکرد",
+      colActions: "عملیات",
+      noEmail: "ایمیلی ثبت نشده است",
+      role: "نقش",
+      accessHint:
+        "با تغییر نقش، دسترسی‌ها به پیش‌فرض همان نقش برمی‌گردند؛ سپس می‌توانید دسترسی‌ها را ریزتنظیم کنید.",
+      saveAccess: "ذخیره",
+      edit: "ویرایش",
+      remove: "حذف",
+      restore: "بازیابی",
+      close: "بستن",
+      load: "بار کاری",
+      rowsPerPage: "در هر صفحه:",
+      pageOf: "از",
+      pagePrev: "صفحه قبل",
+      pageNext: "صفحه بعد",
+      distributionTitle: "نحوه رسیدن گفتگو به اپراتور",
+      distributionHint: "مشخص کنید گفتگوی ارجاع‌شده چگونه به اپراتور داده شود.",
+      modeSharedQueue: "صف مشترک",
+      modeSharedQueueDesc: "همه اپراتورها گفتگوهای در انتظار را می‌بینند و یکی را برمی‌دارند.",
+      modeLeastLoaded: "اپراتور با کمترین گفتگو",
+      modeLeastLoadedDesc:
+        "هر گفتگو خودکار به اپراتور در دسترسی که کمترین گفتگوی باز را دارد داده می‌شود.",
+      modeManualOnly: "فقط تخصیص دستی",
+      modeManualOnlyDesc: "گفتگوها را خودتان به اپراتورها اختصاص می‌دهید.",
+      maxChatsLabel: "تعداد گفتگو برای هر اپراتور",
+      maxChatsHint:
+        "حداکثر گفتگوی باز یک اپراتور، قبل از آنکه توزیع خودکار او را نادیده بگیرد (۱ تا ۵۰).",
+      hoursEnabled: "اعمال ساعت پاسخگویی",
+      hoursHint: "خارج از این ساعات، ارجاع می‌تواند تا آزاد شدن کارشناس در صف بماند.",
+      saveHours: "ذخیره ساعت پاسخگویی",
+      days: {
+        sat: "شنبه",
+        sun: "یکشنبه",
+        mon: "دوشنبه",
+        tue: "سه‌شنبه",
+        wed: "چهارشنبه",
+        thu: "پنجشنبه",
+        fri: "جمعه",
+      },
+      loadError: "بارگذاری تنظیمات تیم ممکن نشد.",
+      saveError: "ذخیره تغییرات ممکن نشد.",
+      saved: "ذخیره شد.",
+      deptTabIntro:
+        "دپارتمان‌ها مال ربات‌اند، نه ویجت. هر دپارتمان چند همکار دارد و در فرم شروع ویجت و در گفتگوها دیده می‌شود.",
+      newDepartment: "دپارتمان تازه",
+      firstDepartment: "ساخت اولین دپارتمان",
+      emptyDeptTitle: "هنوز دپارتمانی نساخته‌اید",
+      emptyDeptDesc:
+        "با ساختن دپارتمان‌هایی مثل فروش یا پشتیبانی، گفتگوها مستقیم به همکار مناسب می‌رسند.",
+      howDeptWork: "دپارتمان‌ها چطور کار می‌کنند؟",
+      howDeptRoutingQ: "گفتگو به چه کسی می‌رسد؟",
+      howDeptRoutingA:
+        "فقط به همکاران آنلاین همان دپارتمان و با همان روش «توزیع گفتگو». اگر هیچ‌کس آنلاین نباشد، گفتگو برای دپارتمان منتظر می‌ماند و مشتری پیام آفلاین را می‌بیند. مالک و مدیران همیشه می‌توانند آن را بردارند.",
+      howDeptVisibilityQ: "چه کسی چه می‌بیند؟",
+      howDeptVisibilityA:
+        "همکاری که «دیدن گفتگوهای دیگران» را ندارد، گفتگوهای خودش، گفتگوهای بدون همکارِ دپارتمان‌های خودش و گفتگوهای بدون دپارتمان را می‌بیند.",
+      howDeptAiQ: "هوش مصنوعی",
+      howDeptAiA:
+        "اگر روشن باشد مثل همیشه جواب می‌دهد و هنگام ارجاع، گفتگو را به همکاران همان دپارتمان می‌سپارد.",
+      howDeptNoneQ: "بدون دپارتمان",
+      howDeptNoneA: "گفتگوی بدون دپارتمان مثل امروز به همه‌ی همکاران می‌رسد.",
+      modalTitle: "دپارتمان تازه",
+      deptNameLabel: "نام دپارتمان",
+      aiReplyTitle: "پاسخ‌گویی هوش مصنوعی",
+      aiReplyDesc:
+        "هوش مصنوعی مثل همیشه به گفتگوهای این دپارتمان جواب می‌دهد و هنگام ارجاع، گفتگو به همکاران همین دپارتمان می‌رسد.",
+      deptMembers: "همکاران دپارتمان",
+      selectedCount: "{n} نفر انتخاب شده",
+      noMemberSelected: "هنوز کسی انتخاب نشده است.",
+      searchColleague: "جستجوی همکار",
+      searchColleagueHint: "نام، نام کاربری یا ایمیل را بنویسید",
+      noOperatorsYet:
+        "هنوز مدیر یا اپراتوری ندارید. ابتدا از تب اعضا یکی را اضافه کنید.",
+      membersFootnote:
+        "فقط مدیران و اپراتورها را می‌شود اضافه کرد و هر نفر می‌تواند در چند دپارتمان باشد. عدد کنار هر نفر، ترتیب او در فهرست است.",
+      save: "ذخیره",
+      cancel: "انصراف",
+      closeModal: "بستن",
+      memberCount: "{n} نفر",
+      aiOn: "هوش مصنوعی روشن",
+      aiOff: "هوش مصنوعی خاموش",
     },
     knowledge: {
       title: "منابع دانش",
@@ -603,6 +981,9 @@ export const messages: Record<Locale, Messages> = {
       confidence: "اطمینان",
       sourcesUsed: "منابع استفاده‌شده",
       noSourcesMatched: "هیچ منبع دانشی مطابقت نداشت.",
+      howItWorks: "چگونه کار کرد",
+      totalDuration: "مجموع",
+      openFullTrace: "مشاهده کامل «چگونه کار می‌کند»",
     },
     profile: {
       name: "نام",

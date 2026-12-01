@@ -90,15 +90,59 @@ export async function appendMessage(
 export async function setSessionStatus(
   sessionId: string,
   status: SessionStatus,
-  extra?: Partial<Pick<ChatSession, "agentId" | "agentName">>,
+  extra?: Partial<
+    Pick<
+      ChatSession,
+      | "agentId"
+      | "agentName"
+      | "departmentId"
+      | "departmentName"
+      | "teamId"
+      | "teamName"
+      | "assignedBy"
+    >
+  >,
 ): Promise<ChatSession> {
   const store = await ensureStore();
   const session = store.sessions[sessionId];
   if (!session) throw new Error("SESSION_NOT_FOUND");
   session.status = status;
   session.updatedAt = new Date().toISOString();
-  if (extra?.agentId) session.agentId = extra.agentId;
-  if (extra?.agentName) session.agentName = extra.agentName;
+  if (extra) {
+    if ("agentId" in extra) session.agentId = extra.agentId;
+    if ("agentName" in extra) session.agentName = extra.agentName;
+    if ("departmentId" in extra) session.departmentId = extra.departmentId;
+    if ("departmentName" in extra) session.departmentName = extra.departmentName;
+    if ("teamId" in extra) session.teamId = extra.teamId;
+    if ("teamName" in extra) session.teamName = extra.teamName;
+    if ("assignedBy" in extra) session.assignedBy = extra.assignedBy;
+  }
+  store.sessions[sessionId] = session;
+  await saveStore(store);
+  return session;
+}
+
+export async function patchSession(
+  sessionId: string,
+  extra: Partial<
+    Pick<
+      ChatSession,
+      | "agentId"
+      | "agentName"
+      | "departmentId"
+      | "departmentName"
+      | "teamId"
+      | "teamName"
+      | "assignedBy"
+      | "status"
+    >
+  >,
+): Promise<ChatSession> {
+  const store = await ensureStore();
+  const session = store.sessions[sessionId];
+  if (!session) throw new Error("SESSION_NOT_FOUND");
+  Object.assign(session, extra);
+  session.updatedAt = new Date().toISOString();
   store.sessions[sessionId] = session;
   await saveStore(store);
   return session;

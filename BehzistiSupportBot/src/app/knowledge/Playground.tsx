@@ -1,7 +1,10 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useLocale } from "@/lib/i18n/locale";
+import type { AgentTrace } from "@/lib/agent-trace";
+import "./how-it-works.css";
 
 type PlayMsg = {
   id: string;
@@ -35,8 +38,10 @@ export function Playground() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastAssistant, setLastAssistant] = useState<PlayMsg | null>(null);
+  const [lastTrace, setLastTrace] = useState<AgentTrace | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fa = locale === "fa";
 
   useEffect(() => {
     void (async () => {
@@ -82,6 +87,7 @@ export function Playground() {
     setMessages([{ id: "welcome", role: "assistant", content: t.playground.welcome }]);
     setSessionId(null);
     setLastAssistant(null);
+    setLastTrace(null);
     setError(null);
     setInput("");
     inputRef.current?.focus();
@@ -124,6 +130,7 @@ export function Playground() {
       };
       setMessages((prev) => [...prev, assistant]);
       setLastAssistant(assistant);
+      setLastTrace((data.trace as AgentTrace | undefined) || null);
       if (!detailsOpen) setDetailsOpen(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Request failed");
@@ -336,6 +343,32 @@ export function Playground() {
                         <span className="pg-answer-details__value">
                           {(lastAssistant.confidence * 100).toFixed(0)}%
                         </span>
+                      </div>
+                    ) : null}
+                    {lastTrace ? (
+                      <div className="pg-trace">
+                        <h6 className="pg-trace__title">{t.playground.howItWorks}</h6>
+                        <p className="pg-trace__total">
+                          {t.playground.totalDuration}: {lastTrace.totalMs}ms
+                          {lastTrace.handoffSuggested ? ` · ${t.howItWorks.handoff}` : ""}
+                        </p>
+                        <ol className="pg-trace-list">
+                          {lastTrace.steps.map((step) => (
+                            <li key={`${step.id}-${step.durationMs}`} className="pg-trace-item">
+                              <div className="pg-trace-item__name">
+                                {fa ? step.labelFa : step.label} · {step.status} · {step.durationMs}ms
+                              </div>
+                              {step.detail ? (
+                                <p className="pg-trace-item__detail">{step.detail}</p>
+                              ) : null}
+                            </li>
+                          ))}
+                        </ol>
+                        <p style={{ marginTop: "0.65rem" }}>
+                          <Link href="/how-it-works" className="pg-answer-details__label">
+                            {t.playground.openFullTrace} →
+                          </Link>
+                        </p>
                       </div>
                     ) : null}
                     <div className="pg-answer-details__block">

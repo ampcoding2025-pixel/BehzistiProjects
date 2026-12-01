@@ -5,7 +5,7 @@ const PROMISE_WITH_RESOLVERS_BANNER = `if(typeof Promise!=="undefined"&&typeof P
 
 const nextConfig: NextConfig = {
   // Native ODBC driver must load from node_modules, not the webpack bundle.
-  serverExternalPackages: ["msnodesqlv8", "mssql"],
+  serverExternalPackages: ["msnodesqlv8", "mssql", "xlsx"],
   // Existing unused-var / CJS-driver lint noise should not block deploy builds.
   eslint: { ignoreDuringBuilds: true },
   // Pre-existing TS mismatches in wizard/compare modules — do not block LAN deploy.

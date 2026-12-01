@@ -24,6 +24,7 @@ type AnyPool = {
 
 type SqlModule = {
   connect: (cfg: object) => Promise<AnyPool>;
+  ConnectionPool: new (cfg: object) => { connect: () => Promise<AnyPool> };
   NVarChar: unknown;
   Int: unknown;
   BigInt: unknown;
@@ -31,9 +32,15 @@ type SqlModule = {
   DateTime2?: unknown;
 };
 
+type DriversApi = {
+  loadWindows: () => SqlModule;
+  loadTedious?: () => unknown;
+};
+
 let pool: AnyPool | null = null;
 let inflight: Promise<AnyPool> | null = null;
 let sqlTypes: SqlModule | null = null;
+let driversApi: DriversApi | null = null;
 let schemaReady = false;
 
 export function appDbHost() {
@@ -69,22 +76,65 @@ function defaultConnectionString() {
   return `Driver={${driver}};Server=${host};Database=${db};Trusted_Connection=Yes;TrustServerCertificate=Yes;LoginTimeout=15;`;
 }
 
-async function loadWindowsSql(): Promise<SqlModule> {
-  if (sqlTypes) return sqlTypes;
+async function getDriversApi(): Promise<DriversApi> {
+  if (driversApi) return driversApi;
   // Same driver loader as ops pools (avoids webpack bundling msnodesqlv8).
   const href = pathToFileURL(
     join(process.cwd(), "src/lib/db/sql-drivers.cjs"),
   ).href;
   const loaded = (await import(/* webpackIgnore: true */ href)) as {
     loadWindows?: () => SqlModule;
-    default?: { loadWindows?: () => SqlModule };
+    loadTedious?: () => unknown;
+    default?: DriversApi;
   };
-  const api = loaded.default ?? loaded;
+  const api = (loaded.default ?? loaded) as DriversApi;
   if (!api.loadWindows) {
     throw new Error("sql-drivers.cjs: loadWindows missing");
   }
+  driversApi = api;
+  return api;
+}
+
+/**
+ * Always rebind msnodesqlv8 — mssql keeps one process-wide shared.driver;
+ * Tedious (prod/replica) overwrites it and then App DB connect fails with
+ * "config.server property is required".
+ */
+async function loadWindowsSql(): Promise<SqlModule> {
+  const api = await getDriversApi();
   sqlTypes = api.loadWindows();
   return sqlTypes;
+}
+
+function wrapAppPool(raw: AnyPool): AnyPool {
+  return {
+    request: () => {
+      if (!driversApi) {
+        throw new Error("درایور App DB هنوز بارگذاری نشده");
+      }
+      // Rebind before every request (ops pools may have switched to Tedious).
+      driversApi.loadWindows();
+      return raw.request();
+    },
+    close: () => raw.close(),
+  };
+}
+
+function friendlyAppDbError(err: unknown): Error {
+  const base = err instanceof Error ? err.message : String(err);
+  if (/config\.server/i.test(base)) {
+    return new Error(
+      `اتصال به دیتابیس برنامه (${appDbHost()}/${appDbName()}) برقرار نشد — درایور Windows/ODBC لازم است. اگر Node زیر۲۲ دارید ارتقا دهید یا PAYDISK_APP_SQL_* را در .env.local بررسی کنید.`,
+    );
+  }
+  if (/Cannot open database|does not exist/i.test(base)) {
+    return new Error(
+      `دیتابیس ${appDbName()} روی ${appDbHost()} وجود ندارد — یک‌بار npm run db:app-init را اجرا کنید.`,
+    );
+  }
+  return err instanceof Error
+    ? err
+    : new Error(`اتصال به دیتابیس برنامه ناموفق — ${base}`);
 }
 
 /** Expose mssql types bound to the Windows driver used by the app pool. */
@@ -96,19 +146,31 @@ export async function getAppPool(): Promise<AnyPool> {
   if (!appDbEnabled()) {
     throw new Error("دیتابیس برنامه PayDiskPanel غیرفعال است (PAYDISK_APP_SQL_DISABLED)");
   }
-  if (pool) return pool;
+  if (pool) {
+    await loadWindowsSql();
+    return pool;
+  }
   if (inflight) return inflight;
   inflight = (async () => {
-    const sql = await loadWindowsSql();
-    const connectionString = defaultConnectionString();
-    const p = await sql.connect({
-      connectionString,
-      options: { trustedConnection: true },
-      connectionTimeout: 15_000,
-      requestTimeout: 120_000,
-    });
-    pool = p;
-    return p;
+    try {
+      const sql = await loadWindowsSql();
+      const connectionString = defaultConnectionString();
+      // Prefer ConnectionPool (same as lab ops pool) so shared.driver stays msnodesqlv8.
+      const raw = await new sql.ConnectionPool({
+        connectionString,
+        options: { trustedConnection: true },
+        connectionTimeout: 15_000,
+        requestTimeout: 120_000,
+        pool: { max: 5, min: 0, idleTimeoutMillis: 60_000 },
+      }).connect();
+      await raw.request().query("SELECT 1 AS ok");
+      await loadWindowsSql();
+      pool = wrapAppPool(raw);
+      return pool;
+    } catch (err) {
+      pool = null;
+      throw friendlyAppDbError(err);
+    }
   })().finally(() => {
     inflight = null;
   });

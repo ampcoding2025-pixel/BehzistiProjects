@@ -29,7 +29,12 @@ import {
   YARANE_EXTRA_TYPES,
   inferWizardStep,
   isKnownYaraneSupply,
+  normalizeWizardStep,
 } from "@/lib/wizard/yarane-types";
+import {
+  yaraneDraftHasRows,
+  yaraneLiveHasRows,
+} from "@/lib/lab/calc-draft";
 
 export async function GET(req: Request) {
   const user = await getSessionUser();
@@ -88,7 +93,11 @@ export async function GET(req: Request) {
     const step = inferWizardStep({
       payedRows: t.payedRows,
       key2: t.key2,
+      approved: t.approved,
     });
+    const hasDraft = await yaraneDraftHasRows(t.trId);
+    const hasLive = await yaraneLiveHasRows(t.trId);
+    const paySource = hasLive ? "live" : hasDraft ? "draft" : "none";
 
     return NextResponse.json({
       ...base,
@@ -108,7 +117,8 @@ export async function GET(req: Request) {
         sampleTotal: t.payedRows,
         supplies: [],
         approved: t.approved,
-        step,
+        paySource,
+        step: normalizeWizardStep(step),
       },
     });
   } catch (err) {
@@ -302,6 +312,18 @@ export async function POST(req: Request) {
       case "approve": {
         if (!access.canApprove) {
           return forbidden("تایید برای این کاربر مجاز نیست");
+        }
+        const sayahGateOk = body.sayahGateOk === true;
+        const sayahAdminSkip = body.sayahAdminSkip === true && access.role === "admin";
+        if (!sayahGateOk && !sayahAdminSkip) {
+          return NextResponse.json(
+            {
+              ok: false,
+              message:
+                "قبل از تایید باید تطبیق شبا (سیاح) برای مراکز این تراکنش انجام و بدون مغایرت باشد",
+            },
+            { status: 400 },
+          );
         }
         const result = await labApproveYarane(Number(body.trId));
         return NextResponse.json({

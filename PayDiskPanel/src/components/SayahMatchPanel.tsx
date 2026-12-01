@@ -27,6 +27,8 @@ type SayahMismatch = {
 type Props = {
   scope: SayahMatchScope;
   trId?: number | null;
+  /** Yarane: fallback related centers by supply when txn has no pay rows yet. */
+  supplyLocationId?: number | null;
   /** Extra help under the title */
   hint?: ReactNode;
   isAdmin?: boolean;
@@ -103,6 +105,7 @@ export function SayahMatchPanel(props: Props) {
           action: "batch",
           scope: props.scope,
           trId: props.trId || undefined,
+          supplyLocationId: props.supplyLocationId || undefined,
           limit,
           delayMs: 40,
           concurrency: 4,

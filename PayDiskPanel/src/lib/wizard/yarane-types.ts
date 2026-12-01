@@ -47,33 +47,53 @@ export function isKnownYaraneSupply(supplyLocationId: number) {
   return !!getYaraneDocType(supplyLocationId);
 }
 
+/**
+ * Yarane pipeline aligned to Mostamari ops order:
+ * Sayah → draft calc → report → payList → approve → diskette → مالی
+ */
 export const WIZARD_STEPS = [
   { id: "family", label: "خانواده دیسکت", optional: false },
   { id: "type", label: "محل تأمین اعتبار", optional: false },
+  { id: "sayahMatch", label: "تطبیق شبا", optional: false },
   { id: "calculate", label: "محاسبه پیش‌نویس", optional: false },
-  { id: "check", label: "بررسی صحت", optional: false },
-  { id: "list", label: "لیست افراد", optional: true },
+  { id: "report", label: "گزارش پیش‌نویس", optional: false },
+  { id: "payList", label: "لیست پرداخت", optional: false },
   { id: "approve", label: "تایید و ارتقا", optional: false },
+  { id: "diskette", label: "دیسکت بانک", optional: true },
+  { id: "financial", label: "مالی", optional: true },
 ] as const;
 
 export type WizardStepId = (typeof WIZARD_STEPS)[number]["id"];
 
-/** سقف/کف: تنظیمات › مبالغ یارانه (نه مرحله ویزارد). */
+/** Legacy step ids still seen in URLs / older sessions. */
+export function normalizeWizardStep(raw: string | null | undefined): WizardStepId {
+  const id = String(raw || "").trim();
+  if (id === "check" || id === "thresholds") return "report";
+  if (id === "list") return "payList";
+  if (WIZARD_STEPS.some((s) => s.id === id)) return id as WizardStepId;
+  return "sayahMatch";
+}
 
 /** Infer where to open the wizard for an existing MakeOver transaction. */
 export function inferWizardStep(opts: {
   payedRows: number;
   key2?: string | null;
+  approved?: boolean;
 }): WizardStepId {
   const hasList = opts.key2 != null && String(opts.key2).trim() !== "";
-  // Prefer بررسی صحت when calculated so «مغایرت شبا» is visible (not skip to تایید).
-  if (Number(opts.payedRows) > 0) return "check";
-  if (hasList) return "approve";
-  return "calculate";
+  if (opts.approved || hasList) return "diskette";
+  if (Number(opts.payedRows) > 0) return "report";
+  return "sayahMatch";
 }
 
 export function nextWizardStep(id: WizardStepId): WizardStepId | null {
   const i = WIZARD_STEPS.findIndex((s) => s.id === id);
   if (i < 0 || i >= WIZARD_STEPS.length - 1) return null;
   return WIZARD_STEPS[i + 1].id;
+}
+
+export function prevWizardStep(id: WizardStepId): WizardStepId | null {
+  const i = WIZARD_STEPS.findIndex((s) => s.id === id);
+  if (i <= 0) return null;
+  return WIZARD_STEPS[i - 1].id;
 }

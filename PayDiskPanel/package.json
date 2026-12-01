@@ -8,7 +8,8 @@
     "start": "next start -H 0.0.0.0 -p 3020",
     "start:lan": "next start -H 0.0.0.0 -p 3020",
     "lint": "next lint",
-    "db:test": "node scripts/test-db-readonly.mjs"
+    "db:test": "node scripts/test-db-readonly.mjs",
+    "db:app-init": "node scripts/init-app-db.mjs"
   },
   "dependencies": {
     "msnodesqlv8": "^6.2.2",

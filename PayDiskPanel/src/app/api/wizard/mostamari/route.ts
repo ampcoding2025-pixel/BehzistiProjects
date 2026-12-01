@@ -17,6 +17,13 @@ import {
   mostamariPaymentListCount,
   mostamariReview,
 } from "@/lib/lab/mostamari-writes";
+import {
+  addMostamariPayHolds,
+  countActiveMostamariHolds,
+  listMostamariPayHolds,
+  markMostamariPayHoldsAssessed,
+  releaseMostamariPayHolds,
+} from "@/lib/lab/mostamari-pay-hold";
 import { isCalcDraftEnabled } from "@/lib/lab/calc-draft";
 import { labWritesEnabled } from "@/lib/lab/writes";
 import {
@@ -80,9 +87,56 @@ export async function GET(req: Request) {
     }
 
     if (trId > 0 && action === "list") {
+      const payScopeRaw = (url.searchParams.get("payScope") || "all").toLowerCase();
+      const payScope =
+        payScopeRaw === "pay" || payScopeRaw === "hold" ? payScopeRaw : "all";
+      const isIranianRaw = url.searchParams.get("isIranian") || "";
       const data = await mostamariPaymentList(trId, {
         page: Number(url.searchParams.get("page") || 1),
         pageSize: Number(url.searchParams.get("pageSize") || 10),
+        q: url.searchParams.get("q"),
+        payScope,
+        filters: {
+          nid: url.searchParams.get("nid"),
+          birthDate: url.searchParams.get("birthDate"),
+          firstName: url.searchParams.get("firstName"),
+          lastName: url.searchParams.get("lastName"),
+          isIranian:
+            isIranianRaw === "1" || isIranianRaw === "0" ? isIranianRaw : null,
+          bank: url.searchParams.get("bank"),
+          province: url.searchParams.get("province"),
+          city: url.searchParams.get("city"),
+          center: url.searchParams.get("center"),
+          accountNumber: url.searchParams.get("accountNumber"),
+          sheba: url.searchParams.get("sheba"),
+          receiverNid: url.searchParams.get("receiverNid"),
+          money: url.searchParams.get("money"),
+          marhaleFilter: url.searchParams.get("marhaleFilter"),
+          mobile: url.searchParams.get("mobile"),
+          madadjotype: url.searchParams.get("madadjotype"),
+          khanevarDim: url.searchParams.get("khanevarDim"),
+          personId: url.searchParams.get("personId"),
+        },
+      });
+      return NextResponse.json({ ...data, ...meta(), ok: true });
+    }
+
+    if (trId > 0 && action === "hold-count") {
+      const n = await countActiveMostamariHolds(trId);
+      return NextResponse.json({ ok: true, trId, holdCount: n, ...meta() });
+    }
+
+    if (action === "hold-list") {
+      const data = await listMostamariPayHolds({
+        trId: trId > 0 ? trId : undefined,
+        status: (url.searchParams.get("status") as
+          | "pending"
+          | "assessed"
+          | "released"
+          | "all") || "pending",
+        page: Number(url.searchParams.get("page") || 1),
+        pageSize: Number(url.searchParams.get("pageSize") || 20),
+        q: url.searchParams.get("q") || undefined,
       });
       return NextResponse.json({ ...data, ...meta(), ok: true });
     }
@@ -180,17 +234,6 @@ export async function POST(req: Request) {
 
   await ensureActiveTarget();
 
-  if (!labWritesEnabled()) {
-    return NextResponse.json(
-      {
-        ok: false,
-        message:
-          "نوشتن/محاسبه مستمری روی این دیتابیس فعال نیست — lab یا تولید (155) با دسترسی نوشتن",
-      },
-      { status: 403 },
-    );
-  }
-
   const body = (await req.json().catch(() => null)) as {
     action?: string;
     trId?: number;
@@ -200,11 +243,95 @@ export async function POST(req: Request) {
     description?: string;
     yearMonth?: string;
     cancelled?: boolean;
+    reason?: string;
+    notes?: string;
+    rows?: Array<{
+      personId?: number;
+      accountNumber?: string;
+      supplyLocationId?: number;
+      nid?: string;
+      firstName?: string;
+      lastName?: string;
+      money?: number;
+    }>;
+    keys?: Array<{ personId?: number; accountNumber?: string }>;
+    ids?: string[];
   } | null;
 
   const action = String(body?.action || "").toLowerCase();
 
   try {
+    // Hold / returns store can use local JSON when SQL CREATE is denied —
+    // allow without labWrites gate.
+    if (action === "hold-add") {
+      const trId = Number(body?.trId || 0);
+      const result = await addMostamariPayHolds({
+        trId,
+        rows: (body?.rows || []).map((r) => ({
+          personId: Number(r.personId || 0),
+          accountNumber: r.accountNumber || "",
+          supplyLocationId: r.supplyLocationId ?? null,
+          nid: r.nid ?? null,
+          firstName: r.firstName ?? null,
+          lastName: r.lastName ?? null,
+          money: r.money ?? null,
+        })),
+        reason: body?.reason || null,
+        notes: body?.notes || null,
+        heldBy: user.username,
+      });
+      return NextResponse.json({
+        ok: true,
+        action: "hold-add",
+        trId,
+        ...result,
+        message: `${result.added.toLocaleString("fa-IR")} نفر به برگشتی/عدم‌پرداخت اضافه شد`,
+      });
+    }
+
+    if (action === "hold-release") {
+      const trId = Number(body?.trId || 0);
+      const result = await releaseMostamariPayHolds({
+        trId,
+        keys: (body?.keys || []).map((k) => ({
+          personId: Number(k.personId || 0),
+          accountNumber: k.accountNumber || "",
+        })),
+        heldBy: user.username,
+      });
+      return NextResponse.json({
+        ok: true,
+        action: "hold-release",
+        trId,
+        ...result,
+        message: `${result.released.toLocaleString("fa-IR")} نفر به لیست پرداخت برگشت`,
+      });
+    }
+
+    if (action === "hold-assess") {
+      const result = await markMostamariPayHoldsAssessed({
+        trId: body?.trId ? Number(body.trId) : undefined,
+        ids: body?.ids,
+      });
+      return NextResponse.json({
+        ok: true,
+        action: "hold-assess",
+        ...result,
+        message: `${result.updated.toLocaleString("fa-IR")} مورد بررسی‌شده علامت خورد`,
+      });
+    }
+
+    if (!labWritesEnabled()) {
+      return NextResponse.json(
+        {
+          ok: false,
+          message:
+            "نوشتن/محاسبه مستمری روی این دیتابیس فعال نیست — lab یا تولید (155) با دسترسی نوشتن",
+        },
+        { status: 403 },
+      );
+    }
+
     if (action === "create") {
       const typeId = body?.typeId as MostamariTypeId | undefined;
       const result = await labCreateMostamariTransaction({
@@ -240,7 +367,8 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         ok: false,
-        message: "Invalid action — create | calculate | approve | cancel",
+        message:
+          "Invalid action — create | calculate | approve | cancel | hold-add | hold-release | hold-assess",
       },
       { status: 400 },
     );

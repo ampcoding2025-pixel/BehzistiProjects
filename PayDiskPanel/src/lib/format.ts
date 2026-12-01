@@ -1,4 +1,8 @@
-import { formatShamsiDisplay, isoToShamsi } from "@/lib/shamsi";
+import {
+  formatShamsiDisplay,
+  isoToShamsi,
+  JALALI_MONTHS_FA,
+} from "@/lib/shamsi";
 
 /** Parse YYYY-MM-DD (or ISO) as local calendar day — noon avoids TZ day-shift. */
 function asLocalDay(value: unknown): Date | null {
@@ -80,6 +84,34 @@ export function defaultYaraneTxnTitle(shortFa: string, isoYmd: string) {
   if (!type) return `${prefix} ${dateFa}`;
   if (type.startsWith(prefix)) return `${type} ${dateFa}`;
   return `${prefix} ${type} ${dateFa}`;
+}
+
+/**
+ * Legacy PayedTransaction.Title style: «مستمری 5 آبان 1405»
+ * (western digits, day without pad, Persian month name, space before year).
+ */
+export function formatMostamariPeriodFa(isoYmd: string): string {
+  const parts = isoToShamsi(isoYmd.trim().slice(0, 10));
+  if (!parts) return isoYmd.trim().slice(0, 10);
+  const month = JALALI_MONTHS_FA[parts.jm - 1] || "";
+  return `${parts.jd} ${month} ${parts.jy}`;
+}
+
+/**
+ * Prefix used in legacy titles — ops used «مستمری» not «مستمری سازمان».
+ */
+export function mostamariTitlePrefix(shortFa: string): string {
+  const t = shortFa.trim();
+  if (!t) return "مستمری";
+  if (t === "مستمری سازمان" || t.startsWith("مستمری سازمان")) return "مستمری";
+  return t;
+}
+
+/** Default mostamari wizard title matching historical rows. */
+export function defaultMostamariTxnTitle(shortFa: string, isoYmd: string) {
+  const prefix = mostamariTitlePrefix(shortFa);
+  const period = formatMostamariPeriodFa(isoYmd);
+  return `${prefix} ${period}`.trim();
 }
 
 /** Shorten long file / token names for table cells */

@@ -43,6 +43,8 @@ import {
   type MostamariExportFormat,
   type MostamariExportIbnScope,
 } from "@/lib/mostamari/export-formats";
+import { defaultMostamariTxnTitle } from "@/lib/format";
+import { MostamariPayFilterPanel } from "@/components/MostamariPayFilterPanel";
 
 function todayIso() {
   const d = new Date();
@@ -1334,7 +1336,20 @@ export function MostamariWizard() {
                 setStep(payedRows > 0 ? "calculate" : "define");
                 return;
               }
-              if (selectedType && !title) setTitle(selectedType.shortFa);
+              if (selectedType) {
+                const nextTitle = defaultMostamariTxnTitle(
+                  selectedType.shortFa,
+                  date,
+                );
+                // Replace empty / bare type label with legacy «مستمری 5 آبان 1405» form.
+                if (
+                  !title.trim() ||
+                  title.trim() === selectedType.shortFa ||
+                  title.trim() === "مستمری سازمان"
+                ) {
+                  setTitle(nextTitle);
+                }
+              }
               setStep("define");
             }}
           />
@@ -1351,7 +1366,7 @@ export function MostamariWizard() {
                 id="mst-title"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="مثلاً مستمری مهر ۱۴۰۴"
+                placeholder="مثلاً مستمری 5 آبان 1405"
                 disabled={defineFieldsLocked}
                 readOnly={defineFieldsLocked}
               />
@@ -1360,7 +1375,27 @@ export function MostamariWizard() {
               id="mst-date"
               label="تاریخ دوره پرداخت"
               value={date}
-              onChange={setDate}
+              onChange={(next) => {
+                setDate(next);
+                if (defineFieldsLocked || !selectedType) return;
+                const prevAuto = defaultMostamariTxnTitle(
+                  selectedType.shortFa,
+                  date,
+                );
+                const nextAuto = defaultMostamariTxnTitle(
+                  selectedType.shortFa,
+                  next,
+                );
+                // Keep title in sync with period when user hasn't customized it.
+                if (
+                  !title.trim() ||
+                  title.trim() === selectedType.shortFa ||
+                  title.trim() === "مستمری سازمان" ||
+                  title.trim() === prevAuto
+                ) {
+                  setTitle(nextAuto);
+                }
+              }}
               disabled={defineFieldsLocked}
             />
           </div>
@@ -1380,8 +1415,20 @@ export function MostamariWizard() {
                 goNext();
                 return;
               }
-              const data = await post({ action: "create", title, date, typeId });
+              const createTitle =
+                title.trim() ||
+                (selectedType
+                  ? defaultMostamariTxnTitle(selectedType.shortFa, date)
+                  : "");
+              if (!createTitle) return;
+              const data = await post({
+                action: "create",
+                title: createTitle,
+                date,
+                typeId,
+              });
               if (!data) return;
+              setTitle(createTitle);
               const newId = Number(data.trId);
               setTrId(newId);
               setStep("sayahMatch");
@@ -2143,6 +2190,12 @@ export function MostamariWizard() {
               </div>
             </div>
           </div>
+          {trId ? (
+            <MostamariPayFilterPanel
+              trId={trId}
+              disabled={approveRunning || ky === "CANCELLED"}
+            />
+          ) : null}
           {approved ? (
             <p className="text-sm text-[var(--brand)]">این تراکنش قبلاً تایید شده است.</p>
           ) : null}

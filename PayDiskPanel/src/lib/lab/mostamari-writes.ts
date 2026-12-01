@@ -13,6 +13,7 @@ import {
   countMostamariOpsPayList,
   marhaleForMostamariTrId,
   queryMostamariOpsPayListPage,
+  type MostamariOpsPayListFilters,
 } from "@/lib/lab/mostamari-ops-list";
 import { MOSTAMARI_OPS_LIST_COLS } from "@/lib/mostamari/ops-list-cols";
 import { defaultLabBankFile, labExecProc } from "@/lib/lab/writes";
@@ -23,6 +24,13 @@ import {
   mostamariLiveHasRows,
   resolveMostamariPayTable,
 } from "@/lib/lab/calc-draft";
+import { defaultMostamariTxnTitle } from "@/lib/format";
+import {
+  countActiveMostamariHolds,
+  getActiveMostamariHoldKeySet,
+  isRowHeld,
+  listMostamariPayHolds,
+} from "@/lib/lab/mostamari-pay-hold";
 import {
   getMostamariType,
   inferMostamariType,
@@ -185,12 +193,23 @@ export async function labCreateMostamariTransaction(opts: {
   typeId?: MostamariTypeId | null;
 }) {
   requireLab();
-  const title = opts.title.trim();
-  if (!title) throw new Error("عنوان تراکنش لازم است");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(opts.date)) {
     throw new Error("تاریخ باید به صورت YYYY-MM-DD باشد");
   }
   const type = opts.typeId ? getMostamariType(opts.typeId) : null;
+  // Legacy Title style: «مستمری 5 آبان 1405» — rewrite bare type labels.
+  const rawTitle = opts.title.trim();
+  const autoTitle = defaultMostamariTxnTitle(
+    type?.shortFa || rawTitle || "مستمری",
+    opts.date,
+  );
+  const title =
+    !rawTitle ||
+    rawTitle === type?.shortFa ||
+    rawTitle === "مستمری سازمان"
+      ? autoTitle
+      : rawTitle;
+  if (!title) throw new Error("عنوان تراکنش لازم است");
   const registrarId = await resolveRegistrarUserId(opts.username);
   if (!registrarId) {
     throw new Error(
@@ -692,13 +711,108 @@ export async function mostamariPaymentListCount(trId: number) {
  */
 export async function mostamariPaymentList(
   trId: number,
-  opts?: { page?: number; pageSize?: number },
+  opts?: {
+    page?: number;
+    pageSize?: number;
+    q?: string | null;
+    /** all = annotate holds; pay = exclude holds; hold = only held rows */
+    payScope?: "all" | "pay" | "hold";
+    filters?: MostamariOpsPayListFilters | null;
+  },
 ) {
   if (!Number.isFinite(trId) || trId <= 0) throw new Error("TransactionId نامعتبر");
   const page = clampPage(opts?.page ?? 1);
   const pageSize = clampPageSize(opts?.pageSize ?? 10, 10);
   const offset = (page - 1) * pageSize;
+  const payScope = opts?.payScope || "all";
+  const q = (opts?.q || "").trim() || null;
+  const filters = opts?.filters || null;
   const marhale = await marhaleForMostamariTrId(trId);
+
+  // App-DB ODBC can hang — never block pay-list on holds.
+  const holdKeys = await Promise.race([
+    getActiveMostamariHoldKeySet(trId).catch(() => new Set<string>()),
+    new Promise<Set<string>>((resolve) =>
+      setTimeout(() => resolve(new Set()), 1500),
+    ),
+  ]);
+  const holdCount = holdKeys.size;
+
+  if (payScope === "hold") {
+    const holdQ =
+      q ||
+      filters?.nid ||
+      filters?.firstName ||
+      filters?.lastName ||
+      filters?.personId ||
+      undefined;
+    const held = await listMostamariPayHolds({
+      trId,
+      status: "pending",
+      page: 1,
+      pageSize: 500,
+      q: holdQ ? String(holdQ).trim() : undefined,
+    });
+    let mapped = held.rows.map((h) => ({
+      NIDMadadjo: h.nid,
+      FirstName: h.firstName,
+      LastName: h.lastName,
+      AccountNumber: h.accountNumber,
+      Money: h.money,
+      PersonId: h.personId,
+      madadjotype: h.supplyLocationId,
+      payStatus: "hold" as const,
+      holdReason: h.reason,
+      holdId: h.id,
+    }));
+    // Apply remaining column filters in-memory (hold store has a subset of cols).
+    const like = (hay: unknown, needle: string | null | undefined) => {
+      const n = (needle || "").trim();
+      if (!n) return true;
+      return String(hay ?? "")
+        .toLowerCase()
+        .includes(n.toLowerCase());
+    };
+    mapped = mapped.filter(
+      (r) =>
+        like(r.NIDMadadjo, filters?.nid) &&
+        like(r.FirstName, filters?.firstName) &&
+        like(r.LastName, filters?.lastName) &&
+        like(r.AccountNumber, filters?.accountNumber) &&
+        like(r.Money, filters?.money) &&
+        like(r.PersonId, filters?.personId) &&
+        like(r.madadjotype, filters?.madadjotype) &&
+        like(r.NIDMadadjo, filters?.receiverNid),
+    );
+    const total = mapped.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize) || 1);
+    const rows = mapped.slice(offset, offset + pageSize);
+    return {
+      ok: true as const,
+      trId,
+      page,
+      pageSize,
+      hasMore: page < totalPages,
+      totalExact: true as const,
+      total,
+      totalPages,
+      columns: [...MOSTAMARI_OPS_LIST_COLS, "payStatus"],
+      rows,
+      marhale,
+      listSource: "hold-store",
+      ibnSource: null,
+      holdCount,
+      payScope,
+      q,
+      filters,
+      message:
+        total > 0
+          ? `${total.toLocaleString("fa-IR")} نفر در لیست عدم‌پرداخت / برگشتی`
+          : "کسی در لیست برگشتی این تراکنش نیست",
+    };
+  }
+
+  const excludeHoldKeys = payScope === "pay" ? holdKeys : null;
   const { rows: fetched, listSource, ibnSource } =
     await queryMostamariOpsPayListPage({
       trId,
@@ -706,10 +820,19 @@ export async function mostamariPaymentList(
       fetchN: pageSize + 1,
       marhale,
       ibnScope: "all",
+      q,
+      filters,
+      excludeHoldKeys,
     });
 
   const hasMore = fetched.length > pageSize;
-  const rows = hasMore ? fetched.slice(0, pageSize) : fetched;
+  const sliced = hasMore ? fetched.slice(0, pageSize) : fetched;
+  const rows = sliced.map((r) => ({
+    ...r,
+    payStatus: isRowHeld(holdKeys, r.PersonId, r.AccountNumber)
+      ? ("hold" as const)
+      : ("pay" as const),
+  }));
   const totalPages = hasMore ? page + 1 : Math.max(1, page);
   const minKnown = offset + rows.length;
 
@@ -722,14 +845,18 @@ export async function mostamariPaymentList(
     totalExact: false as const,
     total: minKnown,
     totalPages,
-    columns: [...MOSTAMARI_OPS_LIST_COLS],
+    columns: [...MOSTAMARI_OPS_LIST_COLS, "payStatus"],
     rows,
     marhale,
     listSource,
     ibnSource,
+    holdCount: holdCount || (await countActiveMostamariHolds(trId)),
+    payScope,
+    q,
+    filters,
     message:
       rows.length > 0
-        ? `صفحه ${page.toLocaleString("fa-IR")} — ${rows.length.toLocaleString("fa-IR")} ردیف (شمارش کل در پس‌زمینه)`
+        ? `صفحه ${page.toLocaleString("fa-IR")} — ${rows.length.toLocaleString("fa-IR")} ردیف`
         : page > 1
           ? "صفحه خالی است"
           : "ردیفی برای این تراکنش نیست — ابتدا محاسبه را انجام دهید",

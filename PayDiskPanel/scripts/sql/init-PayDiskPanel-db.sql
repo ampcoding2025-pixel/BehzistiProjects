@@ -1,0 +1,165 @@
+/*
+  PayDiskPanel application database (NOT AmarDB / DB_Mostamary ops data).
+  Host: lab SQL 10.0.28.10 (Windows auth) — created by app bootstrap.
+
+  Stores panel-owned state: pay holds / returns, audit, future app tables.
+*/
+USE [master];
+GO
+IF DB_ID(N'PayDiskPanel') IS NULL
+BEGIN
+  CREATE DATABASE [PayDiskPanel];
+END
+GO
+
+USE [PayDiskPanel];
+GO
+
+IF OBJECT_ID(N'dbo.AppSchemaVersion', N'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.AppSchemaVersion (
+    Id int NOT NULL CONSTRAINT PK_AppSchemaVersion PRIMARY KEY,
+    Version int NOT NULL,
+    AppliedAt datetime2 NOT NULL
+      CONSTRAINT DF_AppSchemaVersion_AppliedAt DEFAULT (SYSUTCDATETIME()),
+    Note nvarchar(400) NULL
+  );
+END
+GO
+
+IF OBJECT_ID(N'dbo.MostamariPayHold', N'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.MostamariPayHold (
+    Id bigint IDENTITY(1,1) NOT NULL
+      CONSTRAINT PK_MostamariPayHold PRIMARY KEY,
+    TransactionId int NOT NULL,
+    PersonId bigint NOT NULL,
+    SupplyLocationId int NULL,
+    AccountNumber nvarchar(50) NOT NULL
+      CONSTRAINT DF_MostamariPayHold_Acc DEFAULT (N''),
+    NID nvarchar(20) NULL,
+    FirstName nvarchar(100) NULL,
+    LastName nvarchar(100) NULL,
+    Money decimal(18,0) NULL,
+    Reason nvarchar(400) NULL,
+    Status nvarchar(20) NOT NULL
+      CONSTRAINT DF_MostamariPayHold_Status DEFAULT (N'pending'),
+    HeldAt datetime2 NOT NULL
+      CONSTRAINT DF_MostamariPayHold_HeldAt DEFAULT (SYSUTCDATETIME()),
+    HeldBy nvarchar(100) NULL,
+    Notes nvarchar(500) NULL,
+    RowKey nvarchar(40) NOT NULL,
+    CONSTRAINT UQ_MostamariPayHold_RowKey UNIQUE (RowKey)
+  );
+  CREATE UNIQUE INDEX UQ_MostamariPayHold_Pending
+    ON dbo.MostamariPayHold (TransactionId, PersonId, AccountNumber)
+    WHERE Status = N'pending';
+  CREATE INDEX IX_MostamariPayHold_TrStatus
+    ON dbo.MostamariPayHold (TransactionId, Status);
+  CREATE INDEX IX_MostamariPayHold_Person
+    ON dbo.MostamariPayHold (TransactionId, PersonId, AccountNumber);
+END
+GO
+
+IF OBJECT_ID(N'dbo.AppAuditLog', N'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.AppAuditLog (
+    Id bigint IDENTITY(1,1) NOT NULL
+      CONSTRAINT PK_AppAuditLog PRIMARY KEY,
+    At datetime2 NOT NULL
+      CONSTRAINT DF_AppAuditLog_At DEFAULT (SYSUTCDATETIME()),
+    Actor nvarchar(100) NULL,
+    Action nvarchar(80) NOT NULL,
+    Entity nvarchar(80) NULL,
+    EntityId nvarchar(80) NULL,
+    Detail nvarchar(max) NULL
+  );
+  CREATE INDEX IX_AppAuditLog_At ON dbo.AppAuditLog (At DESC);
+END
+GO
+
+/* v2 — panel users, access, secrets, login audit (also applied by app ensurePanelAuthSchema) */
+IF OBJECT_ID(N'dbo.PanelUser', N'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.PanelUser (
+    Id int IDENTITY(1,1) NOT NULL CONSTRAINT PK_PanelUser PRIMARY KEY,
+    Username nvarchar(100) NOT NULL,
+    DisplayName nvarchar(200) NOT NULL,
+    Role nvarchar(30) NOT NULL,
+    AuthMode nvarchar(20) NOT NULL CONSTRAINT DF_PanelUser_AuthMode DEFAULT (N'hq_db'),
+    PasswordHash nvarchar(200) NULL,
+    PasswordEnc nvarchar(max) NULL,
+    HqUserId nvarchar(100) NULL,
+    LocalBypass bit NOT NULL CONSTRAINT DF_PanelUser_LocalBypass DEFAULT (0),
+    IsEnabled bit NOT NULL CONSTRAINT DF_PanelUser_IsEnabled DEFAULT (1),
+    CanCreate bit NOT NULL CONSTRAINT DF_PanelUser_CanCreate DEFAULT (1),
+    CanApprove bit NOT NULL CONSTRAINT DF_PanelUser_CanApprove DEFAULT (1),
+    CreatedAt datetime2 NOT NULL CONSTRAINT DF_PanelUser_CreatedAt DEFAULT (SYSUTCDATETIME()),
+    UpdatedAt datetime2 NOT NULL CONSTRAINT DF_PanelUser_UpdatedAt DEFAULT (SYSUTCDATETIME()),
+    CONSTRAINT UQ_PanelUser_Username UNIQUE (Username)
+  );
+END
+GO
+
+IF OBJECT_ID(N'dbo.PanelUserTypeGrant', N'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.PanelUserTypeGrant (
+    Id bigint IDENTITY(1,1) NOT NULL CONSTRAINT PK_PanelUserTypeGrant PRIMARY KEY,
+    Username nvarchar(100) NOT NULL,
+    Family nvarchar(20) NOT NULL,
+    TypeId nvarchar(50) NOT NULL,
+    Label nvarchar(200) NULL,
+    CONSTRAINT UQ_PanelUserTypeGrant UNIQUE (Username, Family, TypeId)
+  );
+END
+GO
+
+IF OBJECT_ID(N'dbo.AppSetting', N'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.AppSetting (
+    [Key] nvarchar(80) NOT NULL CONSTRAINT PK_AppSetting PRIMARY KEY,
+    ValueJson nvarchar(max) NOT NULL,
+    UpdatedAt datetime2 NOT NULL CONSTRAINT DF_AppSetting_UpdatedAt DEFAULT (SYSUTCDATETIME()),
+    UpdatedBy nvarchar(100) NULL
+  );
+END
+GO
+
+IF OBJECT_ID(N'dbo.AppSecret', N'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.AppSecret (
+    [Key] nvarchar(80) NOT NULL CONSTRAINT PK_AppSecret PRIMARY KEY,
+    Ciphertext nvarchar(max) NOT NULL,
+    UpdatedAt datetime2 NOT NULL CONSTRAINT DF_AppSecret_UpdatedAt DEFAULT (SYSUTCDATETIME()),
+    UpdatedBy nvarchar(100) NULL,
+    Note nvarchar(200) NULL
+  );
+END
+GO
+
+IF OBJECT_ID(N'dbo.AppLoginEvent', N'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.AppLoginEvent (
+    Id bigint IDENTITY(1,1) NOT NULL CONSTRAINT PK_AppLoginEvent PRIMARY KEY,
+    At datetime2 NOT NULL CONSTRAINT DF_AppLoginEvent_At DEFAULT (SYSUTCDATETIME()),
+    Username nvarchar(100) NULL,
+    Outcome nvarchar(30) NOT NULL,
+    IpAddress nvarchar(45) NULL,
+    UserAgent nvarchar(500) NULL,
+    DeviceFamily nvarchar(80) NULL,
+    OsFamily nvarchar(80) NULL,
+    BrowserFamily nvarchar(80) NULL,
+    Detail nvarchar(max) NULL
+  );
+  CREATE INDEX IX_AppLoginEvent_At ON dbo.AppLoginEvent (At DESC);
+END
+GO
+
+MERGE dbo.AppSchemaVersion AS t
+USING (SELECT 1 AS Id, 2 AS Version, N'v2: PanelUser, grants, secrets, login audit' AS Note) AS s
+  ON t.Id = s.Id
+WHEN MATCHED THEN
+  UPDATE SET Version = s.Version, AppliedAt = SYSUTCDATETIME(), Note = s.Note
+WHEN NOT MATCHED THEN
+  INSERT (Id, Version, Note) VALUES (s.Id, s.Version, s.Note);
+GO

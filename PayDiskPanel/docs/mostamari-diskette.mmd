@@ -1,0 +1,55 @@
+flowchart TB
+  subgraph DBs["Databases"]
+    PROD["prod · 10.1.0.155<br/>DB_Mostamary · R/W HQ"]
+    REPL["replica · 10.1.0.157<br/>AmarDB · RO"]
+    LAB["lab · 10.0.28.10<br/>DB_Mostamary · R/W"]
+    APP["app · 10.0.28.10<br/>PayDiskPanel<br/>users / holds / audit"]
+  end
+
+  subgraph SPs["Stored procedures · DB_Mostamary"]
+    SP1["CalculateTransaction<br/>Ky=Mst_131500"]
+    SP2["CalculateHadafmandi<br/>Ky=Mst_HDF"]
+    SP3["CalculateHaghParastariFamily<br/>Ky=Mst_F_PRSTRI"]
+    SP4["CalculateHaghParastari<br/>Ky=Mst_PARASTARI"]
+    SP5["CalculateEmdad<br/>Ky=Mst_Emdad"]
+    PROMOTE["PromoteMostamariDraft<br/>Draft → Live"]
+  end
+
+  START([Open /request/new?family=mostamari]) --> T1
+
+  T1["1 Type<br/>pick pipeline"] --> T2
+  T2["2 Define<br/>title + period date"] --> CP1{{"CHECKPOINT<br/>INSERT PayedTransaction"}}
+  CP1 --> T3
+  T3["3 Sayah match<br/>Sheba↔NID API"] --> T4
+  T4["4 Calculate"] --> CP2{{"CHECKPOINT<br/>EXEC type SP @TrId<br/>→ PayedContinusPayment(_Draft)"}}
+  CP2 --> T5
+  T5["5 Money report"] --> GW1{Nursing/Emdad?}
+
+  GW1 -->|yes| T6["6 IBN duplicates<br/>optional"]
+  GW1 -->|no| GW2
+  T6 --> GW2{Need pay list?}
+
+  GW2 -->|hadafmandi: no| GW3
+  GW2 -->|yes| T7["7 Pay list + export"]
+  T7 --> CP3{{"CHECKPOINT<br/>pay vs hold filter"}}
+  CP3 --> APP
+  APP --> GW3{Pair sync?}
+
+  GW3 -->|base/hadaf optional| T8["8 Pair sync"]
+  GW3 -->|skip| T9
+  T8 --> T9["9 Approve"]
+  T9 --> CP4{{"CHECKPOINT<br/>Promote draft + SET Ky/Year/Acceptor"}}
+  CP4 --> PROMOTE
+  PROMOTE --> PROD
+  PROMOTE --> LAB
+  CP4 --> GW4{Bank disk?}
+
+  GW4 -->|yes| T10["10 Bank prep<br/>exclude holds"]
+  GW4 -->|skip| T11
+  T10 --> T11["11 Post-pay optional"]
+  T11 --> ENDN([Done])
+
+  T1 -.-> SP1 & SP2 & SP3 & SP4 & SP5
+  CP2 -.-> SP1 & SP2 & SP3 & SP4 & SP5
+  CP1 -.-> PROD & LAB
+  T7 -.-> PROD & LAB & REPL

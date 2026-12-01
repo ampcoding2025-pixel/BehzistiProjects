@@ -56,6 +56,16 @@ const NAV_GROUPS: NavGroup[] = [
     children: [
       { href: "/settings/access", label: "اعطای دسترسی", hint: "کاربر و نوع تراکنش" },
       { href: "/settings/users", label: "فهرست کاربران", hint: "دسترسی‌های ذخیره‌شده" },
+      {
+        href: "/settings/login-audit",
+        label: "ردیابی ورود",
+        hint: "IP و دستگاه کاربران",
+      },
+      {
+        href: "/settings/app-config",
+        label: "پیکربندی برنامه",
+        hint: "کاربران و اسرار در SQL",
+      },
       { href: "/settings/db", label: "تنظیمات دیتابیس", hint: "اتصال فعال" },
       {
         href: "/settings/mostamari-rates",
@@ -210,7 +220,9 @@ function SideNav() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/auth/me")
+    const ac = new AbortController();
+    const timer = window.setTimeout(() => ac.abort(), 5000);
+    fetch("/api/auth/me", { signal: ac.signal })
       .then((r) => r.json())
       .then((d) => {
         if (cancelled || !d?.ok) {
@@ -227,10 +239,22 @@ function SideNav() {
         setNavReady(true);
       })
       .catch(() => {
-        if (!cancelled) setNavReady(true);
+        // On timeout/network: show admin-style nav if cache empty so UI isn't stuck.
+        if (!cancelled) {
+          if (!navAccessCache) {
+            setCanSeeTxns(true);
+            setCanSeeSettingsNav(true);
+          }
+          setNavReady(true);
+        }
+      })
+      .finally(() => {
+        window.clearTimeout(timer);
       });
     return () => {
       cancelled = true;
+      ac.abort();
+      window.clearTimeout(timer);
     };
   }, []);
 

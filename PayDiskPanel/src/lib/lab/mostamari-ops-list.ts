@@ -147,6 +147,29 @@ function opsListSelectSql(list: ListSource, ibn: IbnSource): string {
 
 export type MostamariOpsListIbnScope = "all" | "with-ibn" | "without-ibn";
 
+/** Column filters for step-8 pay list (LIKE / equality). */
+export type MostamariOpsPayListFilters = {
+  nid?: string | null;
+  birthDate?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  /** "1" | "0" */
+  isIranian?: string | null;
+  bank?: string | null;
+  province?: string | null;
+  city?: string | null;
+  center?: string | null;
+  accountNumber?: string | null;
+  sheba?: string | null;
+  receiverNid?: string | null;
+  money?: string | null;
+  marhaleFilter?: string | null;
+  mobile?: string | null;
+  madadjotype?: string | null;
+  khanevarDim?: string | null;
+  personId?: string | null;
+};
+
 function ibnScopeSql(
   scope: MostamariOpsListIbnScope,
   ibn: IbnSource,
@@ -160,6 +183,162 @@ function ibnScopeSql(
   return "";
 }
 
+function trimOrNull(v: string | null | undefined) {
+  const s = (v || "").trim();
+  return s || null;
+}
+
+type SqlRequest = {
+  input: (name: string, type: unknown, value: unknown) => unknown;
+};
+
+function bindPayListFilters(
+  req: SqlRequest,
+  filters: MostamariOpsPayListFilters | null | undefined,
+  opts: {
+    list: ListSource;
+    ibnSrc: IbnSource;
+    marhale: string;
+  },
+): { joins: string; preds: string; needsIbn: boolean } {
+  const f = filters || {};
+  const nid = trimOrNull(f.nid);
+  const birthDate = trimOrNull(f.birthDate);
+  const firstName = trimOrNull(f.firstName);
+  const lastName = trimOrNull(f.lastName);
+  const isIranian =
+    f.isIranian === "1" || f.isIranian === "0" ? f.isIranian : null;
+  const bank = trimOrNull(f.bank);
+  const province = trimOrNull(f.province);
+  const city = trimOrNull(f.city);
+  const center = trimOrNull(f.center);
+  const accountNumber = trimOrNull(f.accountNumber);
+  const sheba = trimOrNull(f.sheba);
+  const receiverNid = trimOrNull(f.receiverNid);
+  const money = trimOrNull(f.money);
+  const marhaleFilter = trimOrNull(f.marhaleFilter);
+  const mobile = trimOrNull(f.mobile);
+  const madadjotype = trimOrNull(f.madadjotype);
+  const khanevarDim = trimOrNull(f.khanevarDim);
+  const personId = trimOrNull(f.personId);
+
+  const needPerson =
+    !!(nid || birthDate || firstName || lastName || isIranian || mobile);
+  const needGeo = !!(province || city || center);
+  const needIbn = !!sheba;
+  const needCp = !isItList(opts.list) && !!receiverNid;
+
+  const joins: string[] = [];
+  const preds: string[] = [];
+
+  if (needPerson) {
+    joins.push(
+      `INNER JOIN dbo.Person AS pfilter WITH (NOLOCK) ON l.PersonId = pfilter.ID`,
+    );
+  }
+  if (needGeo) {
+    joins.push(
+      `INNER JOIN dbo.Center AS cfilter WITH (NOLOCK) ON l.CenterRegistrarId = cfilter.CenterId`,
+      `INNER JOIN dbo.City AS cityf WITH (NOLOCK) ON cfilter.CityID = cityf.CityId`,
+      `INNER JOIN dbo.Province AS provf WITH (NOLOCK) ON cityf.ProvinceId = provf.ProvinceId`,
+    );
+  }
+  if (needCp) {
+    joins.push(
+      `LEFT JOIN dbo.ContinusPayment AS cpfilter WITH (NOLOCK)
+         ON cpfilter.PersonId = l.PersonId
+        AND cpfilter.ContinusPaymentSupplyLocationId = l.SupplyLocationId`,
+    );
+  }
+
+  if (nid) {
+    req.input("fNid", sql.NVarChar(40), `%${nid}%`);
+    preds.push(`AND CAST(pfilter.NID AS nvarchar(30)) LIKE @fNid`);
+  }
+  if (birthDate) {
+    req.input("fBirth", sql.NVarChar(10), birthDate.slice(0, 10));
+    preds.push(`AND CAST(pfilter.BirthDate AS date) = CAST(@fBirth AS date)`);
+  }
+  if (firstName) {
+    req.input("fFn", sql.NVarChar(80), `%${firstName}%`);
+    preds.push(`AND pfilter.FirstName LIKE @fFn`);
+  }
+  if (lastName) {
+    req.input("fLn", sql.NVarChar(80), `%${lastName}%`);
+    preds.push(`AND pfilter.LastName LIKE @fLn`);
+  }
+  if (isIranian) {
+    req.input("fIran", sql.Bit, isIranian === "1" ? 1 : 0);
+    preds.push(`AND ISNULL(pfilter.IsIranian, 0) = @fIran`);
+  }
+  if (mobile) {
+    req.input("fMobile", sql.NVarChar(40), `%${mobile}%`);
+    preds.push(`AND CAST(pfilter.Cellphone AS nvarchar(40)) LIKE @fMobile`);
+  }
+  if (bank) {
+    req.input("fBank", sql.NVarChar(80), `%${bank}%`);
+    // Bank column is a fixed ops alias on this list.
+    preds.push(`AND ${"N'رفاه کارگران'"} LIKE @fBank`);
+  }
+  if (province) {
+    req.input("fProv", sql.NVarChar(120), `%${province}%`);
+    preds.push(`AND provf.ProvinceTitle LIKE @fProv`);
+  }
+  if (city) {
+    req.input("fCity", sql.NVarChar(120), `%${city}%`);
+    preds.push(`AND cityf.CityTitle LIKE @fCity`);
+  }
+  if (center) {
+    req.input("fCenter", sql.NVarChar(120), `%${center}%`);
+    preds.push(`AND cfilter.CenterTitle LIKE @fCenter`);
+  }
+  if (accountNumber) {
+    req.input("fAcc", sql.NVarChar(50), `%${accountNumber}%`);
+    preds.push(`AND LTRIM(RTRIM(l.AccountNumber)) LIKE @fAcc`);
+  }
+  if (sheba) {
+    req.input("fSheba", sql.NVarChar(40), `%${sheba}%`);
+    preds.push(`AND ${ibnShebaExpr(opts.ibnSrc)} LIKE @fSheba`);
+  }
+  if (receiverNid) {
+    req.input("fRecv", sql.NVarChar(40), `%${receiverNid}%`);
+    if (isItList(opts.list)) {
+      preds.push(`AND LTRIM(RTRIM(l.ReceiverNID)) LIKE @fRecv`);
+    } else {
+      preds.push(
+        `AND COALESCE(NULLIF(LTRIM(RTRIM(cpfilter.ReceiverNID)), N''), N'') LIKE @fRecv`,
+      );
+    }
+  }
+  if (money) {
+    req.input("fMoney", sql.NVarChar(40), `%${money}%`);
+    preds.push(`AND CAST(l.Money AS nvarchar(40)) LIKE @fMoney`);
+  }
+  if (marhaleFilter) {
+    req.input("fMarhale", sql.NVarChar(40), `%${marhaleFilter}%`);
+    // Marhale is constant per txn — compare against bound @marhale literal.
+    preds.push(`AND (@marhale LIKE @fMarhale)`);
+  }
+  if (madadjotype) {
+    req.input("fMadad", sql.NVarChar(40), `%${madadjotype}%`);
+    preds.push(`AND CAST(l.SupplyLocationId AS nvarchar(40)) LIKE @fMadad`);
+  }
+  if (khanevarDim) {
+    req.input("fKh", sql.NVarChar(40), `%${khanevarDim}%`);
+    preds.push(`AND CAST(l.FamilyCount AS nvarchar(40)) LIKE @fKh`);
+  }
+  if (personId) {
+    req.input("fPid", sql.NVarChar(40), `%${personId}%`);
+    preds.push(`AND CAST(l.PersonId AS nvarchar(40)) LIKE @fPid`);
+  }
+
+  return {
+    joins: joins.join("\n"),
+    preds: preds.join("\n"),
+    needsIbn: needIbn,
+  };
+}
+
 export async function queryMostamariOpsPayListPage(opts: {
   trId: number;
   offset: number;
@@ -167,6 +346,14 @@ export async function queryMostamariOpsPayListPage(opts: {
   fetchN: number;
   marhale: string;
   ibnScope?: MostamariOpsListIbnScope;
+  /** NID / name / PersonId search (optional). */
+  q?: string | null;
+  filters?: MostamariOpsPayListFilters | null;
+  /**
+   * Exclude these PersonId|AccountNumber keys from the pay set
+   * (active «برگشتی / عدم پرداخت» holds).
+   */
+  excludeHoldKeys?: Set<string> | null;
 }): Promise<{
   rows: Record<string, unknown>[];
   listSource: ListSource;
@@ -178,6 +365,8 @@ export async function queryMostamariOpsPayListPage(opts: {
   const list: ListSource = preferDraft ? "dbo" : await resolveListSource();
   let ibn = await resolveIbnSource();
   const scope = opts.ibnScope || "all";
+  const q = (opts.q || "").trim();
+  const exclude = opts.excludeHoldKeys;
   // IT mirror needs write login; dbo path (ContinusPayment.ReceiverNID) works on read.
   const pool =
     isItList(list) && targetAllowsWrites()
@@ -192,6 +381,7 @@ export async function queryMostamariOpsPayListPage(opts: {
     req.input("offset", sql.Int, opts.offset);
     req.input("fetchN", sql.Int, opts.fetchN);
     req.input("marhale", sql.NVarChar(40), opts.marhale || "");
+    if (q) req.input("q", sql.NVarChar(80), `%${q}%`);
 
     const fromPay = payFromSql(list, preferDraft);
     const fromIbn = ibnTableSql(ibnSrc);
@@ -202,20 +392,71 @@ export async function queryMostamariOpsPayListPage(opts: {
       : `LEFT JOIN dbo.ContinusPayment AS cp WITH (NOLOCK)
            ON cp.PersonId = l.PersonId
           AND cp.ContinusPaymentSupplyLocationId = l.SupplyLocationId`;
+    const searchJoin = q
+      ? `INNER JOIN dbo.Person AS psearch WITH (NOLOCK) ON l.PersonId = psearch.ID`
+      : "";
+    const searchPred = q
+      ? `AND (
+           CAST(psearch.NID AS nvarchar(30)) LIKE @q
+           OR psearch.FirstName LIKE @q
+           OR psearch.LastName LIKE @q
+           OR CAST(l.PersonId AS nvarchar(30)) LIKE @q
+         )`
+      : "";
+
+    const bound = bindPayListFilters(req, opts.filters, {
+      list,
+      ibnSrc,
+      marhale: opts.marhale || "",
+    });
+
+    // Build VALUES list for hold exclusions (cap 2000 keys).
+    let excludeJoin = "";
+    let excludePred = "";
+    if (exclude && exclude.size > 0) {
+      const pairs: string[] = [];
+      let i = 0;
+      for (const key of exclude) {
+        if (i >= 2000) break;
+        const bar = key.indexOf("|");
+        const pid = Number(bar >= 0 ? key.slice(0, bar) : key);
+        const acc = bar >= 0 ? key.slice(bar + 1) : "";
+        if (!Number.isFinite(pid)) continue;
+        const pName = `exP${i}`;
+        const aName = `exA${i}`;
+        req.input(pName, sql.BigInt, pid);
+        req.input(aName, sql.NVarChar(50), acc);
+        pairs.push(`(CAST(@${pName} AS bigint), CAST(@${aName} AS nvarchar(50)))`);
+        i++;
+      }
+      if (pairs.length) {
+        excludeJoin = `LEFT JOIN (VALUES ${pairs.join(",")}) AS ex(PersonId, AccountNumber)
+          ON ex.PersonId = l.PersonId
+         AND ex.AccountNumber = LTRIM(RTRIM(l.AccountNumber))`;
+        excludePred = "AND ex.PersonId IS NULL";
+      }
+    }
+
+    const ibnJoinNeeded = scope !== "all" || bound.needsIbn;
+    const ibnJoin = ibnJoinNeeded
+      ? `LEFT JOIN ${fromIbn} AS i WITH (NOLOCK)
+           ON LTRIM(RTRIM(i.AccountNumber)) = LTRIM(RTRIM(l.AccountNumber))`
+      : "";
 
     return req.query(`
       ;WITH page_keys AS (
         SELECT
           ${it ? "l.PersonId, l.AccountNumber" : "l.Id"}
         FROM ${fromPay} AS l WITH (NOLOCK)
-        ${
-          scope !== "all"
-            ? `LEFT JOIN ${fromIbn} AS i WITH (NOLOCK)
-                 ON LTRIM(RTRIM(i.AccountNumber)) = LTRIM(RTRIM(l.AccountNumber))`
-            : ""
-        }
+        ${searchJoin}
+        ${bound.joins}
+        ${ibnJoin}
+        ${excludeJoin}
         WHERE l.TransactionId = @id
           ${scopePred}
+          ${searchPred}
+          ${bound.preds}
+          ${excludePred}
         ORDER BY ${orderBy}
         OFFSET @offset ROWS FETCH NEXT @fetchN ROWS ONLY
       )
@@ -294,6 +535,7 @@ export async function marhaleForMostamariTrId(trId: number): Promise<string> {
 export async function countMostamariOpsPayList(
   trId: number,
   ibnScope: MostamariOpsListIbnScope = "all",
+  opts?: { q?: string | null; excludeHoldKeys?: Set<string> | null },
 ): Promise<number> {
   const payResolved = await resolveMostamariPayTable(trId);
   const preferDraft = payResolved.includes("_Draft");
@@ -307,20 +549,63 @@ export async function countMostamariOpsPayList(
   const req = pool.request();
   req.timeout = 120_000;
   req.input("id", sql.Int, trId);
+  const q = (opts?.q || "").trim();
+  if (q) req.input("q", sql.NVarChar(80), `%${q}%`);
   const needsIbn = ibnScope !== "all";
   const fromPay = payFromSql(list, preferDraft);
   const fromIbn = ibnTableSql(ibn);
+  const searchJoin = q
+    ? `INNER JOIN dbo.Person AS psearch WITH (NOLOCK) ON l.PersonId = psearch.ID`
+    : "";
+  const searchPred = q
+    ? `AND (
+         CAST(psearch.NID AS nvarchar(30)) LIKE @q
+         OR psearch.FirstName LIKE @q
+         OR psearch.LastName LIKE @q
+         OR CAST(l.PersonId AS nvarchar(30)) LIKE @q
+       )`
+    : "";
+  let excludeJoin = "";
+  let excludePred = "";
+  const exclude = opts?.excludeHoldKeys;
+  if (exclude && exclude.size > 0) {
+    const pairs: string[] = [];
+    let i = 0;
+    for (const key of exclude) {
+      if (i >= 2000) break;
+      const bar = key.indexOf("|");
+      const pid = Number(bar >= 0 ? key.slice(0, bar) : key);
+      const acc = bar >= 0 ? key.slice(bar + 1) : "";
+      if (!Number.isFinite(pid)) continue;
+      const pName = `exP${i}`;
+      const aName = `exA${i}`;
+      req.input(pName, sql.BigInt, pid);
+      req.input(aName, sql.NVarChar(50), acc);
+      pairs.push(`(CAST(@${pName} AS bigint), CAST(@${aName} AS nvarchar(50)))`);
+      i++;
+    }
+    if (pairs.length) {
+      excludeJoin = `LEFT JOIN (VALUES ${pairs.join(",")}) AS ex(PersonId, AccountNumber)
+        ON ex.PersonId = l.PersonId
+       AND ex.AccountNumber = LTRIM(RTRIM(l.AccountNumber))`;
+      excludePred = "AND ex.PersonId IS NULL";
+    }
+  }
   const rs = await req.query(`
     SELECT COUNT_BIG(*) AS total
     FROM ${fromPay} AS l WITH (NOLOCK)
+    ${searchJoin}
     ${
       needsIbn
         ? `LEFT JOIN ${fromIbn} AS i WITH (NOLOCK)
              ON LTRIM(RTRIM(i.AccountNumber)) = LTRIM(RTRIM(l.AccountNumber))`
         : ""
     }
+    ${excludeJoin}
     WHERE l.TransactionId = @id
       ${needsIbn ? scopePred : ""}
+      ${searchPred}
+      ${excludePred}
   `);
   return Number(rs.recordset[0]?.total || 0);
 }

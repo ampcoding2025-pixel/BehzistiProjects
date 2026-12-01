@@ -1,5 +1,3 @@
-import { promises as fs } from "fs";
-import path from "path";
 import type { DiskFamily, UserRole } from "@/lib/types";
 import { loadUsers } from "@/lib/auth/users";
 import {
@@ -10,6 +8,14 @@ import {
   YARANE_DOC_TYPES,
   YARANE_EXTRA_TYPES,
 } from "@/lib/wizard/yarane-types";
+import {
+  getAccessEnforced,
+  listAllAccessUsers,
+  listUserGrants,
+  replaceUserGrants,
+  setAccessEnforced,
+  findPanelUser,
+} from "@/lib/auth/panel-store";
 
 export type { AccessTypeRef };
 
@@ -31,8 +37,6 @@ type AccessFile = {
   users: UserSupplyAccess[];
 };
 
-const FILE = path.join(process.cwd(), "data", "user-supply-access.json");
-
 function allYaraneRefs(): AccessTypeRef[] {
   return [
     ...YARANE_DOC_TYPES.map((t) => ({
@@ -46,50 +50,6 @@ function allYaraneRefs(): AccessTypeRef[] {
       label: `#${t.supplyLocationId} · ${t.shortFa}`,
     })),
   ];
-}
-
-function migrateUser(raw: Record<string, unknown>): UserSupplyAccess {
-  const username = String(raw.username || "").trim();
-  const canCreate = raw.canCreate !== false;
-  const canApprove = raw.canApprove !== false;
-  const dbUserId =
-    raw.dbUserId != null && Number.isFinite(Number(raw.dbUserId))
-      ? Number(raw.dbUserId)
-      : null;
-  const displayName = raw.displayName ? String(raw.displayName) : undefined;
-
-  let typeRefs: AccessTypeRef[] = [];
-  if (Array.isArray(raw.typeRefs)) {
-    typeRefs = (raw.typeRefs as AccessTypeRef[])
-      .map((t): AccessTypeRef => ({
-        family: (t.family === "mostamari" ? "mostamari" : "yarane") as DiskFamily,
-        typeId: String(t.typeId),
-        label: String(t.label || t.typeId),
-      }))
-      .filter((t) => t.typeId);
-  } else if (Array.isArray(raw.supplyLocationIds)) {
-    const byId = new Map(allYaraneRefs().map((t) => [t.typeId, t]));
-    typeRefs = (raw.supplyLocationIds as unknown[])
-      .map(Number)
-      .filter((n) => Number.isFinite(n) && n > 0)
-      .map(
-        (n): AccessTypeRef =>
-          byId.get(String(n)) || {
-            family: "yarane",
-            typeId: String(n),
-            label: `#${n}`,
-          },
-      );
-  }
-
-  return {
-    username,
-    dbUserId,
-    displayName,
-    typeRefs,
-    canCreate,
-    canApprove,
-  };
 }
 
 function defaultFile(): AccessFile {
@@ -109,19 +69,21 @@ function defaultFile(): AccessFile {
   };
 }
 
-async function ensureDir() {
-  await fs.mkdir(path.dirname(FILE), { recursive: true });
-}
-
 export async function readAccessFile(): Promise<AccessFile> {
   try {
-    const raw = await fs.readFile(FILE, "utf8");
-    const parsed = JSON.parse(raw) as { version?: number; enforced?: boolean; users?: unknown[] };
-    if (!parsed || !Array.isArray(parsed.users)) return defaultFile();
+    const enforced = await getAccessEnforced();
+    const users = await listAllAccessUsers();
     return {
       version: 2,
-      enforced: !!parsed.enforced,
-      users: parsed.users.map((u) => migrateUser(u as Record<string, unknown>)),
+      enforced,
+      users: users.map((u) => ({
+        username: u.username,
+        displayName: u.displayName,
+        dbUserId: u.dbUserId ?? null,
+        typeRefs: u.typeRefs,
+        canCreate: u.canCreate,
+        canApprove: u.canApprove,
+      })),
     };
   } catch {
     return defaultFile();
@@ -132,21 +94,15 @@ export async function writeAccessFile(file: {
   enforced: boolean;
   users: UserSupplyAccess[];
 }) {
-  await ensureDir();
-  const clean: AccessFile = {
-    version: 2,
-    enforced: !!file.enforced,
-    users: file.users.map((u) => ({
-      username: u.username.trim(),
-      dbUserId: u.dbUserId ?? null,
-      displayName: u.displayName,
-      typeRefs: dedupeRefs(u.typeRefs || []),
+  await setAccessEnforced(!!file.enforced, "settings");
+  for (const u of file.users) {
+    await replaceUserGrants(u.username.trim(), dedupeRefs(u.typeRefs || []), {
       canCreate: !!u.canCreate,
       canApprove: !!u.canApprove,
-    })),
-  };
-  await fs.writeFile(FILE, JSON.stringify(clean, null, 2), "utf8");
-  return clean;
+      actor: "settings",
+    });
+  }
+  return readAccessFile();
 }
 
 function dedupeRefs(refs: AccessTypeRef[]): AccessTypeRef[] {
@@ -187,49 +143,73 @@ export async function getEffectiveAccess(
     };
   }
 
-  const file = await readAccessFile();
-  const row = file.users.find(
-    (u) => u.username.toLowerCase() === username.toLowerCase(),
-  );
-
-  if (!file.enforced && !row) {
-    return {
-      username,
-      role,
-      allowedSupplyIds: null,
-      allowedMostamariIds: null,
-      canCreate: role === "operator",
-      canApprove: role === "operator",
-    };
-  }
-
-  if (!row) {
-    return {
-      username,
-      role,
-      allowedSupplyIds: [],
-      allowedMostamariIds: [],
-      canCreate: false,
-      canApprove: false,
-    };
-  }
-
-  const yarane = row.typeRefs
-    .filter((t) => t.family === "yarane")
-    .map((t) => Number(t.typeId))
-    .filter((n) => Number.isFinite(n) && n > 0);
-  const mostamari = row.typeRefs
-    .filter((t) => t.family === "mostamari")
-    .map((t) => t.typeId);
-
-  return {
+  // App-DB (ODBC) can hang — fail open to pre-ACL behavior after a short wait.
+  const fallback = {
     username,
     role,
-    allowedSupplyIds: yarane,
-    allowedMostamariIds: mostamari,
-    canCreate: role === "finance_viewer" ? false : !!row.canCreate,
-    canApprove: role === "finance_viewer" ? false : !!row.canApprove,
+    allowedSupplyIds: null as number[] | null,
+    allowedMostamariIds: null as string[] | null,
+    canCreate: role === "operator",
+    canApprove: role === "operator",
   };
+
+  try {
+    const timed = Promise.race([
+      (async () => {
+        const enforced = await getAccessEnforced();
+        const panel = await findPanelUser(username);
+        const typeRefs = await listUserGrants(username).catch(
+          () => [] as AccessTypeRef[],
+        );
+
+        if (!enforced && typeRefs.length === 0) return fallback;
+
+        if (typeRefs.length === 0 && !panel) {
+          return {
+            username,
+            role,
+            allowedSupplyIds: [] as number[],
+            allowedMostamariIds: [] as string[],
+            canCreate: false,
+            canApprove: false,
+          };
+        }
+
+        const yarane = typeRefs
+          .filter((t) => t.family === "yarane")
+          .map((t) => Number(t.typeId))
+          .filter((n) => Number.isFinite(n) && n > 0);
+        const mostamari = typeRefs
+          .filter((t) => t.family === "mostamari")
+          .map((t) => t.typeId);
+
+        return {
+          username,
+          role,
+          allowedSupplyIds: yarane,
+          allowedMostamariIds: mostamari,
+          canCreate:
+            role === "finance_viewer"
+              ? false
+              : panel
+                ? !!panel.canCreate
+                : false,
+          canApprove:
+            role === "finance_viewer"
+              ? false
+              : panel
+                ? !!panel.canApprove
+                : false,
+        };
+      })(),
+      new Promise<EffectiveAccess>((resolve) =>
+        setTimeout(() => resolve(fallback), 2000),
+      ),
+    ]);
+    return await timed;
+  } catch {
+    return fallback;
+  }
 }
 
 /** Sidebar: تنظیمات — admin only */
@@ -277,9 +257,7 @@ export function filterTypesByAccess<T extends { supplyLocationId: number }>(
 export function catalogTypeOptions(family: DiskFamily, q = ""): AccessTypeRef[] {
   const needle = q.trim().toLowerCase();
   const list =
-    family === "mostamari"
-      ? MOSTAMARI_ACCESS_TYPES
-      : allYaraneRefs();
+    family === "mostamari" ? MOSTAMARI_ACCESS_TYPES : allYaraneRefs();
   if (!needle) return list;
   return list.filter(
     (t) =>

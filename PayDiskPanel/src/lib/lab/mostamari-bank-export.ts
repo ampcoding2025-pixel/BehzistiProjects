@@ -2,6 +2,10 @@ import { createWriteStream } from "fs";
 import { once } from "events";
 import path from "path";
 import { getReadPool, sql } from "@/lib/db/pool";
+import {
+  getActiveMostamariHoldKeySet,
+  isRowHeld,
+} from "@/lib/lab/mostamari-pay-hold";
 import { yaraneDisketteUncRoot } from "@/lib/lab/yarane-export";
 import type { MostamariExportIbnScope } from "@/lib/mostamari/export-formats";
 
@@ -70,6 +74,7 @@ export async function* iterateMostamariBankDiskette(
   const scope = normalizeIbnScope(ibnScope);
   const scopePred = ibnScopeSql(scope);
   const needsIbn = scope !== "all";
+  const holdKeys = await getActiveMostamariHoldKeySet(trId);
   const pool = await getReadPool();
   let afterId = 0;
 
@@ -85,6 +90,7 @@ export async function* iterateMostamariBankDiskette(
         ? `
       SELECT TOP (@pageSize)
         p.Id,
+        p.PersonId,
         p.AccountNumber,
         p.Money
       FROM dbo.PayedContinusPayment AS p WITH (NOLOCK)
@@ -98,6 +104,7 @@ export async function* iterateMostamariBankDiskette(
         : `
       SELECT TOP (@pageSize)
         p.Id,
+        p.PersonId,
         p.AccountNumber,
         p.Money
       FROM dbo.PayedContinusPayment AS p WITH (NOLOCK)
@@ -109,6 +116,7 @@ export async function* iterateMostamariBankDiskette(
 
     const rows = rs.recordset as Array<{
       Id: number | string;
+      PersonId: unknown;
       AccountNumber: unknown;
       Money: unknown;
     }>;
@@ -116,9 +124,12 @@ export async function* iterateMostamariBankDiskette(
 
     let chunk = "";
     for (const row of rows) {
+      if (holdKeys.size && isRowHeld(holdKeys, row.PersonId, row.AccountNumber)) {
+        continue;
+      }
       chunk += `${formatMostamariBankRecord(row.AccountNumber, row.Money)}\r\n`;
     }
-    yield chunk;
+    if (chunk) yield chunk;
 
     afterId = Number(rows[rows.length - 1]!.Id);
     if (!Number.isFinite(afterId) || rows.length < BATCH) break;

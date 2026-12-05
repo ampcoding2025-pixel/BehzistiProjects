@@ -22,6 +22,10 @@ import {
 import type { ChatApiResponse } from "@/lib/types";
 import { TraceBuilder, saveAgentTrace } from "@/lib/agent-trace";
 import { corsPreflight, withCors as applyCors } from "@/lib/http/cors";
+import { getOptionalAuth } from "@/lib/http/authz";
+import { resolveCategoryIds } from "@/lib/category-acl";
+import { applyClaimGate, verifyClaimsAgainstEvidence } from "@/lib/claim-verify";
+import { executeTool } from "@/lib/tools/gateway";
 
 export const runtime = "nodejs";
 
@@ -233,9 +237,30 @@ export async function POST(req: Request) {
     await appendMessage(session.id, { role: "user", content: text });
 
     const scopeAppId = session.appId || appId;
+    const authSession = await getOptionalAuth(req);
+    const categoryIds = await resolveCategoryIds({
+      user: authSession?.user,
+      appId: scopeAppId,
+    });
     invalidateKnowledgeCache();
     trace.beginStep();
-    const chunks = await retrieve(text, 3, scopeAppId);
+    const toolLookup = await executeTool({
+      name: "knowledge_lookup",
+      role: "orchestrator",
+      actorId: authSession?.user.id || session.id,
+      args: {
+        query: text,
+        appId: scopeAppId,
+        ...(categoryIds ? { categoryIds } : {}),
+        topK: 3,
+      },
+    });
+    const chunks = await retrieve(text, {
+      topK: 3,
+      appId: scopeAppId,
+      categoryIds,
+      answersOnly: true,
+    });
     trace.addStep({
       id: "retrieve",
       label: "Knowledge retrieval",
@@ -247,6 +272,8 @@ export async function POST(req: Request) {
       meta: {
         chunkCount: chunks.length,
         topScore: chunks[0] ? Number(chunks[0].score.toFixed(3)) : null,
+        categoryAcl: (categoryIds ?? ["*"]).join(","),
+        toolOk: toolLookup.ok,
       },
     });
 
@@ -264,7 +291,7 @@ export async function POST(req: Request) {
     let content = built.content;
     let confidence = built.confidence;
     let handoffSuggested = built.handoffSuggested;
-    const citations = built.citations;
+    let citations = built.citations;
     let provider: "ollama" | "openai" | "copilot" | "lexical" = "lexical";
     let ollamaModel: string | undefined;
     let openaiModel: string | undefined;
@@ -433,6 +460,30 @@ export async function POST(req: Request) {
         });
       }
     }
+
+    trace.beginStep();
+    const verification = verifyClaimsAgainstEvidence(content, chunks, citations);
+    const gated = applyClaimGate(content, verification);
+    content = gated.content;
+    if (gated.blocked) {
+      confidence = 0;
+      citations = [];
+    }
+    if (gated.handoffSuggested) handoffSuggested = true;
+    trace.addStep({
+      id: "verify-claims",
+      label: "Claim verification",
+      labelFa: "راستی‌آزمایی ادعاها",
+      status: verification.ok ? "ok" : "warn",
+      detail: gated.blocked
+        ? "Unsupported claims blocked"
+        : `supported=${verification.supportedCount} unsupported=${verification.unsupportedCount}`,
+      meta: {
+        ok: verification.ok,
+        blocked: gated.blocked,
+        grounded: verification.groundedCitationIds.join(","),
+      },
+    });
 
     trace.beginStep();
     if (confidence === 0) {

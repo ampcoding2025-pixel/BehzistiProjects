@@ -21,21 +21,16 @@ import {
 } from "@/lib/store";
 import type { ChatApiResponse } from "@/lib/types";
 import { TraceBuilder, saveAgentTrace } from "@/lib/agent-trace";
+import { corsPreflight, withCors as applyCors } from "@/lib/http/cors";
 
 export const runtime = "nodejs";
 
-function withCors(res: NextResponse) {
-  res.headers.set("Access-Control-Allow-Origin", "*");
-  res.headers.set("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
-  res.headers.set("Access-Control-Allow-Headers", "Content-Type, X-App-Id, Authorization");
-  return res;
-}
-
-export async function OPTIONS() {
-  return withCors(new NextResponse(null, { status: 204 }));
+export async function OPTIONS(req: Request) {
+  return corsPreflight(req);
 }
 
 export async function POST(req: Request) {
+  const withCors = (res: NextResponse) => applyCors(req, res);
   const trace = new TraceBuilder();
   try {
     const body = (await req.json()) as {
@@ -269,6 +264,7 @@ export async function POST(req: Request) {
     let content = built.content;
     let confidence = built.confidence;
     let handoffSuggested = built.handoffSuggested;
+    const citations = built.citations;
     let provider: "ollama" | "openai" | "copilot" | "lexical" = "lexical";
     let ollamaModel: string | undefined;
     let openaiModel: string | undefined;
@@ -462,12 +458,7 @@ export async function POST(req: Request) {
       role: "assistant",
       content,
       confidence,
-      sources: chunks.map((c) => ({
-        id: c.doc.id,
-        title: c.doc.title,
-        source: c.doc.source,
-        score: Number(c.score.toFixed(3)),
-      })),
+      sources: citations,
     });
     trace.addStep({
       id: "persist",
@@ -516,6 +507,7 @@ export async function POST(req: Request) {
 }
 
 export async function GET(req: Request) {
+  const withCors = (res: NextResponse) => applyCors(req, res);
   const { searchParams } = new URL(req.url);
   const sessionId = searchParams.get("sessionId");
   if (!sessionId) {

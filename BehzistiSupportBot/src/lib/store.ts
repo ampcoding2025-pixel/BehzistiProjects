@@ -1,30 +1,32 @@
-import { mkdir, readFile, writeFile } from "fs/promises";
+import { mkdir, readFile } from "fs/promises";
 import path from "path";
 import { randomUUID } from "crypto";
 import type { ChatMessage, ChatSession, SessionStatus } from "./types";
+import { writeJsonAtomic, runtimeDir } from "@/lib/persist/atomic";
+import { redactPii } from "@/lib/privacy/pii";
 
-const RUNTIME = path.join(process.cwd(), "data", "runtime");
-const SESSIONS_FILE = path.join(RUNTIME, "sessions.json");
+const SESSIONS_FILE = path.join(runtimeDir(), "sessions.json");
+const REDACT_MESSAGES =
+  (process.env.SESSION_REDACT_PII || "true").trim().toLowerCase() !== "false";
 
 type StoreShape = {
   sessions: Record<string, ChatSession>;
 };
 
 async function ensureStore(): Promise<StoreShape> {
-  await mkdir(RUNTIME, { recursive: true });
+  await mkdir(runtimeDir(), { recursive: true });
   try {
     const raw = await readFile(SESSIONS_FILE, "utf8");
     return JSON.parse(raw) as StoreShape;
   } catch {
     const empty: StoreShape = { sessions: {} };
-    await writeFile(SESSIONS_FILE, JSON.stringify(empty, null, 2), "utf8");
+    await writeJsonAtomic(SESSIONS_FILE, empty);
     return empty;
   }
 }
 
 async function saveStore(store: StoreShape) {
-  await mkdir(RUNTIME, { recursive: true });
-  await writeFile(SESSIONS_FILE, JSON.stringify(store, null, 2), "utf8");
+  await writeJsonAtomic(SESSIONS_FILE, store);
 }
 
 export async function createSession(userLabel?: string, appId?: string): Promise<ChatSession> {
@@ -72,11 +74,15 @@ export async function appendMessage(
   const session = store.sessions[sessionId];
   if (!session) throw new Error("SESSION_NOT_FOUND");
 
+  const content = REDACT_MESSAGES
+    ? redactPii(message.content).text
+    : message.content;
+
   const full: ChatMessage = {
     id: message.id ?? randomUUID(),
     createdAt: message.createdAt ?? new Date().toISOString(),
     role: message.role,
-    content: message.content,
+    content,
     sources: message.sources,
     confidence: message.confidence,
   };

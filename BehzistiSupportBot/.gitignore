@@ -4,4 +4,6 @@ out
 *.log
 .DS_Store
 data/runtime/
+data/backups/
 # .env / .env.local tracked for private monorepo backup
+data/eval/reports/

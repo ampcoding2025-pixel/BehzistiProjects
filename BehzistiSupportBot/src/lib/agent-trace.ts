@@ -1,6 +1,8 @@
-import { mkdir, readFile, writeFile } from "fs/promises";
+import { mkdir, readFile } from "fs/promises";
 import path from "path";
 import { randomUUID } from "crypto";
+import { writeJsonAtomic, runtimeDir } from "@/lib/persist/atomic";
+import { fingerprintText, redactPii } from "@/lib/privacy/pii";
 
 export type AgentTraceStepStatus = "ok" | "skip" | "warn" | "error";
 
@@ -19,7 +21,9 @@ export type AgentTrace = {
   createdAt: string;
   sessionId: string;
   appId: string;
+  /** Redacted / minimized question text for privacy */
   question: string;
+  questionFingerprint?: string;
   totalMs: number;
   provider: string;
   model?: string | null;
@@ -29,29 +33,30 @@ export type AgentTrace = {
   steps: AgentTraceStep[];
 };
 
-const RUNTIME = path.join(process.cwd(), "data", "runtime");
-const TRACES_FILE = path.join(RUNTIME, "agent-traces.json");
-const MAX_TRACES = 80;
+const TRACES_FILE = path.join(runtimeDir(), "agent-traces.json");
+const MAX_TRACES = Number(process.env.TRACE_MAX_RETAIN || 80) || 80;
+const STORE_FULL_QUESTION =
+  (process.env.TRACE_STORE_FULL_QUESTION || "").trim().toLowerCase() === "true";
 
 type StoreShape = { traces: AgentTrace[] };
 
 async function ensureStore(): Promise<StoreShape> {
-  await mkdir(RUNTIME, { recursive: true });
+  await mkdir(runtimeDir(), { recursive: true });
   try {
     const raw = await readFile(TRACES_FILE, "utf8");
     const parsed = JSON.parse(raw) as StoreShape;
     return { traces: Array.isArray(parsed.traces) ? parsed.traces : [] };
   } catch {
     const empty: StoreShape = { traces: [] };
-    await writeFile(TRACES_FILE, JSON.stringify(empty, null, 2), "utf8");
+    await writeJsonAtomic(TRACES_FILE, empty);
     return empty;
   }
 }
 
 export async function saveAgentTrace(trace: AgentTrace): Promise<void> {
   const store = await ensureStore();
-  store.traces = [trace, ...store.traces].slice(0, MAX_TRACES);
-  await writeFile(TRACES_FILE, JSON.stringify(store, null, 2), "utf8");
+  store.traces = [trace, ...store.traces].slice(0, Math.max(10, MAX_TRACES));
+  await writeJsonAtomic(TRACES_FILE, store);
 }
 
 export async function listAgentTraces(limit = 30): Promise<AgentTrace[]> {
@@ -144,8 +149,12 @@ export class TraceBuilder {
   ): void {
     const durationMs =
       partial.durationMs ?? Math.max(0, Date.now() - this.stepStartedAt);
+    const detail = partial.detail
+      ? redactPii(partial.detail, { maxLen: 300 }).text
+      : undefined;
     this.steps.push({
       ...partial,
+      detail,
       durationMs,
     });
     this.stepStartedAt = Date.now();
@@ -161,12 +170,18 @@ export class TraceBuilder {
     handoffSuggested: boolean;
     status: string;
   }): AgentTrace {
+    const redacted = redactPii(input.question, { maxLen: 500 });
+    const question = STORE_FULL_QUESTION
+      ? redacted.text
+      : fingerprintText(redacted.text);
+
     return {
       id: randomUUID(),
       createdAt: new Date().toISOString(),
       sessionId: input.sessionId,
       appId: input.appId,
-      question: input.question.slice(0, 500),
+      question,
+      questionFingerprint: fingerprintText(redacted.text),
       totalMs: Math.max(0, Date.now() - this.startedAt),
       provider: input.provider,
       model: input.model ?? null,

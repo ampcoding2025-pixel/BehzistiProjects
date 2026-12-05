@@ -25,6 +25,9 @@ export function AppHeader() {
         <Link href="/agent" className={pathname === "/agent" ? "active" : ""}>
           پنل کارشناس
         </Link>
+        <Link href="/login" className={pathname === "/login" ? "active" : ""}>
+          ورود SSO
+        </Link>
       </nav>
     </header>
   );

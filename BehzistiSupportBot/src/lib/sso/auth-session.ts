@@ -1,0 +1,142 @@
+import { createHmac, randomBytes, timingSafeEqual } from "crypto";
+import { mkdir, readFile } from "fs/promises";
+import path from "path";
+import { getSsoConfig } from "./config";
+import type { AuthSessionRecord, AuthUser, SsoUserInfo } from "./types";
+import { writeJsonAtomic, runtimeDir } from "@/lib/persist/atomic";
+
+const AUTH_FILE = path.join(runtimeDir(), "auth-sessions.json");
+
+const COOKIE_NAME = "behzisti_auth";
+const STATE_COOKIE = "behzisti_sso_state";
+
+type AuthStore = { sessions: Record<string, AuthSessionRecord> };
+
+async function ensureStore(): Promise<AuthStore> {
+  await mkdir(runtimeDir(), { recursive: true });
+  try {
+    const raw = await readFile(AUTH_FILE, "utf8");
+    return JSON.parse(raw) as AuthStore;
+  } catch {
+    const empty: AuthStore = { sessions: {} };
+    await writeJsonAtomic(AUTH_FILE, empty);
+    return empty;
+  }
+}
+
+async function saveStore(store: AuthStore) {
+  await writeJsonAtomic(AUTH_FILE, store);
+}
+
+function sign(value: string): string {
+  const secret = getSsoConfig().sessionSecret;
+  return createHmac("sha256", secret).update(value).digest("base64url");
+}
+
+export function createSignedCookieValue(sessionId: string): string {
+  return `${sessionId}.${sign(sessionId)}`;
+}
+
+export function parseSignedCookieValue(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const [sessionId, sig] = raw.split(".");
+  if (!sessionId || !sig) return null;
+  const expected = sign(sessionId);
+  try {
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  } catch {
+    return null;
+  }
+  return sessionId;
+}
+
+export function mapUserInfo(info: SsoUserInfo): AuthUser {
+  const firstName = info.firstName?.trim() || "";
+  const lastName = info.lastName?.trim() || "";
+  const displayName =
+    [firstName, lastName].filter(Boolean).join(" ") ||
+    info.userName ||
+    info.nationalCode ||
+    info.id ||
+    "کاربر SSO";
+
+  return {
+    id: String(info.id || info.nationalCode || info.userName || randomBytes(8).toString("hex")),
+    userName: info.userName,
+    nationalCode: info.nationalCode,
+    firstName: info.firstName,
+    lastName: info.lastName,
+    displayName,
+    mobile: info.mobile,
+    email: info.email,
+    personalCode: info.personalCode,
+    organizationAreaCharts: info.OrganizationAreaCharts,
+    loginMethod: "sso",
+    loggedInAt: new Date().toISOString(),
+  };
+}
+
+export async function createAuthSession(
+  user: AuthUser,
+  opts?: { accessTokenExpiresAt?: string },
+): Promise<AuthSessionRecord> {
+  const store = await ensureStore();
+  const now = new Date().toISOString();
+  const sessionId = randomBytes(24).toString("base64url");
+  const record: AuthSessionRecord = {
+    sessionId,
+    user,
+    accessTokenExpiresAt: opts?.accessTokenExpiresAt,
+    createdAt: now,
+    updatedAt: now,
+  };
+  store.sessions[sessionId] = record;
+  await saveStore(store);
+  return record;
+}
+
+export async function getAuthSession(sessionId: string): Promise<AuthSessionRecord | null> {
+  const store = await ensureStore();
+  return store.sessions[sessionId] ?? null;
+}
+
+export async function destroyAuthSession(sessionId: string): Promise<void> {
+  const store = await ensureStore();
+  delete store.sessions[sessionId];
+  await saveStore(store);
+}
+
+export function authCookieName(): string {
+  return COOKIE_NAME;
+}
+
+export function stateCookieName(): string {
+  return STATE_COOKIE;
+}
+
+export function buildAuthCookie(sessionId: string, maxAgeSec = 60 * 60 * 12): string {
+  const value = createSignedCookieValue(sessionId);
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  return `${COOKIE_NAME}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${secure}`;
+}
+
+export function clearAuthCookie(): string {
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  return `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
+}
+
+export function buildStateCookie(state: string, maxAgeSec = 600): string {
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  return `${STATE_COOKIE}=${state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${secure}`;
+}
+
+export function clearStateCookie(): string {
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  return `${STATE_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
+}
+
+export function newOAuthState(): string {
+  return randomBytes(24).toString("base64url");
+}

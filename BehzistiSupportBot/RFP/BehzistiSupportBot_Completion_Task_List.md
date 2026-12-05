@@ -13,16 +13,16 @@ These must be done before real users or organizational data.
 
 | ID | Task | Why | Done when |
 |---|---|---|---|
-| P0-01 | **Resolve product scope (ADR-01)** — internal manager assistant vs public support widget vs separate products | Architecture, identity, and acceptance depend on this | Written decision approved by business owner |
-| P0-02 | **Approve hosting + LLM provider / data residency (ADR-03)** | Prevents unauthorized cloud processing of org/PII data | Signed provider + environment decision |
-| P0-03 | **Implement SSO + mandatory 2FA** | RFP / DRAFT identity requirement | Users authenticate via org IdP; 2FA enforced |
-| P0-04 | **Enforce AuthZ on every API** (chat, handoff, routing, knowledge, settings, traces) | Roles exist but APIs accept client-supplied IDs; CORS `*` | Negative tests: zero unauthorized queue/history/knowledge access |
-| P0-05 | **Lock CORS to approved origins** | Widget-friendly `*` is unsafe for protected data | Allowlist only; documented origins |
+| P0-01 | **Resolve product scope (ADR-01)** — internal manager assistant vs public support widget vs separate products | Architecture, identity, and acceptance depend on this | **Done (interim):** `docs/ADR-01-PRODUCT-SCOPE.md` — dual surface; business sign-off still needed |
+| P0-02 | **Approve hosting + LLM provider / data residency (ADR-03)** | Prevents unauthorized cloud processing of org/PII data | **Done (interim):** `docs/ADR-03-LLM-RESIDENCY.md` — lexical default + local Ollama; cloud needs owner sign-off |
+| P0-03 | **Implement SSO + mandatory 2FA** | RFP / DRAFT identity requirement | **Done (interim):** SSO + mock; 2FA at IdP — `docs/ADR-02-SSO-2FA.md` |
+| P0-04 | **Enforce AuthZ on every API** (chat, handoff, routing, knowledge, settings, traces) | Roles exist but APIs accept client-supplied IDs; CORS `*` | **Done:** `npm run test:authz` 11/11 → 401; `docs/P0-AUTHZ-CORS.md` |
+| P0-05 | **Lock CORS to approved origins** | Widget-friendly `*` is unsafe for protected data | **Done:** allowlist only; evil Origin rejected in `test:authz` |
 | P0-06 | **Privacy / PII review** for sessions, traces, Didban excerpts, provider payloads | Names may remain in historical answers; traces store questions | **Done (interim):** redaction + trace fingerprints; Didban already redacts; full DLP still open |
-| P0-07 | **Replace local JSON with durable DB** (sessions, users, audit events) | `sessions.json` / traces are not enterprise storage | **Partial:** atomic JSON writes; PostgreSQL still ADR-04 / production target |
-| P0-08 | **Independent audit trail** (tamper-resistant; SIEM-ready) | Local capped traces ≠ RFP audit | **Done (interim):** `audit.jsonl` + `/api/audit`; SIEM forward still open |
-| P0-09 | **Backup + recovery evidence** | RFP RPO ≤24h / RTO ≤4h | **Done (interim):** `npm run backup` → `data/backups/`; schedule + restore drill still needed |
-| P0-10 | **Write autonomy / safety boundary** | Model must not decide eligibility or mutate cases | Documented allow / deny / human-approval actions |
+| P0-07 | **Replace local JSON with durable DB** (sessions, users, audit events) | `sessions.json` / traces are not enterprise storage | **Done (interim):** `STORAGE_BACKEND=json\|postgres`, schema + `npm run db:migrate`, ADR-04 |
+| P0-08 | **Independent audit trail** (tamper-resistant; SIEM-ready) | Local capped traces ≠ RFP audit | **Done (interim):** `audit.jsonl` + `/api/audit` + `npm run siem:forward` |
+| P0-09 | **Backup + recovery evidence** | RFP RPO ≤24h / RTO ≤4h | **Done (interim):** `npm run backup` + `npm run backup:restore-drill` |
+| P0-10 | **Write autonomy / safety boundary** | Model must not decide eligibility or mutate cases | **Done:** `docs/ADR-SAFETY-BOUNDARY.md` |
 
 **P0 exit:** Controlled pilot boundary approved (identity, privacy, storage, audit, backup).
 
@@ -32,14 +32,14 @@ These must be done before real users or organizational data.
 
 | ID | Task | Why | Done when |
 |---|---|---|---|
-| P1-01 | **Knowledge lifecycle** — upload → review → approve → publish → version → deactivate | RFP authoritative knowledge | **Partial:** published-only retrieve + `POST /api/knowledge/lifecycle`; full upload/review UI still open |
-| P1-02 | **Revocation ≤ 5 minutes** | RFP pp. 9–10 | **Partial:** overrides + `KNOWLEDGE_CACHE_TTL_MS` (default 60s); SLA drill still needed |
+| P1-01 | **Knowledge lifecycle** — upload → review → approve → publish → version → deactivate | RFP authoritative knowledge | **Done (interim):** upload API + `/governance` UI (`draft→…→published`); folder corpus + runtime uploads |
+| P1-02 | **Revocation ≤ 5 minutes** | RFP pp. 9–10 | **Done (interim):** overrides + TTL + `npm run drill:revocation` |
 | P1-03 | **Source metadata schema** (owner, number, issuer, version, dates, validity, page/section) | Citations incomplete today | **Done (schema):** `KnowledgeGovernance` on docs; page/section still optional |
-| P1-04 | **Permission-aware retrieval** (category / workspace / service ACL before model context) | App-ID ≠ user authorization | **Partial:** `appId` + `categoryIds` filters; user-bound ACL still open |
+| P1-04 | **Permission-aware retrieval** (category / workspace / service ACL before model context) | App-ID ≠ user authorization | **Done (interim):** user/app category ACL (`/api/knowledge/acl`) applied in chat retrieve |
 | P1-05 | **Hybrid RAG** — keep lexical baseline; add Persian-capable embeddings + rerank | Lexical-only recall gaps | **Done (interim):** hybrid RRF + local n-gram embeds; optional Ollama embeds; `RAG_MODE` / `EMBEDDING_PROVIDER` |
-| P1-06 | **Structured citations + claim verification** | Model source numbers not validated | **Partial:** structured `sources[]` on answers; claim-level verification still open |
-| P1-07 | **Abstention / conflict / stale handling** | RFP grounded answers | **Done (interim):** empty/weak match (`rawConfidence < 0.45`) → abstain + handoff; conflict merge still open |
-| P1-08 | **Calibrate confidence vs match score** | Lexical score ≠ correctness | **Partial:** raw match vs historical validity cap; answer-quality model still open |
+| P1-06 | **Structured citations + claim verification** | Model source numbers not validated | **Done (interim):** structured `sources[]` + claim gate before user sees answer |
+| P1-07 | **Abstention / conflict / stale handling** | RFP grounded answers | **Done (interim):** abstain on weak match; basic numeric conflict signal in `detectEvidenceConflicts` |
+| P1-08 | **Calibrate confidence vs match score** | Lexical score ≠ correctness | **Done (interim):** raw match confidence + historical validity cap + claim/conflict gates |
 | P1-09 | **Persian golden-set evaluation gate** | No release gate today | **Done:** `data/eval/golden-set.json` + `POST /api/eval/rag` / `npm run eval:rag` (8/8) |
 | P1-10 | **Secure human handoff** (AuthZ + ownership + after-hours policy) | Queue works; access control unverified | **Done (interim):** SSO↔agent email bind, permission + ownership checks, after-hours gate; see `docs/P1-HANDOFF-AUTHZ.md` |
 | P1-11 | **Provider comparison on golden set** | Multiple providers exist; none approved for production | **Done (interim):** `POST /api/eval/providers` + `npm run eval:providers` → `data/eval/chosen-provider.json` |
@@ -53,15 +53,15 @@ These must be done before real users or organizational data.
 
 | ID | Task | Why | Done when |
 |---|---|---|---|
-| P2-01 | **Bounded orchestrator** (deterministic workflow: retrieve → verify → answer/abstain/handoff) | Book Ch. 2/5/7; avoid free-form autonomy | Explicit task state machine tested |
-| P2-02 | **Tool risk/contract register** | Before any model-callable tool | Purpose, schema, ACL, timeout, audit, approval defined |
-| P2-03 | **Tool execution gateway** (allowlist, validate args, rate limit, log) | RFP + DRAFT exclusions | No direct DB/shell/internet from model |
-| P2-04 | **One read-only knowledge lookup tool** (if needed) | Safe first agentic step | Tests for invalid input, timeout, injection |
-| P2-05 | **Approved statistics API catalog** (read-only) | RFP management analytics | Typed tools only; failure isolated from chat |
-| P2-06 | **Deterministic calculation engine** (sum/%/rate with formula provenance) | RFP; do not let LLM invent math | Traceable inputs/outputs |
-| P2-07 | **Evidence verification + reflection step** | Book Ch. 4/8 | Unsupported claims blocked before user sees them |
-| P2-08 | **Human-reviewed feedback loop** (labels → golden cases → prompt/knowledge changes) | Continuous improvement without auto-publish | Approver + rollback required |
-| P2-09 | **Conversation retention** (12 months searchable per policy) | RFP p. 12 | Retention/deletion/legal-hold jobs |
+| P2-01 | **Bounded orchestrator** (deterministic workflow: retrieve → verify → answer/abstain/handoff) | Book Ch. 2/5/7; avoid free-form autonomy | **Done (interim):** `src/lib/orchestrator.ts` + chat mirrors retrieve→verify |
+| P2-02 | **Tool risk/contract register** | Before any model-callable tool | **Done (interim):** `src/lib/tools/registry.ts` + `GET /api/tools` |
+| P2-03 | **Tool execution gateway** (allowlist, validate args, rate limit, log) | RFP + DRAFT exclusions | **Done (interim):** `executeTool` gateway + audit |
+| P2-04 | **One read-only knowledge lookup tool** (if needed) | Safe first agentic step | **Done:** `knowledge_lookup` via gateway |
+| P2-05 | **Approved statistics API catalog** (read-only) | RFP management analytics | **Done:** `STAT_CATALOG` + `GET /api/stats` + `stats_query` tool |
+| P2-06 | **Deterministic calculation engine** (sum/%/rate with formula provenance) | RFP; do not let LLM invent math | **Done:** `src/lib/calc/engine.ts` + `POST /api/calc` + `calc_formula` tool |
+| P2-07 | **Evidence verification + reflection step** | Book Ch. 4/8 | **Done (interim):** claim gate + conflict reflection in orchestrator/chat |
+| P2-08 | **Human-reviewed feedback loop** (labels → golden cases → prompt/knowledge changes) | Continuous improvement without auto-publish | **Done (interim):** `/api/feedback` create/approve/apply_golden with backup rollback |
+| P2-09 | **Conversation retention** (12 months searchable per policy) | RFP p. 12 | **Done (interim):** `npm run retention` (365d archive + legal-hold ids) |
 
 **P2 exit:** Bounded agentic assistant with policy-gated tools and measurable quality loop.
 

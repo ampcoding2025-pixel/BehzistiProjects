@@ -9,18 +9,26 @@
     "lint": "next lint",
     "backup": "node scripts/backup-runtime.mjs",
     "eval:rag": "node scripts/eval-rag.mjs",
-    "eval:providers": "node scripts/eval-providers.mjs"
+    "eval:providers": "node scripts/eval-providers.mjs",
+    "drill:revocation": "node scripts/revocation-sla.mjs",
+    "test:authz": "node scripts/authz-negative.mjs",
+    "db:migrate": "node scripts/db-migrate.mjs",
+    "siem:forward": "node scripts/siem-forward.mjs",
+    "backup:restore-drill": "node scripts/restore-drill.mjs",
+    "retention": "node scripts/retention.mjs"
   },
   "dependencies": {
     "@microsoft/copilot-sdk": "^2.0.1",
     "@microsoft/copilot-sdk-win32-x64": "^2.0.1",
     "jose": "^6.2.19",
     "next": "15.1.0",
+    "pg": "^8.23.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "@types/node": "^20",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "typescript": "^5"

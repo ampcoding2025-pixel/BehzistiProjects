@@ -1,5 +1,30 @@
 export type KnowledgeSource = "faq" | "circular" | "law";
 
+/** Publication lifecycle for governed knowledge (RFP knowledge ops). */
+export type KnowledgeLifecycleStatus =
+  | "draft"
+  | "in_review"
+  | "approved"
+  | "published"
+  | "deprecated"
+  | "revoked";
+
+export type KnowledgeGovernance = {
+  status: KnowledgeLifecycleStatus;
+  version?: string;
+  documentNumber?: string;
+  issuer?: string;
+  effectiveFrom?: string;
+  effectiveTo?: string;
+  categoryIds?: string[];
+  owner?: string;
+  reviewedAt?: string;
+  publishedAt?: string;
+  revokedAt?: string;
+  /** Historical / unvalidated imports (e.g. Didban) */
+  validity?: "authoritative" | "available_unvalidated" | "unknown";
+};
+
 export type KnowledgeDoc = {
   id: string;
   source: KnowledgeSource;
@@ -8,12 +33,30 @@ export type KnowledgeDoc = {
   tags: string[];
   /** Apps that can use this doc; empty / ["*"] = all apps */
   appIds?: string[];
+  /** Document-category ACL (empty = unrestricted within app scope) */
+  categoryIds?: string[];
+  governance: KnowledgeGovernance;
   meta?: Record<string, string>;
 };
 
 export type RetrievedChunk = {
   doc: KnowledgeDoc;
   score: number;
+};
+
+/** Structured citation returned with answers (RFP-grade fields when present). */
+export type AnswerCitation = {
+  id: string;
+  title: string;
+  source: KnowledgeSource;
+  score: number;
+  documentNumber?: string;
+  issuer?: string;
+  version?: string;
+  date?: string;
+  status: KnowledgeLifecycleStatus;
+  validity?: KnowledgeGovernance["validity"];
+  excerpt?: string;
 };
 
 export type ChatRole = "user" | "assistant" | "system" | "agent";
@@ -23,7 +66,7 @@ export type ChatMessage = {
   role: ChatRole;
   content: string;
   createdAt: string;
-  sources?: Array<{ id: string; title: string; source: KnowledgeSource; score: number }>;
+  sources?: AnswerCitation[];
   confidence?: number;
 };
 

@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "fs/promises";
 import path from "path";
 import { isIP } from "net";
 import type { KnowledgeDoc } from "./types";
+import { defaultGovernance } from "./knowledge-lifecycle";
 
 const RUNTIME_DIR = path.join(process.cwd(), "data", "runtime");
 const CONNECTIONS_FILE = path.join(RUNTIME_DIR, "database-connections.json");
@@ -204,6 +205,14 @@ function toKnowledgeDocs(page: CasesPage): KnowledgeDoc[] {
           (tag): tag is string => Boolean(tag?.trim()),
         ),
         appIds: ["behzisti-portal"],
+        categoryIds: ["didban-historical"],
+        governance: defaultGovernance({
+          status: "published",
+          validity: "available_unvalidated",
+          version: "historical",
+          issuer: "دیده‌بان / AiTicket",
+          categoryIds: ["didban-historical"],
+        }),
         meta: {
           category: "پاسخ تاریخی دیده‌بان · اعتبارسنجی‌نشده",
           validity: "available_unvalidated",
@@ -393,7 +402,18 @@ export async function loadEnabledDatabaseDocs(): Promise<KnowledgeDoc[]> {
           if (!Array.isArray(parsed)) {
             throw new Error(`Invalid synced index for database connection ${connection.name}.`);
           }
-          docs = parsed as KnowledgeDoc[];
+          docs = (parsed as KnowledgeDoc[]).map((doc) => ({
+            ...doc,
+            governance:
+              doc.governance ||
+              defaultGovernance({
+                status: "published",
+                validity:
+                  (doc.meta?.validity as "available_unvalidated" | undefined) ||
+                  "available_unvalidated",
+                issuer: "دیده‌بان / AiTicket",
+              }),
+          }));
           docsByConnection.set(connection.id, docs);
         }
         return docs;

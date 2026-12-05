@@ -48,17 +48,15 @@ export function isKnownYaraneSupply(supplyLocationId: number) {
 }
 
 /**
- * Yarane pipeline aligned to Mostamari ops order:
- * Sayah → draft calc → report → payList → approve → diskette → مالی
+ * Yarane pipeline (Mostamari-like):
+ * Sayah → report(+calc) → تایید محاسبات (promote draft→live) → diskette → مالی
  */
 export const WIZARD_STEPS = [
   { id: "family", label: "خانواده دیسکت", optional: false },
   { id: "type", label: "محل تأمین اعتبار", optional: false },
   { id: "sayahMatch", label: "تطبیق شبا", optional: false },
-  { id: "calculate", label: "محاسبه پیش‌نویس", optional: false },
   { id: "report", label: "گزارش پیش‌نویس", optional: false },
-  { id: "payList", label: "لیست پرداخت", optional: false },
-  { id: "approve", label: "تایید و ارتقا", optional: false },
+  { id: "payList", label: "تایید محاسبات", optional: false },
   { id: "diskette", label: "دیسکت بانک", optional: true },
   { id: "financial", label: "مالی", optional: true },
 ] as const;
@@ -68,8 +66,10 @@ export type WizardStepId = (typeof WIZARD_STEPS)[number]["id"];
 /** Legacy step ids still seen in URLs / older sessions. */
 export function normalizeWizardStep(raw: string | null | undefined): WizardStepId {
   const id = String(raw || "").trim();
-  if (id === "check" || id === "thresholds") return "report";
+  if (id === "check" || id === "thresholds" || id === "calculate") return "report";
   if (id === "list") return "payList";
+  // Old separate promote step → تایید محاسبات (payList)
+  if (id === "approve") return "payList";
   if (WIZARD_STEPS.some((s) => s.id === id)) return id as WizardStepId;
   return "sayahMatch";
 }

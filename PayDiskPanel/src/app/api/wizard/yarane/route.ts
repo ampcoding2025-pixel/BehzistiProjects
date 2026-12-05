@@ -152,6 +152,12 @@ type Body = {
   refreshSayah?: boolean;
   /** cancel: also delete transaction header (default true) */
   deleteHeader?: boolean;
+  /** approve: Sayah gate passed */
+  sayahGateOk?: boolean;
+  /** approve: user skipped Sayah step */
+  sayahSkip?: boolean;
+  /** legacy alias for sayahSkip */
+  sayahAdminSkip?: boolean;
 };
 
 export async function POST(req: Request) {
@@ -314,13 +320,14 @@ export async function POST(req: Request) {
           return forbidden("تایید برای این کاربر مجاز نیست");
         }
         const sayahGateOk = body.sayahGateOk === true;
-        const sayahAdminSkip = body.sayahAdminSkip === true && access.role === "admin";
-        if (!sayahGateOk && !sayahAdminSkip) {
+        const sayahSkip =
+          body.sayahSkip === true || body.sayahAdminSkip === true;
+        if (!sayahGateOk && !sayahSkip) {
           return NextResponse.json(
             {
               ok: false,
               message:
-                "قبل از تایید باید تطبیق شبا (سیاح) برای مراکز این تراکنش انجام و بدون مغایرت باشد",
+                "قبل از تایید باید تطبیق شبا (سیاح) انجام شود یا مرحله سیاح رد شود",
             },
             { status: 400 },
           );

@@ -291,10 +291,10 @@ export function SayahMatchPanel(props: Props) {
         </div>
       )}
 
-      {!props.gateOk && props.checked && props.isAdmin ? (
+      {!props.gateOk && props.checked ? (
         <p className="text-xs text-[var(--ink-soft)]">
-          به‌عنوان ادمین می‌توانید با وجود عدم تطبیق/خطا ادامه دهید (مسئولیت رفع
-          داده با شماست).
+          در صورت نیاز می‌توانید با «رد کردن» این مرحله را رد کنید و ادامه دهید
+          (مسئولیت داده با شماست).
         </p>
       ) : null}
     </div>

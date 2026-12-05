@@ -40,9 +40,9 @@ App process may listen on `10.0.28.31:3030`, but **SSO redirect_uri must be the 
 
 ```env
 APP_PUBLIC_ORIGIN=https://chat.behzisti.ir
-SSO_BASE_URL=https://my.behzisti.gov.ir
-SSO_CLIENT_ID=...
-SSO_CLIENT_SECRET=...
+SSO_BASE_URL=https://my.behzisti.gov.ir/sso-api
+SSO_CLIENT_ID=3035031206
+SSO_CLIENT_SECRET=***
 SSO_REDIRECT_URI=https://chat.behzisti.ir/VerifySSO
 SSO_POST_LOGIN_PATH=/
 SSO_SESSION_SECRET=long-random-string
@@ -53,6 +53,8 @@ COOKIE_SECURE=true
 CORS_ALLOWED_ORIGINS=https://chat.behzisti.ir,http://10.0.28.31:3030
 AUTH_REQUIRED=true
 ```
+
+`SSO_BASE_URL` must include `/sso-api` (org BaseURL). The app appends `/connect/authorize`, `/connect/token`, `/account/userinfo`.
 
 ### Links registered with the SSO team
 
@@ -98,7 +100,7 @@ Flow:
 
 1. Put `SSO_CLIENT_ID` + `SSO_CLIENT_SECRET` in `.env.local`
 2. Set `SSO_MOCK=false` (and ideally `SSO_MOCK_AUTO=false`)
-3. Restart — `/LoginSSO` goes to `https://my.behzisti.gov.ir/connect/authorize`
+3. Restart — `/LoginSSO` goes to `https://my.behzisti.gov.ir/sso-api/connect/authorize`
 
 ## Local test
 

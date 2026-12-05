@@ -4,6 +4,12 @@ import { randomUUID } from "crypto";
 import type { ChatMessage, ChatSession, SessionStatus } from "./types";
 import { writeJsonAtomic, runtimeDir } from "@/lib/persist/atomic";
 import { redactPii } from "@/lib/privacy/pii";
+import { getStorageBackend } from "@/lib/db/client";
+import {
+  pgGetSession,
+  pgListSessions,
+  pgUpsertSession,
+} from "@/lib/db/sessions-pg";
 
 const SESSIONS_FILE = path.join(runtimeDir(), "sessions.json");
 const REDACT_MESSAGES =
@@ -29,10 +35,9 @@ async function saveStore(store: StoreShape) {
   await writeJsonAtomic(SESSIONS_FILE, store);
 }
 
-export async function createSession(userLabel?: string, appId?: string): Promise<ChatSession> {
-  const store = await ensureStore();
+function newSession(userLabel?: string, appId?: string): ChatSession {
   const now = new Date().toISOString();
-  const session: ChatSession = {
+  return {
     id: randomUUID(),
     createdAt: now,
     updatedAt: now,
@@ -49,17 +54,28 @@ export async function createSession(userLabel?: string, appId?: string): Promise
       },
     ],
   };
+}
+
+export async function createSession(userLabel?: string, appId?: string): Promise<ChatSession> {
+  const session = newSession(userLabel, appId);
+  if (getStorageBackend() === "postgres") {
+    await pgUpsertSession(session);
+    return session;
+  }
+  const store = await ensureStore();
   store.sessions[session.id] = session;
   await saveStore(store);
   return session;
 }
 
 export async function getSession(id: string): Promise<ChatSession | null> {
+  if (getStorageBackend() === "postgres") return pgGetSession(id);
   const store = await ensureStore();
   return store.sessions[id] ?? null;
 }
 
 export async function listSessions(): Promise<ChatSession[]> {
+  if (getStorageBackend() === "postgres") return pgListSessions();
   const store = await ensureStore();
   return Object.values(store.sessions).sort(
     (a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt),
@@ -70,8 +86,7 @@ export async function appendMessage(
   sessionId: string,
   message: Omit<ChatMessage, "id" | "createdAt"> & Partial<Pick<ChatMessage, "id" | "createdAt">>,
 ): Promise<ChatSession> {
-  const store = await ensureStore();
-  const session = store.sessions[sessionId];
+  const session = await getSession(sessionId);
   if (!session) throw new Error("SESSION_NOT_FOUND");
 
   const content = REDACT_MESSAGES
@@ -88,6 +103,12 @@ export async function appendMessage(
   };
   session.messages.push(full);
   session.updatedAt = full.createdAt;
+
+  if (getStorageBackend() === "postgres") {
+    await pgUpsertSession(session);
+    return session;
+  }
+  const store = await ensureStore();
   store.sessions[sessionId] = session;
   await saveStore(store);
   return session;
@@ -109,8 +130,7 @@ export async function setSessionStatus(
     >
   >,
 ): Promise<ChatSession> {
-  const store = await ensureStore();
-  const session = store.sessions[sessionId];
+  const session = await getSession(sessionId);
   if (!session) throw new Error("SESSION_NOT_FOUND");
   session.status = status;
   session.updatedAt = new Date().toISOString();
@@ -123,6 +143,12 @@ export async function setSessionStatus(
     if ("teamName" in extra) session.teamName = extra.teamName;
     if ("assignedBy" in extra) session.assignedBy = extra.assignedBy;
   }
+
+  if (getStorageBackend() === "postgres") {
+    await pgUpsertSession(session);
+    return session;
+  }
+  const store = await ensureStore();
   store.sessions[sessionId] = session;
   await saveStore(store);
   return session;
@@ -144,11 +170,16 @@ export async function patchSession(
     >
   >,
 ): Promise<ChatSession> {
-  const store = await ensureStore();
-  const session = store.sessions[sessionId];
+  const session = await getSession(sessionId);
   if (!session) throw new Error("SESSION_NOT_FOUND");
   Object.assign(session, extra);
   session.updatedAt = new Date().toISOString();
+
+  if (getStorageBackend() === "postgres") {
+    await pgUpsertSession(session);
+    return session;
+  }
+  const store = await ensureStore();
   store.sessions[sessionId] = session;
   await saveStore(store);
   return session;

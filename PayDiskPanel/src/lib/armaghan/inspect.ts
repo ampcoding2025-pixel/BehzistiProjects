@@ -590,23 +590,38 @@ export async function loadYaraneWizardTxn(id: number) {
   let subsidySum = 0;
   let supplyFromCalc: number | null = null;
 
-  if (hasPayed) {
+  const aggregatePay = async (table: string) => {
     const aggReq = pool.request();
     aggReq.input("id", sql.Int, id);
     const agg = await aggReq.query(`
       SELECT
         COUNT_BIG(*) AS payedRows,
         COUNT(DISTINCT MakeOverSupplyLocationId) AS supplyCount,
-        SUM(ISNULL(LocalSubsidy,0) + ISNULL(UniverseSubsidy,0)) AS subsidySum,
+        SUM(ISNULL(UniverseSubsidy,0)) AS subsidySum,
         MIN(MakeOverSupplyLocationId) AS anySupply
-      FROM dbo.PayedMakeOvers WITH (NOLOCK)
+      FROM ${table} WITH (NOLOCK)
       WHERE TransactionId = @id
     `);
-    const a = agg.recordset[0] || {};
+    return agg.recordset[0] || {};
+  };
+
+  if (hasPayed) {
+    const a = await aggregatePay("dbo.PayedMakeOvers");
     payedRows = Number(a.payedRows || 0);
     supplyCount = Number(a.supplyCount || 0);
     subsidySum = Number(a.subsidySum || 0);
     if (a.anySupply != null) supplyFromCalc = Number(a.anySupply);
+  } else {
+    // Draft-only calc: still restore counts + supply for the wizard.
+    try {
+      const a = await aggregatePay("dbo.PayedMakeOvers_Draft");
+      payedRows = Number(a.payedRows || 0);
+      supplyCount = Number(a.supplyCount || 0);
+      subsidySum = Number(a.subsidySum || 0);
+      if (a.anySupply != null) supplyFromCalc = Number(a.anySupply);
+    } catch {
+      /* draft table may be missing */
+    }
   }
 
   const key1Num = Number(String(h.Key1 || "").trim());
@@ -619,13 +634,20 @@ export async function loadYaraneWizardTxn(id: number) {
 
   let supplyFromDesc: number | null = null;
   const desc = h.Description != null ? String(h.Description).trim() : "";
-  if (!supplyFromCalc && !supplyFromKey1 && !supplyFromDef && desc) {
+  // Wizard stores `#39 · shortFa` so supply survives without Key1.
+  const descIdMatch = /^#\s*(\d+)\b/.exec(desc);
+  if (descIdMatch) {
+    const n = Number(descIdMatch[1]);
+    if (Number.isFinite(n) && n > 0) supplyFromDesc = n;
+  }
+  if (!supplyFromCalc && !supplyFromKey1 && !supplyFromDef && !supplyFromDesc && desc) {
     const dReq = pool.request();
     dReq.input("desc", sql.NVarChar, desc);
     const dHit = await dReq.query(`
       SELECT TOP 1 MakeOverSupplyLocationId AS Id
       FROM dbo.MakeOverSupplyLocation WITH (NOLOCK)
       WHERE LTRIM(RTRIM(MakeOverSupplyLocationTitle)) = @desc
+         OR LTRIM(RTRIM(MakeOverSuplyLocationKeyword)) = @desc
     `);
     if (dHit.recordset[0]?.Id != null) {
       supplyFromDesc = Number(dHit.recordset[0].Id);
@@ -708,7 +730,7 @@ export async function getArmaghanTransactionDetail(
     SELECT
       COUNT(*) AS payedRows,
       COUNT(DISTINCT MakeOverSupplyLocationId) AS supplyCount,
-      SUM(ISNULL(LocalSubsidy,0) + ISNULL(UniverseSubsidy,0)) AS subsidySum,
+      SUM(ISNULL(UniverseSubsidy,0)) AS subsidySum,
       MIN(FromDate) AS minFromDate,
       MAX(FromDate) AS maxFromDate
     FROM dbo.PayedMakeOvers

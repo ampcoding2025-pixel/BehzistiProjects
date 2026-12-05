@@ -34,32 +34,44 @@ User → GET /LoginSSO
      → Set local auth cookie → redirect into the app
 ```
 
-## Environment variables (current staging values)
+## Environment variables (production / public host)
+
+App process may listen on `10.0.28.31:3030`, but **SSO redirect_uri must be the public HTTPS hostname**.
 
 ```env
-APP_PUBLIC_ORIGIN=http://10.0.4.180:3030
+APP_PUBLIC_ORIGIN=https://chat.behzisti.ir
 SSO_BASE_URL=https://my.behzisti.gov.ir
-SSO_CLIENT_ID=
-SSO_CLIENT_SECRET=
-SSO_REDIRECT_URI=http://10.0.4.180:3030/VerifySSO
+SSO_CLIENT_ID=...
+SSO_CLIENT_SECRET=...
+SSO_REDIRECT_URI=https://chat.behzisti.ir/VerifySSO
 SSO_POST_LOGIN_PATH=/
 SSO_SESSION_SECRET=long-random-string
 SSO_SCOPE=openid profile
+SSO_MOCK=false
+SSO_MOCK_AUTO=false
+COOKIE_SECURE=true
+CORS_ALLOWED_ORIGINS=https://chat.behzisti.ir,http://10.0.28.31:3030
+AUTH_REQUIRED=true
 ```
 
-### Links to introduce to the SSO team (staging)
+### Links registered with the SSO team
 
-1. **`redirect_uri` (VerifySSO):** `http://10.0.4.180:3030/VerifySSO`
-2. **Login entry (LoginSSO):** `http://10.0.4.180:3030/LoginSSO`
+1. **`redirect_uri` (VerifySSO):** `https://chat.behzisti.ir/VerifySSO`
+2. **Login entry (LoginSSO):** `https://chat.behzisti.ir/LoginSSO`
 
-`:3030` is included because this Next.js app listens on port 3030. If you put a reverse proxy on `http://10.0.4.180/` (port 80), register **without** `:3030` and update `APP_PUBLIC_ORIGIN` + `SSO_REDIRECT_URI` to match.
+Do **not** register `http://10.0.28.31:3030/VerifySSO` as the primary redirect_uri unless the IdP also allows it — browsers hit the public domain.
 
-### Still missing
+### Reverse proxy checklist
 
-- **SSO_CLIENT_ID** and **SSO_CLIENT_SECRET** (issued after redirect_uri registration)
-- Confirm whether **2FA** is entirely handled inside SSO (expected: yes)
-- Confirm post-login landing path (default `/`)
-- Confirm SSO authorize path is exactly `/connect/authorize` on `https://my.behzisti.gov.ir`
+- TLS terminates at `https://chat.behzisti.ir` → proxy to `http://10.0.28.31:3030`
+- Forward `X-Forwarded-Proto: https` and `X-Forwarded-Host: chat.behzisti.ir`
+- `/LoginSSO` and `/VerifySSO` stay publicly reachable (no auth middleware in front)
+
+### Still needed from you
+
+- Paste **SSO_CLIENT_ID** and **SSO_CLIENT_SECRET** (or set them on the server `.env` / `.env.local`)
+- Confirm IdP 2FA is on for production users
+- Confirm authorize path `/connect/authorize` on `https://my.behzisti.gov.ir`
 
 ## Implemented routes
 

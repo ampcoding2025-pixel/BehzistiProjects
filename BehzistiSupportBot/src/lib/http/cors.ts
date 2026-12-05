@@ -15,7 +15,8 @@ export function allowedCorsOrigins(): string[] {
   const defaults = [
     "http://localhost:3030",
     "http://127.0.0.1:3030",
-    "http://10.0.4.180:3030",
+    "https://chat.behzisti.ir",
+    "http://10.0.28.31:3030",
   ];
 
   const set = new Set<string>([...defaults, ...fromEnv]);

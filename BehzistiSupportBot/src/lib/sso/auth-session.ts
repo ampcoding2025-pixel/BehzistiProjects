@@ -116,25 +116,36 @@ export function stateCookieName(): string {
   return STATE_COOKIE;
 }
 
+/** Secure cookies when serving over HTTPS (public domain) or COOKIE_SECURE=true. */
+function cookieSecureFlag(): string {
+  const forced = (process.env.COOKIE_SECURE || "").trim().toLowerCase();
+  if (forced === "1" || forced === "true" || forced === "yes") return "; Secure";
+  if (forced === "0" || forced === "false" || forced === "no") return "";
+  const origin = (
+    process.env.APP_PUBLIC_ORIGIN ||
+    process.env.SSO_PUBLIC_ORIGIN ||
+    ""
+  ).trim().toLowerCase();
+  if (origin.startsWith("https://")) return "; Secure";
+  if (process.env.NODE_ENV === "production") return "; Secure";
+  return "";
+}
+
 export function buildAuthCookie(sessionId: string, maxAgeSec = 60 * 60 * 12): string {
   const value = createSignedCookieValue(sessionId);
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-  return `${COOKIE_NAME}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${secure}`;
+  return `${COOKIE_NAME}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${cookieSecureFlag()}`;
 }
 
 export function clearAuthCookie(): string {
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-  return `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
+  return `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${cookieSecureFlag()}`;
 }
 
 export function buildStateCookie(state: string, maxAgeSec = 600): string {
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-  return `${STATE_COOKIE}=${state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${secure}`;
+  return `${STATE_COOKIE}=${state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${cookieSecureFlag()}`;
 }
 
 export function clearStateCookie(): string {
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-  return `${STATE_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
+  return `${STATE_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${cookieSecureFlag()}`;
 }
 
 export function newOAuthState(): string {

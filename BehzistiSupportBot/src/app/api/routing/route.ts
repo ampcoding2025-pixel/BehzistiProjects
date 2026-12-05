@@ -14,6 +14,13 @@ import {
 } from "@/lib/routing";
 import { listSessions } from "@/lib/store";
 import type { BusinessHours, DistributionMode } from "@/lib/types";
+import { corsPreflight, withCors as applyCors } from "@/lib/http/cors";
+import { requireAuth } from "@/lib/http/authz";
+import {
+  buildOperatorContext,
+  hasPermission,
+} from "@/lib/operator-authz";
+import type { AccessPermission } from "@/lib/types";
 
 const DISTRIBUTION_MODES: DistributionMode[] = [
   "shared_queue",
@@ -24,18 +31,14 @@ const DISTRIBUTION_MODES: DistributionMode[] = [
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-function withCors(res: NextResponse) {
-  res.headers.set("Access-Control-Allow-Origin", "*");
-  res.headers.set("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
-  res.headers.set("Access-Control-Allow-Headers", "Content-Type, X-App-Id, Authorization");
-  return res;
+export async function OPTIONS(req: Request) {
+  return corsPreflight(req);
 }
 
-export async function OPTIONS() {
-  return withCors(new NextResponse(null, { status: 204 }));
-}
-
-export async function GET() {
+export async function GET(req: Request) {
+  const withCors = (res: NextResponse) => applyCors(req, res);
+  const auth = await requireAuth(req);
+  if (!auth.ok) return auth.error;
   try {
     const [routing, sessions] = await Promise.all([getRoutingStore(), listSessions()]);
     const loadByAgent: Record<string, number> = {};
@@ -59,7 +62,28 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const withCors = (res: NextResponse) => applyCors(req, res);
+  const auth = await requireAuth(req);
+  if (!auth.ok) return auth.error;
   try {
+    const routingSnapshot = await getRoutingStore();
+    const op = buildOperatorContext(auth, routingSnapshot.agents);
+    if (!op.bypassed && !op.agent) {
+      return withCors(
+        NextResponse.json(
+          { error: "حساب شما به کارشناس پشتیبانی متصل نیست" },
+          { status: 403 },
+        ),
+      );
+    }
+
+    const need = (permission: AccessPermission) => {
+      if (hasPermission(op, permission)) return null;
+      return withCors(
+        NextResponse.json({ error: `مجوز ${permission} ندارید` }, { status: 403 }),
+      );
+    };
+
     const body = (await req.json()) as {
       action:
         | "setMode"
@@ -107,6 +131,8 @@ export async function POST(req: Request) {
     };
 
     if (body.action === "setMode") {
+      const denied = need("manageSettings");
+      if (denied) return denied;
       const mode = normalizeDistributionMode(body.distributionMode);
       if (
         !body.distributionMode ||
@@ -121,6 +147,8 @@ export async function POST(req: Request) {
     }
 
     if (body.action === "setMaxOpenChats") {
+      const denied = need("manageSettings");
+      if (denied) return denied;
       if (typeof body.maxOpenChatsPerAgent !== "number") {
         return withCors(
           NextResponse.json({ error: "تعداد گفتگو نامعتبر است" }, { status: 400 }),
@@ -133,6 +161,8 @@ export async function POST(req: Request) {
     }
 
     if (body.action === "setBusinessHours") {
+      const denied = need("manageSettings");
+      if (denied) return denied;
       if (!body.businessHours) {
         return withCors(NextResponse.json({ error: "ساعت پاسخگویی لازم است" }, { status: 400 }));
       }
@@ -141,6 +171,8 @@ export async function POST(req: Request) {
     }
 
     if (body.action === "upsertDepartment") {
+      const denied = need("manageDepartment");
+      if (denied) return denied;
       if (!body.department?.name?.trim()) {
         return withCors(NextResponse.json({ error: "نام اداره لازم است" }, { status: 400 }));
       }
@@ -149,6 +181,8 @@ export async function POST(req: Request) {
     }
 
     if (body.action === "upsertTeam") {
+      const denied = need("manageTeam");
+      if (denied) return denied;
       if (!body.team?.name?.trim() || !body.team.departmentId) {
         return withCors(NextResponse.json({ error: "نام تیم و اداره لازم است" }, { status: 400 }));
       }
@@ -157,6 +191,8 @@ export async function POST(req: Request) {
     }
 
     if (body.action === "upsertAgent") {
+      const denied = need("manageTeam");
+      if (denied) return denied;
       if (!body.agent?.name?.trim() || !body.agent.departmentId || !body.agent.teamId) {
         return withCors(
           NextResponse.json({ error: "نام کارشناس، اداره و تیم لازم است" }, { status: 400 }),
@@ -170,11 +206,18 @@ export async function POST(req: Request) {
       if (!body.agentId || typeof body.online !== "boolean") {
         return withCors(NextResponse.json({ error: "پارامتر ناقص است" }, { status: 400 }));
       }
+      const selfToggle = op.agent?.id === body.agentId;
+      if (!selfToggle) {
+        const denied = need("manageTeam");
+        if (denied) return denied;
+      }
       const store = await setAgentOnline(body.agentId, body.online);
       return withCors(NextResponse.json(store));
     }
 
     if (body.action === "setAgentDeleted") {
+      const denied = need("manageTeam");
+      if (denied) return denied;
       if (!body.agentId || typeof body.deleted !== "boolean") {
         return withCors(NextResponse.json({ error: "پارامتر ناقص است" }, { status: 400 }));
       }

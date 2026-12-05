@@ -109,6 +109,7 @@ const DEFAULT_STORE: RoutingStore = {
       name: "سارا محمدی",
       departmentId: "dept-it",
       teamId: "team-it-l1",
+      email: "sara.mohammadi@behzisti.local",
       online: true,
       role: "supervisor",
     }),
@@ -117,6 +118,8 @@ const DEFAULT_STORE: RoutingStore = {
       name: "رضا کریمی",
       departmentId: "dept-it",
       teamId: "team-it-l2",
+      /** Linked to Mock SSO user key `agent` */
+      email: "mock.agent@behzisti.local",
       online: true,
       role: "agent",
     }),
@@ -125,6 +128,7 @@ const DEFAULT_STORE: RoutingStore = {
       name: "ندا احمدی",
       departmentId: "dept-social",
       teamId: "team-social-pension",
+      email: "neda.ahmadi@behzisti.local",
       online: true,
       role: "agent",
     }),
@@ -133,6 +137,7 @@ const DEFAULT_STORE: RoutingStore = {
       name: "امیر حسینی",
       departmentId: "dept-social",
       teamId: "team-social-case",
+      email: "amir.hosseini@behzisti.local",
       online: false,
       role: "viewer",
     }),
@@ -141,6 +146,7 @@ const DEFAULT_STORE: RoutingStore = {
       name: "لیلا رضایی",
       departmentId: "dept-legal",
       teamId: "team-legal-circular",
+      email: "leila.rezaei@behzisti.local",
       online: true,
       role: "supervisor",
     }),
@@ -149,10 +155,21 @@ const DEFAULT_STORE: RoutingStore = {
       name: "امید نوری",
       departmentId: "dept-legal",
       teamId: "team-legal-law",
+      /** Linked to Mock SSO user key `manager` */
+      email: "mock.manager@behzisti.local",
       online: true,
       role: "admin",
     }),
   ],
+};
+
+const SEED_AGENT_EMAILS: Record<string, string> = {
+  "agent-reza": "mock.agent@behzisti.local",
+  "agent-omid": "mock.manager@behzisti.local",
+  "agent-sara": "sara.mohammadi@behzisti.local",
+  "agent-neda": "neda.ahmadi@behzisti.local",
+  "agent-amir": "amir.hosseini@behzisti.local",
+  "agent-leila": "leila.rezaei@behzisti.local",
 };
 
 function normalizeStore(parsed: Partial<RoutingStore>): RoutingStore {
@@ -176,7 +193,12 @@ function normalizeStore(parsed: Partial<RoutingStore>): RoutingStore {
     },
     departments,
     teams,
-    agents: agentsSource.map((agent) => withRole(agent)),
+    agents: agentsSource.map((agent) =>
+      withRole({
+        ...agent,
+        email: agent.email || SEED_AGENT_EMAILS[agent.id],
+      }),
+    ),
   };
 }
 

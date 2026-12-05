@@ -5,6 +5,7 @@ import {
   applyLifecycleOverrides,
   defaultGovernance,
 } from "./knowledge-lifecycle";
+import { loadUploadedDocs } from "./knowledge-uploads";
 import type { KnowledgeDoc, KnowledgeLifecycleStatus } from "./types";
 
 const ROOT = path.join(process.cwd(), "data", "knowledge");
@@ -154,6 +155,7 @@ export async function loadKnowledge(): Promise<KnowledgeDoc[]> {
       meta: { source: item.source ?? "" },
     })),
     ...(await loadEnabledDatabaseDocs()),
+    ...(await loadUploadedDocs()),
   ];
 
   const withOverrides = await applyLifecycleOverrides(docs);

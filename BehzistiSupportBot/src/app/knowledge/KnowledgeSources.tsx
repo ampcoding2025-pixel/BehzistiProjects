@@ -14,6 +14,7 @@ import { Skills } from "./Skills";
 import { AiSettings } from "./AiSettings";
 import { DatabaseSources } from "./DatabaseSources";
 import { Departments } from "./Departments";
+import { Governance } from "./Governance";
 import "./knowledge.css";
 import "./launch-guide.css";
 import "./overview.css";
@@ -51,6 +52,7 @@ type NavId =
   | "profile"
   | "skills"
   | "knowledge"
+  | "governance"
   | "departments"
   | "playground"
   | "how-it-works"
@@ -63,6 +65,7 @@ const NAV_IDS: NavId[] = [
   "profile",
   "skills",
   "knowledge",
+  "governance",
   "departments",
   "playground",
   "how-it-works",
@@ -152,11 +155,15 @@ export function KnowledgeSources() {
         { id: "profile" as const, label: t.nav.profile },
         { id: "skills" as const, label: t.nav.skills },
         { id: "knowledge" as const, label: t.nav.knowledge, badge: "!" },
+        {
+          id: "governance" as const,
+          label: dir === "rtl" ? "حاکمیت دانش" : "Knowledge governance",
+        },
         { id: "departments" as const, label: t.nav.departments },
         { id: "playground" as const, label: t.nav.playground },
         { id: "how-it-works" as const, label: t.nav.howItWorks },
       ] satisfies Array<{ id: NavId; label: string; badge?: string }>,
-    [t],
+    [t, dir],
   );
 
   const filters = useMemo(
@@ -496,6 +503,8 @@ export function KnowledgeSources() {
                   <Profile />
                 ) : activeNav === "skills" ? (
                   <Skills />
+                ) : activeNav === "governance" ? (
+                  <Governance />
                 ) : activeNav === "departments" ? (
                   <Departments />
                 ) : activeNav === "playground" ? (
@@ -1188,8 +1197,25 @@ function NavIcon({ id }: { id: NavId }) {
     );
   }
 
+  if (id === "governance") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d="M12 3L4 7V12C4 16.5 7.5 20.5 12 21C16.5 20.5 20 16.5 20 12V7L12 3Z"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+
   const d: Record<
-    Exclude<NavId, "copilot" | "playground" | "how-it-works" | "settings" | "departments">,
+    Exclude<
+      NavId,
+      "copilot" | "playground" | "how-it-works" | "settings" | "departments" | "governance"
+    >,
     string
   > = {
     "launch-guide":
@@ -1211,7 +1237,12 @@ function NavIcon({ id }: { id: NavId }) {
           d[
             id as Exclude<
               NavId,
-              "copilot" | "playground" | "how-it-works" | "settings" | "departments"
+              | "copilot"
+              | "playground"
+              | "how-it-works"
+              | "settings"
+              | "departments"
+              | "governance"
             >
           ] || d.overview
         }

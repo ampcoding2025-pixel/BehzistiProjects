@@ -44,7 +44,7 @@ SSO_BASE_URL=https://my.behzisti.gov.ir/sso-api
 SSO_CLIENT_ID=3035031206
 SSO_CLIENT_SECRET=***
 SSO_REDIRECT_URI=https://chat.behzisti.ir/VerifySSO
-SSO_POST_LOGIN_PATH=/
+SSO_POST_LOGIN_PATH=/overview
 SSO_SESSION_SECRET=long-random-string
 SSO_SCOPE=openid profile
 SSO_MOCK=false
@@ -79,9 +79,13 @@ Do **not** register `http://10.0.28.31:3030/VerifySSO` as the primary redirect_u
 
 - `GET /LoginSSO` — start SSO (public)
 - `GET /VerifySSO` — callback
-- `GET /login` — UI with SSO button + registration link hints
+- `GET /login` — branded gate (**دستیار هوش مدیریتی**); only **ورود** → IdP
+- App pages require a signed SSO session (`middleware.ts`); anonymous users are redirected to `/login`
 - `GET /api/auth/me` — current user + config status
-- `GET|POST /api/auth/logout` — local logout; `?federated=1` also hits SSO logout
+- `GET|POST /api/auth/logout` — clears app session, redirects browser to **`/login`**
+  - IdP logout runs in a hidden iframe on `/login?sso_logout=1` (IdP does not honor `returnUrl`)
+  - Pass `?federated=0` to skip the IdP iframe hint
+  - Login CTA uses `/LoginSSO?prompt=login` to force the IdP sign-in UI
 
 ## Mock mode (until ClientId/Secret arrive)
 

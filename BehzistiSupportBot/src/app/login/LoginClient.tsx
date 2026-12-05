@@ -1,70 +1,74 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useEffect } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 
-type MeResponse = {
-  authenticated: boolean;
-  user: {
-    displayName: string;
-  } | null;
-  sso: {
-    mock: boolean;
-    configured: boolean;
-  };
+type Props = {
+  /** Absolute IdP logout URL for silent session end (optional). */
+  idpLogoutUrl?: string | null;
 };
 
-export function LoginClient() {
+export function LoginClient({ idpLogoutUrl }: Props) {
   const params = useSearchParams();
+  const router = useRouter();
   const error = params.get("error");
-  const [me, setMe] = useState<MeResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const ssoLogout = params.get("sso_logout") === "1";
 
   useEffect(() => {
-    fetch("/api/auth/me")
-      .then((r) => r.json())
-      .then((data: MeResponse) => setMe(data))
-      .catch(() => setMe(null))
-      .finally(() => setLoading(false));
-  }, []);
+    if (!ssoLogout) return;
+
+    // Org IdP does not redirect back via returnUrl — end IdP session quietly here.
+    let iframe: HTMLIFrameElement | null = null;
+    let timer = 0;
+    if (idpLogoutUrl) {
+      iframe = document.createElement("iframe");
+      iframe.src = idpLogoutUrl;
+      iframe.title = "sso-logout";
+      iframe.setAttribute("aria-hidden", "true");
+      iframe.style.cssText =
+        "position:absolute;width:0;height:0;border:0;visibility:hidden;pointer-events:none";
+      document.body.appendChild(iframe);
+      timer = window.setTimeout(() => {
+        iframe?.remove();
+        iframe = null;
+      }, 4000);
+    }
+
+    router.replace("/login", { scroll: false });
+
+    return () => {
+      if (timer) window.clearTimeout(timer);
+      iframe?.remove();
+    };
+  }, [ssoLogout, idpLogoutUrl, router]);
 
   return (
-    <main className="sso-login">
-      <div className="sso-login__card">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/behzisti-logo.png" alt="سازمان بهزیستی" className="sso-login__logo" />
-        <h1>ورود سازمانی</h1>
+    <main className="mg-login" dir="rtl">
+      <div className="mg-login__shell">
+        <section className="mg-login__card" aria-labelledby="mg-login-title">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/behzisti-logo.png"
+            alt="سازمان بهزیستی کشور"
+            className="mg-login__logo"
+          />
 
-        {error ? (
-          <div className="sso-login__error" role="alert">
-            {error}
-          </div>
-        ) : null}
+          <p className="mg-login__org">سازمان بهزیستی کشور</p>
+          <h1 id="mg-login-title" className="mg-login__title">
+            دستیار هوش مدیریتی
+          </h1>
+          <p className="mg-login__hint">ورود با حساب سازمانی</p>
 
-        {loading ? <p>…</p> : null}
+          {error ? (
+            <div className="mg-login__error" role="alert">
+              {error}
+            </div>
+          ) : null}
 
-        {!loading && me?.authenticated && me.user ? (
-          <div className="sso-login__actions">
-            <p>
-              <strong>{me.user.displayName}</strong>
-            </p>
-            <Link className="sso-login__btn" href="/">
-              ادامه
-            </Link>
-            <a className="sso-login__btn sso-login__btn--ghost" href="/api/auth/logout">
-              خروج
-            </a>
-          </div>
-        ) : null}
-
-        {!loading && !me?.authenticated ? (
-          <div className="sso-login__actions">
-            <a className="sso-login__btn" href="/LoginSSO">
-              ورود
-            </a>
-          </div>
-        ) : null}
+          <a className="mg-login__btn" href="/LoginSSO?prompt=login">
+            ورود
+          </a>
+        </section>
       </div>
     </main>
   );

@@ -32,6 +32,12 @@ export async function GET(req: Request) {
   }
 
   const state = newOAuthState();
+  const url = new URL(req.url);
+  const promptRaw = (url.searchParams.get("prompt") || "").trim().toLowerCase();
+  const prompt =
+    promptRaw === "login" || promptRaw === "none" || promptRaw === "consent"
+      ? (promptRaw as "login" | "none" | "consent")
+      : undefined;
 
   // Relative Location for mock — avoids 0.0.0.0 from Next's bind address.
   if (cfg.mock) {
@@ -46,7 +52,7 @@ export async function GET(req: Request) {
     });
   }
 
-  const res = NextResponse.redirect(buildAuthorizeUrl(state), 302);
+  const res = NextResponse.redirect(buildAuthorizeUrl(state, prompt ? { prompt } : undefined), 302);
   res.headers.append("Set-Cookie", buildStateCookie(state));
   res.headers.set("Cache-Control", "no-store");
   return res;

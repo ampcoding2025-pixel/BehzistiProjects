@@ -3,9 +3,9 @@ import { LocaleProvider } from "@/lib/i18n/locale";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "سامانه هوشمند پاسخگویی و پشتیبانی سازمانی | سازمان بهزیستی کشور",
+  title: "دستیار هوش مدیریتی | سازمان بهزیستی کشور",
   description:
-    "سامانه هوشمند پاسخگویی و پشتیبانی سازمانی بر اساس دانش سازمانی، بخشنامه‌ها، قوانین و پاسخ‌های گذشته با ارجاع به کارشناس زنده",
+    "دستیار هوش مدیریتی سازمان بهزیستی کشور — دانش سازمانی، بخشنامه‌ها، قوانین و پشتیبانی تصمیم با احراز هویت سازمانی",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

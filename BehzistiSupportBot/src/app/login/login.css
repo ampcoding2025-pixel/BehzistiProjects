@@ -1,0 +1,124 @@
+/* Login gate — same tokens / frame language as kn-app (agent workspace) */
+
+.mg-login {
+  --radius-2: 6px;
+  --radius-4: 16px;
+  --spacing-4: 16px;
+  --spacing-6: 24px;
+  --spacing-8: 32px;
+  --appframe-main-background: #ededed;
+  --surface-primary-default: #fff;
+  --content-basic-primary: #131317;
+  --content-basic-secondary: #62626d;
+  --border-basic-tertiary: #13131712;
+  --action-primary-default: #1b1b20;
+  --action-primary-hover: #43434b;
+  --brand-accent: #00bad1;
+  --shadow-float: 0 2px 6px 0 #13131733;
+  --shadow-pop-over: 0 6px 20px 0 #1313174d;
+
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: var(--spacing-6);
+  background: var(--appframe-main-background);
+  font-family: var(--font);
+  color: var(--content-basic-primary);
+}
+
+.mg-login__shell {
+  width: min(420px, 100%);
+}
+
+.mg-login__card {
+  background: var(--surface-primary-default);
+  border: 1px solid var(--border-basic-tertiary);
+  border-radius: var(--radius-4);
+  box-shadow: var(--shadow-pop-over);
+  padding: 40px 32px 32px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.mg-login__logo {
+  width: 72px;
+  height: auto;
+  margin-bottom: 18px;
+}
+
+.mg-login__org {
+  margin: 0 0 8px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--content-basic-secondary);
+  letter-spacing: 0.01em;
+}
+
+.mg-login__title {
+  margin: 0;
+  font-size: clamp(1.45rem, 3.5vw, 1.75rem);
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--content-basic-primary);
+}
+
+.mg-login__hint {
+  margin: 10px 0 0;
+  font-size: 0.875rem;
+  color: var(--content-basic-secondary);
+}
+
+.mg-login__error {
+  width: 100%;
+  margin-top: var(--spacing-4);
+  padding: 10px 12px;
+  border-radius: var(--radius-2);
+  background: #fff0ef;
+  border: 1px solid #f0c2be;
+  color: #8a2f2a;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  text-align: right;
+}
+
+.mg-login__btn {
+  margin-top: var(--spacing-8);
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 12px 16px;
+  border-radius: var(--radius-2);
+  background: var(--action-primary-default);
+  color: #fff;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  text-decoration: none;
+  border: 0;
+  box-shadow: var(--shadow-float);
+  transition: background 0.15s ease-out;
+}
+
+.mg-login__btn:hover {
+  background: var(--action-primary-hover);
+  color: #fff;
+}
+
+.mg-login__btn:focus-visible {
+  outline: 2px solid var(--brand-accent);
+  outline-offset: 2px;
+}
+
+body:has(.mg-login) {
+  overflow: hidden;
+  background: var(--appframe-main-background, #ededed);
+}
+
+body:has(.mg-login) .topbar {
+  display: none !important;
+}

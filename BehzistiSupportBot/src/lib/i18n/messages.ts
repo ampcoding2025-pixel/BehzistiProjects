@@ -15,6 +15,9 @@ export type Messages = {
     copilot: string;
     settings: string;
     aiAgent: string;
+    login: string;
+    logout: string;
+    signedInAs: string;
   };
   howItWorks: {
     title: string;
@@ -363,7 +366,10 @@ export const messages: Record<Locale, Messages> = {
       howItWorks: "How it works",
       copilot: "Copilot",
       settings: "Settings",
-      aiAgent: "Behzisti Smart Assistant",
+      aiAgent: "Management AI Assistant",
+      login: "Log in",
+      logout: "Log out",
+      signedInAs: "Signed in as",
     },
     howItWorks: {
       title: "How the agentic AI works",
@@ -742,7 +748,10 @@ export const messages: Record<Locale, Messages> = {
       howItWorks: "چگونه کار می‌کند",
       copilot: "دستیار کارشناس",
       settings: "تنظیمات",
-      aiAgent: "دستیار هوشمند بهزیستی",
+      aiAgent: "دستیار هوش مدیریتی",
+      login: "ورود",
+      logout: "خروج",
+      signedInAs: "وارد شده به عنوان",
     },
     howItWorks: {
       title: "چگونه هوش مصنوعی عامل‌محور کار می‌کند",

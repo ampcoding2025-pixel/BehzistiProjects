@@ -2,7 +2,10 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { getSsoConfig } from "./config";
 import type { SsoTokenResponse, SsoUserInfo } from "./types";
 
-export function buildAuthorizeUrl(state: string): string {
+export function buildAuthorizeUrl(
+  state: string,
+  opts?: { prompt?: "login" | "none" | "consent" },
+): string {
   const cfg = getSsoConfig();
   const url = new URL(`${cfg.ssoBaseUrl}/connect/authorize`);
   url.searchParams.set("response_type", "code");
@@ -10,6 +13,8 @@ export function buildAuthorizeUrl(state: string): string {
   url.searchParams.set("client_id", cfg.clientId);
   url.searchParams.set("state", state);
   url.searchParams.set("redirect_uri", cfg.redirectUri);
+  // Force the IdP login form (avoid silent SSO after local logout).
+  if (opts?.prompt) url.searchParams.set("prompt", opts.prompt);
   return url.toString();
 }
 
@@ -82,5 +87,6 @@ export async function fetchUserInfo(accessToken: string): Promise<SsoUserInfo> {
 
 export function ssoLogoutUrl(): string {
   const cfg = getSsoConfig();
+  // Do not append returnUrl — org IdP leaves the browser on /account/logout when it is set.
   return `${cfg.ssoBaseUrl}/account/logout`;
 }

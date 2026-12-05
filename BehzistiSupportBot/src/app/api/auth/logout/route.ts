@@ -37,14 +37,20 @@ async function clearSessionFromRequest(req: Request, federated: boolean) {
   }).catch(() => undefined);
 }
 
+/**
+ * Always send the browser back to our login page.
+ * IdP logout (when requested) is returned for the client to finish in the background —
+ * the org IdP does not reliably honor returnUrl redirects.
+ */
 export async function POST(req: Request) {
   const cfg = getSsoConfig();
   const body = (await req.json().catch(() => ({}))) as { federated?: boolean };
-  await clearSessionFromRequest(req, Boolean(body.federated));
+  const federated = body.federated !== false;
+  await clearSessionFromRequest(req, federated);
 
   const res = NextResponse.json({
     ok: true,
-    federatedLogoutUrl: body.federated && cfg.enabled ? ssoLogoutUrl() : null,
+    federatedLogoutUrl: federated && cfg.enabled && !cfg.mock ? ssoLogoutUrl() : null,
   });
   res.headers.append("Set-Cookie", clearAuthCookie());
   return res;
@@ -52,20 +58,15 @@ export async function POST(req: Request) {
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
-  const federated = url.searchParams.get("federated") === "1";
-  const cfg = getSsoConfig();
+  // federated=0 skips IdP background logout hint on the login page.
+  const federated = url.searchParams.get("federated") !== "0";
   await clearSessionFromRequest(req, federated);
 
-  if (federated && cfg.enabled && !cfg.mock) {
-    const res = NextResponse.redirect(ssoLogoutUrl(), 302);
-    res.headers.append("Set-Cookie", clearAuthCookie());
-    return res;
-  }
-
+  const dest = federated ? "/login?sso_logout=1" : "/login";
   return new NextResponse(null, {
     status: 302,
     headers: {
-      Location: "/login",
+      Location: dest,
       "Set-Cookie": clearAuthCookie(),
       "Cache-Control": "no-store",
     },

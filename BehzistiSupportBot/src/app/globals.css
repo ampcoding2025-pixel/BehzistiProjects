@@ -122,6 +122,38 @@ textarea {
   border-color: #b7dce2;
 }
 
+.nav-user {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--brand-deep);
+  font-weight: 700;
+  font-size: 0.88rem;
+  padding: 0.45rem 0.5rem;
+  align-self: center;
+}
+
+.nav-account {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.nav-account__icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--brand-deep);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 .main {
   width: min(980px, 100%);
   margin: 0 auto;

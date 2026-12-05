@@ -14,8 +14,8 @@ export default function AgentLayout({
         apiBaseUrl=""
         appId="behzisti-portal"
         logoSrc="/behzisti-logo.png"
-        title="سامانه هوشمند پاسخگویی و پشتیبانی سازمانی"
-        subtitle="دانش سازمانی · بخشنامه · قانون · FAQ دیده‌بان"
+        title="دستیار هوش مدیریتی"
+        subtitle="سازمان بهزیستی کشور"
         position="bottom-right"
         primaryColor="#00BAD1"
       />

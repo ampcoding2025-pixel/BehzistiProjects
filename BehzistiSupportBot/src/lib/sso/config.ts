@@ -50,7 +50,7 @@ export function getSsoConfig(): SsoConfig {
   const redirectUri =
     process.env.SSO_REDIRECT_URI?.trim() ||
     (publicOrigin ? `${publicOrigin}/VerifySSO` : "");
-  const postLoginPath = process.env.SSO_POST_LOGIN_PATH?.trim() || "/";
+  const postLoginPath = process.env.SSO_POST_LOGIN_PATH?.trim() || "/overview";
   const sessionSecret =
     process.env.SSO_SESSION_SECRET?.trim() ||
     clientSecret ||

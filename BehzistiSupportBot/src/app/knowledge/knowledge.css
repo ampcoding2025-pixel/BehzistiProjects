@@ -199,6 +199,149 @@ html.locale-fa:has(.kn-app) {
   display: none;
 }
 
+/* Shared agent top bar (brand + account) */
+.kn-topbar {
+  flex-shrink: 0;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  background: #fff;
+  border-bottom: 1px solid var(--border-basic-tertiary);
+  z-index: 20;
+}
+
+.kn-topbar__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  text-decoration: none;
+  color: inherit;
+}
+
+.kn-topbar__logo {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.kn-topbar__titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.kn-topbar__app {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--content-basic-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kn-topbar__org {
+  font-size: 0.75rem;
+  color: var(--content-basic-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kn-topbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kn-topbar__user {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.kn-topbar__account {
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border-basic-tertiary);
+  border-radius: 999px;
+  background: var(--surface-secondary-default);
+  color: var(--content-basic-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.kn-topbar__account-icon {
+  font-size: 0.75rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.kn-topbar__user-name {
+  max-width: 180px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--content-basic-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kn-topbar__logout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: var(--radius-2);
+  border: 1px solid var(--border-basic-tertiary);
+  background: #fff;
+  color: var(--content-basic-primary);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  text-decoration: none;
+  flex-shrink: 0;
+}
+
+.kn-topbar__logout:hover {
+  background: var(--surface-secondary-hover);
+}
+
+.kn-topbar__login {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-2);
+  background: var(--action-primary-default);
+  color: #fff;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+@media (max-width: 640px) {
+  .kn-topbar__org {
+    display: none;
+  }
+
+  .kn-topbar__user-name {
+    max-width: 96px;
+  }
+}
+
 .kn-page-content {
   flex: 1;
   display: flex;
@@ -394,6 +537,66 @@ html.locale-fa:has(.kn-app) {
   flex: 1;
   height: 1px;
   background: var(--border-basic-tertiary);
+}
+
+.kn-side-nav__auth {
+  margin-top: auto;
+  padding: 12px 10px 8px;
+  border-top: 1px solid var(--border-basic-tertiary);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kn-side-nav__auth-user {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 0.75rem;
+  color: var(--content-basic-secondary);
+}
+
+.kn-side-nav__auth-user strong {
+  font-size: 0.8125rem;
+  color: var(--content-basic-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kn-side-nav__auth-label {
+  opacity: 0.85;
+}
+
+.kn-side-nav__auth-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  border: 1px solid var(--border-basic-tertiary);
+  border-radius: var(--radius-2);
+  padding: 8px 10px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--content-basic-primary);
+  background: var(--surface-secondary-default, #fff);
+}
+
+.kn-side-nav__auth-btn:hover {
+  background: var(--surface-secondary-hover, #f3f6f8);
+}
+
+.kn-side-nav__auth-btn--primary {
+  background: #00bad1;
+  border-color: #00bad1;
+  color: #fff;
+}
+
+.kn-side-nav__auth-btn--primary:hover {
+  filter: brightness(0.96);
+  background: #00bad1;
+  color: #fff;
 }
 
 .kn-side-nav__back {

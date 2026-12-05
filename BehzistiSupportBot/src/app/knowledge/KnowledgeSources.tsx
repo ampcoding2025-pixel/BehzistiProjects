@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocale } from "@/lib/i18n/locale";
+import { AgentTopBar } from "@/components/AgentTopBar";
 import { Copilot } from "./Copilot";
 import { LaunchGuide } from "./LaunchGuide";
 import { Overview } from "./Overview";
@@ -82,8 +83,8 @@ function mapSourceType(source: "faq" | "circular" | "law"): Exclude<SourceType, 
 }
 
 function navFromPath(pathname: string | null): NavId {
-  const segment = (pathname ?? "/").replace(/^\//, "").split("/")[0] || "knowledge";
-  return (NAV_IDS.includes(segment as NavId) ? segment : "knowledge") as NavId;
+  const segment = (pathname ?? "/").replace(/^\//, "").split("/")[0] || "overview";
+  return (NAV_IDS.includes(segment as NavId) ? segment : "overview") as NavId;
 }
 
 const PAGE_SIZE = 10;
@@ -150,8 +151,8 @@ export function KnowledgeSources() {
   const sideNav = useMemo(
     () =>
       [
-        { id: "launch-guide" as const, label: t.nav.launchGuide },
         { id: "overview" as const, label: t.nav.overview },
+        { id: "launch-guide" as const, label: t.nav.launchGuide },
         { id: "profile" as const, label: t.nav.profile },
         { id: "skills" as const, label: t.nav.skills },
         { id: "knowledge" as const, label: t.nav.knowledge, badge: "!" },
@@ -350,7 +351,13 @@ export function KnowledgeSources() {
             <audio preload="auto" id="sound-new_visitor" />
           </div>
 
-          <div className="kn-nav-bar-wrapper" aria-hidden="true" />
+          <AgentTopBar
+            appName={t.nav.aiAgent}
+            orgLabel={dir === "rtl" ? "سازمان بهزیستی کشور" : "State Welfare Organization"}
+            logoutLabel={t.nav.logout}
+            loginLabel={t.nav.login}
+            accountLabel={dir === "rtl" ? "حساب کاربری" : "Account"}
+          />
 
           <div className="kn-page-content">
             <div className="kn-agent-detail-layout">
@@ -457,6 +464,7 @@ export function KnowledgeSources() {
                       </span>
                     </Link>
                   </div>
+
                 </div>
               </aside>
 

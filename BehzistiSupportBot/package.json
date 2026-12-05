@@ -6,11 +6,15 @@
     "dev": "next dev -H 0.0.0.0 -p 3030",
     "build": "next build",
     "start": "next start -H 0.0.0.0 -p 3030",
-    "lint": "next lint"
+    "lint": "next lint",
+    "backup": "node scripts/backup-runtime.mjs",
+    "eval:rag": "node scripts/eval-rag.mjs",
+    "eval:providers": "node scripts/eval-providers.mjs"
   },
   "dependencies": {
     "@microsoft/copilot-sdk": "^2.0.1",
     "@microsoft/copilot-sdk-win32-x64": "^2.0.1",
+    "jose": "^6.2.19",
     "next": "15.1.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

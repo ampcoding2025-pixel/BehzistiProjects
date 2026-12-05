@@ -1,0 +1,7 @@
+{
+  "provider": "lexical",
+  "model": "buildAnswer",
+  "recordedAt": "2026-12-05T08:54:17.595Z",
+  "basis": "golden-set passRate",
+  "passRate": 1
+}

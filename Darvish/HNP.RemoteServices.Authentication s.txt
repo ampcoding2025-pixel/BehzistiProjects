@@ -1,0 +1,47 @@
+HNP.RemoteServices.Authentication soservice =
+    new HNP.RemoteServices.Authentication();
+
+var login = soservice.LoginV2("Behzisti", "bEhs@zman");
+
+var ticketId = login;
+
+HNP.RemoteServices.Service service =
+    new HNP.RemoteServices.Service();
+
+service.AuthenticationHeaderValue =
+    new HNP.RemoteServices.AuthenticationHeader
+    {
+        TicketID = ticketId
+    };
+
+double accountNo ;
+long nationalId ;
+	
+if(context.Row.Isghayem is true)
+{
+	accountNo=double.Parse(context.Row.refahAccount1);
+	nationalId = long.Parse(context.Row.nid1);
+}
+else{
+accountNo=double.Parse(context.Row.refahAccount);
+nationalId=long.Parse(context.Row.nid);
+}
+if(context.Row.IsAlive ==false || context.Row.IsAlive1==false )
+{
+		context.ShowInformation("مددجو یا قیم در قید حیات نمی باشد");
+}
+var result =  service.GetRealCustomerInfo(accountNo,nationalId);
+if(result.CustomerFamily !=null)
+{
+		context.ShowInformation("کد ملی و شماره حساب باهم تطابق دارد");
+	
+	{
+		if (context.Context is HNP.SystemGenerator.Runtime.BPM.IBpmExecutionContext bpmContext)
+		{ bpmContext.GoToNextStep();
+		}
+}
+}
+else{
+			context.ShowInformation("کد ملی و شماره حساب باهم تطابق ندارد");
+
+}

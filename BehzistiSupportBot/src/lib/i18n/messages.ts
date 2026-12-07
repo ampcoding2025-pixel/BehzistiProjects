@@ -178,6 +178,7 @@ export type Messages = {
       endpointHint: string;
       host: string;
       connected: string;
+      cachedOffline: string;
       disconnected: string;
       enabled: string;
       disabled: string;
@@ -357,16 +358,16 @@ export const messages: Record<Locale, Messages> = {
   en: {
     nav: {
       launchGuide: "Launch guide",
-      overview: "Overview",
+      overview: "My workspace",
       profile: "Profile",
       skills: "Skills",
       knowledge: "Knowledge",
-      departments: "Team",
+      departments: "Experts & domains",
       playground: "Playground",
-      howItWorks: "How it works",
+      howItWorks: "User guide",
       copilot: "Copilot",
       settings: "Settings",
-      aiAgent: "Management AI Assistant",
+      aiAgent: "Organizational AI assistant",
       login: "Log in",
       logout: "Log out",
       signedInAs: "Signed in as",
@@ -542,15 +543,17 @@ export const messages: Record<Locale, Messages> = {
       databaseSources: {
         title: "Database connections",
         description:
-          "Connect a read-only AiTicket API. When enabled, all available redacted Dideban answer cases are synced locally for chat retrieval.",
+          "Didban knowledge for chat. Toggle on/off anytime from the local index; Sync refreshes from AiTicket when it is reachable (optional).",
         addConnection: "Add database connection",
         empty: "No database connections have been added.",
         loading: "Loading database connections…",
         name: "Connection name",
         endpoint: "AiTicket API address",
-        endpointHint: "Set by DIDBAN_KNOWLEDGE_API on the app server (example: http://localhost:5088).",
+        endpointHint:
+          "Optional live sync target (DIDBAN_KNOWLEDGE_API). Chat works from the local Didban index without that API running.",
         host: "Host / IP",
-        connected: "Connected",
+        connected: "Connected (live)",
+        cachedOffline: "Ready (local)",
         disconnected: "Disconnected",
         enabled: "Using in chat",
         disabled: "Not used in chat",
@@ -739,16 +742,16 @@ export const messages: Record<Locale, Messages> = {
   fa: {
     nav: {
       launchGuide: "راهنمای راه‌اندازی",
-      overview: "نمای کلی",
+      overview: "فضای کاری من",
       profile: "پروفایل",
       skills: "مهارت‌ها",
       knowledge: "منابع دانش",
-      departments: "تیم",
+      departments: "مدیریت کارشناسان و حوزه‌ها",
       playground: "آزمون کیفیت پاسخ ها",
-      howItWorks: "چگونه کار می‌کند",
+      howItWorks: "راهنمای استفاده",
       copilot: "دستیار کارشناس",
       settings: "تنظیمات",
-      aiAgent: "دستیار هوش مدیریتی",
+      aiAgent: "دستیار هوش سازمانی",
       login: "ورود",
       logout: "خروج",
       signedInAs: "وارد شده به عنوان",
@@ -925,15 +928,17 @@ export const messages: Record<Locale, Messages> = {
       databaseSources: {
         title: "اتصال‌های پایگاه داده",
         description:
-          "اتصال فقط‌خواندنی به API سامانه AiTicket. با فعال‌سازی، همه پاسخ‌های تاریخیِ پالایش‌شده دیده‌بان برای بازیابی گفتگو به‌صورت محلی همگام می‌شوند.",
+          "دانش دیده‌بان برای گفتگو. هر زمان از نمایه محلی روشن/خاموش کنید؛ همگام‌سازی از AiTicket فقط وقتی سرویس در دسترس باشد (اختیاری).",
         addConnection: "افزودن اتصال پایگاه داده",
         empty: "هنوز اتصالی به پایگاه داده اضافه نشده است.",
         loading: "در حال بارگذاری اتصال‌های پایگاه داده…",
         name: "نام اتصال",
         endpoint: "نشانی API سامانه AiTicket",
-        endpointHint: "از متغیر DIDBAN_KNOWLEDGE_API روی سرور برنامه تنظیم می‌شود (نمونه: http://localhost:5088).",
+        endpointHint:
+          "هدف همگام‌سازی زنده اختیاری است (DIDBAN_KNOWLEDGE_API). گفتگو با نمایه محلی دیده‌بان حتی بدون اجرای آن API کار می‌کند.",
         host: "میزبان / IP",
-        connected: "متصل",
+        connected: "متصل (زنده)",
+        cachedOffline: "آماده (محلی)",
         disconnected: "قطع",
         enabled: "استفاده در گفتگو",
         disabled: "عدم استفاده در گفتگو",

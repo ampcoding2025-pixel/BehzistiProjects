@@ -14,6 +14,10 @@ import type {
 } from "./types";
 import { accessForRole, normalizeAccess, normalizeRole } from "./roles";
 import { listSessions } from "./store";
+import {
+  BEHZISTI_ORG_DEPT_ID,
+  buildBehzistiOrgDepartment,
+} from "./behzisti-org";
 
 const DEFAULT_BUSINESS_HOURS: BusinessHours = {
   enabled: false,
@@ -43,7 +47,7 @@ function withRole(
     email: agent.email?.trim() || undefined,
     deleted: Boolean(agent.deleted),
     role,
-    access: normalizeAccess(agent.access ?? accessForRole(role)),
+    access: normalizeAccess(agent.access, role),
   };
 }
 
@@ -79,29 +83,113 @@ const DEFAULT_STORE: RoutingStore = {
     businessHours: DEFAULT_BUSINESS_HOURS,
   },
   departments: [
+    buildBehzistiOrgDepartment(),
     {
       id: "dept-it",
       name: "پشتیبانی سامانه‌ها",
       description: "مشکلات فنی، ورود، دسترسی و سامانه‌های سازمانی",
+      memberIds: ["agent-sara", "agent-reza", "agent-hossein", "2360141422"],
     },
     {
       id: "dept-social",
       name: "امور مددجویی",
       description: "خدمات مددکاری، مستمری و پرونده‌های اجتماعی",
+      memberIds: ["agent-neda", "agent-amir"],
     },
     {
       id: "dept-legal",
       name: "حقوقی و بخشنامه‌ها",
       description: "قوانین، ضوابط و بخشنامه‌های سازمانی",
+      memberIds: ["2360141422", "agent-leila", "agent-parinaz", "agent-omid"],
+      orgTree: [
+        {
+          id: "legal-root",
+          parentId: null,
+          name: "مدیریت حقوقی",
+          title: "مدیر",
+          memberIds: ["2360141422"],
+          sortOrder: 0,
+        },
+        {
+          id: "legal-circular-unit",
+          parentId: "legal-root",
+          name: "واحد بخشنامه‌ها",
+          title: "سرپرست",
+          memberIds: ["agent-leila"],
+          sortOrder: 0,
+        },
+        {
+          id: "legal-circular-staff",
+          parentId: "legal-circular-unit",
+          name: "کارشناسان بخشنامه",
+          title: "کارشناس",
+          memberIds: ["agent-parinaz"],
+          sortOrder: 0,
+        },
+        {
+          id: "legal-law-unit",
+          parentId: "legal-root",
+          name: "واحد قوانین و ضوابط",
+          title: "سرپرست",
+          memberIds: ["agent-omid"],
+          sortOrder: 1,
+        },
+      ],
     },
   ],
   teams: [
-    { id: "team-it-l1", departmentId: "dept-it", name: "سطح یک سامانه‌ها" },
-    { id: "team-it-l2", departmentId: "dept-it", name: "سطح دو تخصصی" },
-    { id: "team-social-pension", departmentId: "dept-social", name: "مستمری و کمک‌هزینه" },
-    { id: "team-social-case", departmentId: "dept-social", name: "پرونده‌های مددکاری" },
-    { id: "team-legal-circular", departmentId: "dept-legal", name: "بخشنامه‌ها" },
-    { id: "team-legal-law", departmentId: "dept-legal", name: "قوانین و ضوابط" },
+    {
+      id: "team-it-l1",
+      departmentId: "dept-it",
+      name: "سطح یک سامانه‌ها",
+      adminIds: ["agent-sara"],
+      memberIds: ["agent-sara", "agent-hossein", "2360141422"],
+      linkedDepartmentIds: ["dept-legal"],
+    },
+    { id: "team-it-l2", departmentId: "dept-it", name: "سطح دو تخصصی", adminIds: ["agent-reza"], memberIds: ["agent-reza"] },
+    {
+      id: "team-social-pension",
+      departmentId: "dept-social",
+      name: "مستمری و کمک‌هزینه",
+      adminIds: ["agent-neda"],
+      memberIds: ["agent-neda"],
+    },
+    {
+      id: "team-social-case",
+      departmentId: "dept-social",
+      name: "پرونده‌های مددکاری",
+      adminIds: ["agent-amir"],
+      memberIds: ["agent-amir"],
+    },
+    {
+      id: "team-legal-circular",
+      departmentId: "dept-legal",
+      name: "بخشنامه‌ها",
+      adminIds: ["2360141422", "agent-leila"],
+      memberIds: ["2360141422", "agent-leila", "agent-parinaz"],
+    },
+    {
+      id: "team-legal-law",
+      departmentId: "dept-legal",
+      name: "قوانین و ضوابط",
+      adminIds: ["agent-omid"],
+      memberIds: ["agent-omid", "2360141422", "agent-leila"],
+    },
+    {
+      id: "team-cross-governance",
+      departmentId: "dept-legal",
+      name: "حاکمیت دانش بین‌اداره‌ای",
+      description: "اشتراک اسناد بین حقوقی و پشتیبانی سامانه‌ها",
+      adminIds: ["2360141422"],
+      memberIds: [
+        "2360141422",
+        "agent-leila",
+        "agent-parinaz",
+        "agent-sara",
+        "agent-hossein",
+      ],
+      linkedDepartmentIds: ["dept-it"],
+    },
   ],
   agents: [
     withRole({
@@ -160,6 +248,33 @@ const DEFAULT_STORE: RoutingStore = {
       online: true,
       role: "admin",
     }),
+    withRole({
+      id: "2360141422",
+      name: "مریم علی پور",
+      departmentId: "dept-legal",
+      teamId: "team-legal-circular",
+      email: "marialipoor2025@gmail.com",
+      online: true,
+      role: "admin",
+    }),
+    withRole({
+      id: "agent-parinaz",
+      name: "پریناز کاظمی",
+      departmentId: "dept-legal",
+      teamId: "team-legal-circular",
+      email: "parinaz.kazemi@behzisti.local",
+      online: true,
+      role: "agent",
+    }),
+    withRole({
+      id: "agent-hossein",
+      name: "حسین مرادی",
+      departmentId: "dept-it",
+      teamId: "team-it-l1",
+      email: "hossein.moradi@behzisti.local",
+      online: true,
+      role: "agent",
+    }),
   ],
 };
 
@@ -170,14 +285,85 @@ const SEED_AGENT_EMAILS: Record<string, string> = {
   "agent-neda": "neda.ahmadi@behzisti.local",
   "agent-amir": "amir.hosseini@behzisti.local",
   "agent-leila": "leila.rezaei@behzisti.local",
+  "2360141422": "marialipoor2025@gmail.com",
+  "agent-parinaz": "parinaz.kazemi@behzisti.local",
+  "agent-hossein": "hossein.moradi@behzisti.local",
 };
 
+function mergeSeedAgents(agents: LiveAgent[]): LiveAgent[] {
+  const byId = new Map(agents.map((a) => [a.id, a]));
+  for (const seed of DEFAULT_STORE.agents) {
+    const existing = byId.get(seed.id);
+    if (!existing) {
+      byId.set(seed.id, seed);
+      continue;
+    }
+    // Keep seeded platform admin elevated (e.g. 2360141422).
+    if (seed.role === "admin" && existing.role !== "admin") {
+      byId.set(seed.id, {
+        ...existing,
+        role: "admin",
+        access: accessForRole("admin"),
+        email: existing.email || seed.email,
+        name: existing.name || seed.name,
+      });
+    }
+  }
+  return Array.from(byId.values());
+}
+
+function mergeSeedTeams(teams: Team[]): Team[] {
+  const byId = new Map(teams.map((t) => [t.id, t]));
+  for (const seed of DEFAULT_STORE.teams) {
+    const existing = byId.get(seed.id);
+    if (!existing) {
+      byId.set(seed.id, seed);
+      continue;
+    }
+    byId.set(seed.id, {
+      ...seed,
+      ...existing,
+      adminIds: existing.adminIds?.length ? existing.adminIds : seed.adminIds,
+      memberIds: existing.memberIds?.length ? existing.memberIds : seed.memberIds,
+      linkedDepartmentIds: existing.linkedDepartmentIds?.length
+        ? existing.linkedDepartmentIds
+        : seed.linkedDepartmentIds,
+    });
+  }
+  return Array.from(byId.values());
+}
+
+function mergeSeedDepartments(departments: Department[]): Department[] {
+  const byId = new Map(departments.map((d) => [d.id, d]));
+  for (const seed of DEFAULT_STORE.departments) {
+    const existing = byId.get(seed.id);
+    if (!existing) {
+      byId.set(seed.id, seed);
+      continue;
+    }
+    byId.set(seed.id, {
+      ...seed,
+      ...existing,
+      memberIds: existing.memberIds?.length ? existing.memberIds : seed.memberIds,
+      orgTree: existing.orgTree?.length ? existing.orgTree : seed.orgTree,
+    });
+  }
+  // Always sync official Behzisti org hierarchy (preserve per-node memberIds)
+  const existingOrg = byId.get(BEHZISTI_ORG_DEPT_ID) || null;
+  byId.set(BEHZISTI_ORG_DEPT_ID, buildBehzistiOrgDepartment(existingOrg));
+  return Array.from(byId.values());
+}
+
 function normalizeStore(parsed: Partial<RoutingStore>): RoutingStore {
-  const departments = parsed.departments?.length
-    ? parsed.departments
-    : DEFAULT_STORE.departments;
-  const teams = parsed.teams?.length ? parsed.teams : DEFAULT_STORE.teams;
-  const agentsSource = parsed.agents?.length ? parsed.agents : DEFAULT_STORE.agents;
+  const departments = mergeSeedDepartments(
+    parsed.departments?.length ? parsed.departments : DEFAULT_STORE.departments,
+  );
+  const teams = mergeSeedTeams(
+    parsed.teams?.length ? parsed.teams : DEFAULT_STORE.teams,
+  );
+  const agentsSource = mergeSeedAgents(
+    parsed.agents?.length ? parsed.agents : DEFAULT_STORE.agents,
+  );
   return {
     settings: {
       distributionMode: normalizeDistributionMode(parsed.settings?.distributionMode),
@@ -274,6 +460,7 @@ export async function upsertDepartment(
     : undefined;
   const aiEnabled =
     typeof input.aiEnabled === "boolean" ? input.aiEnabled : undefined;
+  const orgTree = Array.isArray(input.orgTree) ? input.orgTree : undefined;
 
   if (input.id) {
     const idx = store.departments.findIndex((d) => d.id === input.id);
@@ -285,6 +472,7 @@ export async function upsertDepartment(
           input.description?.trim() || store.departments[idx].description,
         aiEnabled: aiEnabled ?? store.departments[idx].aiEnabled ?? true,
         memberIds: memberIds ?? store.departments[idx].memberIds ?? [],
+        orgTree: orgTree ?? store.departments[idx].orgTree ?? [],
       };
     }
   } else {
@@ -295,6 +483,7 @@ export async function upsertDepartment(
       description: input.description?.trim(),
       aiEnabled: aiEnabled ?? true,
       memberIds: memberIds ?? [],
+      orgTree: orgTree ?? [],
     });
     // Ensure a default team exists so members can be assigned later.
     if (!store.teams.some((t) => t.departmentId === id)) {
@@ -305,6 +494,86 @@ export async function upsertDepartment(
       });
     }
   }
+  await saveRouting(store);
+  return store;
+}
+
+/**
+ * Assign a user (SSO/agent key) to one org-tree level in a department.
+ * Removes them from other nodes in that department first.
+ * Pass orgNodeId=null to clear their level in that department.
+ */
+export async function assignUserToOrgLevel(input: {
+  userKey: string;
+  departmentId: string;
+  orgNodeId: string | null;
+}): Promise<RoutingStore> {
+  const store = await ensureRouting();
+  const idx = store.departments.findIndex((d) => d.id === input.departmentId);
+  if (idx < 0) throw new Error("DEPARTMENT_NOT_FOUND");
+  const key = String(input.userKey || "").trim();
+  if (!key) throw new Error("USER_KEY_REQUIRED");
+
+  const dept = store.departments[idx];
+  const tree = [...(dept.orgTree || [])];
+  if (input.orgNodeId && !tree.some((n) => n.id === input.orgNodeId)) {
+    throw new Error("ORG_NODE_NOT_FOUND");
+  }
+
+  const nextTree = tree.map((n) => {
+    const members = (n.memberIds || []).filter(
+      (m) => m.toLowerCase() !== key.toLowerCase(),
+    );
+    if (input.orgNodeId && n.id === input.orgNodeId) {
+      members.push(key);
+    }
+    return { ...n, memberIds: [...new Set(members)] };
+  });
+
+  const deptMembers = (dept.memberIds || []).filter(
+    (m) => m.toLowerCase() !== key.toLowerCase(),
+  );
+  if (input.orgNodeId) deptMembers.push(key);
+
+  store.departments[idx] = {
+    ...dept,
+    orgTree: nextTree,
+    memberIds: [...new Set(deptMembers)],
+  };
+  await saveRouting(store);
+  return store;
+}
+
+export async function setDepartmentOrgTree(
+  departmentId: string,
+  orgTree: Department["orgTree"],
+): Promise<RoutingStore> {
+  const store = await ensureRouting();
+  const idx = store.departments.findIndex((d) => d.id === departmentId);
+  if (idx < 0) throw new Error("DEPARTMENT_NOT_FOUND");
+  const cleaned = (orgTree || [])
+    .filter((n) => n && String(n.name || "").trim() && String(n.id || "").trim())
+    .map((n, i) => ({
+      id: String(n.id).trim(),
+      parentId: n.parentId ? String(n.parentId).trim() : null,
+      name: String(n.name).trim(),
+      title: n.title?.trim() || undefined,
+      kind: n.kind?.trim() || undefined,
+      memberIds: Array.isArray(n.memberIds)
+        ? [...new Set(n.memberIds.filter(Boolean))]
+        : [],
+      sortOrder: typeof n.sortOrder === "number" ? n.sortOrder : i,
+    }));
+  // Drop parent links that point outside the tree
+  const ids = new Set(cleaned.map((n) => n.id));
+  for (const n of cleaned) {
+    if (n.parentId && !ids.has(n.parentId)) n.parentId = null;
+    if (n.parentId === n.id) n.parentId = null;
+  }
+  store.departments[idx] = {
+    ...store.departments[idx],
+    orgTree: cleaned,
+  };
   await saveRouting(store);
   return store;
 }
@@ -324,6 +593,10 @@ export async function upsertTeam(
         name: input.name.trim(),
         departmentId: input.departmentId,
         description: input.description?.trim() || store.teams[idx].description,
+        adminIds: input.adminIds ?? store.teams[idx].adminIds,
+        memberIds: input.memberIds ?? store.teams[idx].memberIds,
+        linkedDepartmentIds:
+          input.linkedDepartmentIds ?? store.teams[idx].linkedDepartmentIds,
       };
     }
   } else {
@@ -332,6 +605,9 @@ export async function upsertTeam(
       departmentId: input.departmentId,
       name: input.name.trim(),
       description: input.description?.trim(),
+      adminIds: input.adminIds || [],
+      memberIds: input.memberIds || [],
+      linkedDepartmentIds: input.linkedDepartmentIds || [],
     });
   }
   await saveRouting(store);
@@ -362,10 +638,10 @@ export async function upsertAgent(
       const role = normalizeRole(input.role ?? store.agents[idx].role);
       const access =
         input.access != null
-          ? normalizeAccess(input.access)
+          ? normalizeAccess(input.access, role)
           : input.role
             ? accessForRole(role)
-            : normalizeAccess(store.agents[idx].access);
+            : normalizeAccess(store.agents[idx].access, role);
       store.agents[idx] = {
         ...store.agents[idx],
         name: input.name.trim(),
@@ -377,6 +653,21 @@ export async function upsertAgent(
         role,
         access,
       };
+    } else {
+      const role = normalizeRole(input.role);
+      store.agents.push(
+        withRole({
+          id: input.id,
+          name: input.name.trim(),
+          departmentId: input.departmentId,
+          teamId: input.teamId,
+          email: input.email,
+          online: input.online ?? true,
+          deleted: false,
+          role,
+          access: input.access,
+        }),
+      );
     }
   } else {
     const role = normalizeRole(input.role);

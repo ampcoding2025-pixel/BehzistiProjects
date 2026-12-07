@@ -1,0 +1,405 @@
+/* SetadBK-inspired org chart · Behzisti design tokens */
+
+.org-chart {
+  --oc-line: #5b7380;
+  --oc-border: #0b6e7a;
+  --oc-box-bg: #ffffff;
+  --oc-soft: #d7eef1;
+  --oc-ink: #14323f;
+  --oc-muted: #5b7380;
+  --oc-brand: #0b6e7a;
+  --oc-brand-deep: #08515a;
+  --oc-accent: #c45c26;
+  --oc-focus: #e8bb00;
+  --oc-grant: #1f7a4d;
+  --oc-shadow: 0 2px 6px rgba(20, 50, 63, 0.1);
+
+  font-family: Vazirmatn, Tahoma, sans-serif;
+  color: var(--oc-ink);
+}
+
+.org-chart__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.65rem;
+  margin-bottom: 0.45rem;
+}
+
+.org-chart__legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.55rem;
+}
+
+.org-chart__swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  font-size: 0.68rem;
+  line-height: 1;
+  color: var(--oc-muted);
+  background: transparent;
+  border: none;
+  padding: 0;
+  white-space: nowrap;
+}
+
+/* Mini shape samples — do NOT reuse .org-chart__node--* sizes */
+.org-chart__swatch-shape {
+  display: inline-block;
+  width: 12px;
+  height: 10px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  border: 1.5px solid var(--oc-border);
+  background: #fff;
+}
+
+.org-chart__swatch-shape.is-org {
+  border-color: #08515a;
+  border-radius: 3px 3px 1px 1px;
+  background: #d7eef1;
+  height: 11px;
+}
+
+.org-chart__swatch-shape.is-gen {
+  border-color: #0b6e7a;
+  border-top-width: 3px;
+  border-radius: 1px;
+}
+
+.org-chart__swatch-shape.is-deputy {
+  border-color: #0b6e7a;
+  border-radius: 999px;
+  width: 18px;
+  height: 9px;
+}
+
+.org-chart__swatch-shape.is-office {
+  border-color: #147a8a;
+  border-radius: 2px;
+}
+
+.org-chart__swatch-shape.is-center {
+  border-color: #c45c26;
+  border-radius: 50%;
+  width: 11px;
+  height: 11px;
+}
+
+.org-chart__swatch-shape.is-dept {
+  border-color: #0b6e7a;
+  border-radius: 1px;
+}
+
+.org-chart__swatch-shape.is-group {
+  border-color: #1f7a4d;
+  border-radius: 4px 1px;
+}
+
+.org-chart__swatch-shape.is-secret {
+  border-color: #9d174d;
+  border-radius: 1px 5px;
+}
+
+.org-chart__zoom {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.org-chart__zoom button {
+  border: 1px solid #c9dbe3;
+  background: #fff;
+  border-radius: 6px;
+  min-width: 1.55rem;
+  height: 1.55rem;
+  padding: 0 0.35rem;
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+  color: var(--oc-ink);
+  line-height: 1;
+}
+
+.org-chart__zoom span {
+  font-size: 0.72rem;
+  color: var(--oc-muted);
+  min-width: 2.1rem;
+  text-align: center;
+}
+
+.org-chart__viewport {
+  max-height: min(50vh, 460px);
+  overflow: auto;
+  border: 1px solid #c9dbe3;
+  border-radius: 14px;
+  background:
+    linear-gradient(180deg, #f7fbfc 0%, #eef5f7 100%);
+  padding: 1rem 0.75rem 1.25rem;
+}
+
+.org-chart__canvas {
+  transform-origin: top center;
+  width: max-content;
+  min-width: 100%;
+  margin-inline: auto;
+  padding: 0.5rem 1rem 1rem;
+}
+
+.org-chart__empty {
+  text-align: center;
+  color: var(--oc-muted);
+  margin: 2rem 0;
+}
+
+/* Classic top-down tree with connectors (SetadBK layout) */
+.org-chart__tree {
+  display: flex;
+  justify-content: center;
+}
+
+.org-chart__level {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  justify-content: center;
+  gap: 0.85rem;
+  position: relative;
+}
+
+.org-chart__item {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+  padding-top: 1rem;
+}
+
+/* Horizontal bus above siblings */
+.org-chart__level::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  inset-inline-start: 12%;
+  inset-inline-end: 12%;
+  height: 2px;
+  background: var(--oc-line);
+}
+
+.org-chart__tree > .org-chart__level::before {
+  display: none;
+}
+
+/* Stem from bus down to each node */
+.org-chart__item::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  inset-inline-start: 50%;
+  width: 2px;
+  height: 1rem;
+  background: var(--oc-line);
+  transform: translateX(-50%);
+}
+
+.org-chart__tree > .org-chart__level > .org-chart__item::before {
+  display: none;
+}
+
+.org-chart__tree > .org-chart__level > .org-chart__item {
+  padding-top: 0;
+}
+
+.org-chart__node-wrap {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.org-chart__expand-btn {
+  border: 1px solid #c9dbe3;
+  background: #fff;
+  border-radius: 999px;
+  width: 1.6rem;
+  height: 1.6rem;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  color: var(--oc-brand-deep);
+  line-height: 1;
+}
+
+/* Stem from node down to children bus */
+.org-chart__children {
+  position: relative;
+  padding-top: 1rem;
+}
+
+.org-chart__children::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  inset-inline-start: 50%;
+  width: 2px;
+  height: 1rem;
+  background: var(--oc-line);
+  transform: translateX(-50%);
+}
+
+/* SetadBK-like box: white fill, brand border, compact label */
+.org-chart__node {
+  width: 132px;
+  min-height: 58px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.12rem;
+  padding: 0.35rem 0.4rem 0.4rem;
+  background: var(--oc-box-bg);
+  border: 1.5px solid var(--oc-border);
+  border-radius: 4px;
+  box-shadow: var(--oc-shadow);
+  cursor: pointer;
+  font: inherit;
+  color: var(--oc-ink);
+  text-align: center;
+  transition:
+    border-color 0.12s ease,
+    box-shadow 0.12s ease,
+    background 0.12s ease;
+}
+
+.org-chart__node:hover {
+  border-color: var(--oc-brand-deep);
+  box-shadow: 0 4px 12px rgba(11, 110, 122, 0.18);
+}
+
+.org-chart__node-kind {
+  font-size: 0.65rem;
+  color: var(--oc-muted);
+  line-height: 1.2;
+}
+
+.org-chart__node-name {
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.org-chart__node-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+  justify-content: center;
+  margin-top: 0.15rem;
+}
+
+.org-chart__badge {
+  font-size: 0.62rem;
+  padding: 0.08rem 0.35rem;
+  border-radius: 999px;
+  border: 1px solid #c9dbe3;
+  background: #f5f5f5;
+  color: var(--oc-muted);
+}
+
+.org-chart__badge.is-grant {
+  border-color: var(--oc-grant);
+  background: #e8f6ee;
+  color: var(--oc-grant);
+}
+
+.org-chart__badge.is-kids {
+  border-color: var(--oc-brand);
+  background: var(--oc-soft);
+  color: var(--oc-brand-deep);
+  cursor: pointer;
+}
+
+.org-chart__node.is-selected {
+  border-color: var(--oc-grant);
+  background: #f3fbf6;
+  box-shadow: 0 0 0 2px rgba(31, 122, 77, 0.25);
+}
+
+.org-chart__node.is-focus {
+  outline: 3px solid var(--oc-focus);
+  outline-offset: 2px;
+}
+
+/* Kind accents — still rectangular like SetadBK, different border/top bar */
+.org-chart__node--org {
+  border-color: #08515a;
+  border-width: 2px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #d7eef1 0%, #fff 38%);
+}
+
+.org-chart__node--gen {
+  border-color: #0b6e7a;
+  border-top-width: 4px;
+}
+
+.org-chart__node--deputy {
+  border-color: #0b6e7a;
+  border-radius: 999px;
+  width: 140px;
+}
+
+.org-chart__node--office {
+  border-color: #147a8a;
+  border-style: solid;
+}
+
+.org-chart__node--center {
+  border-color: #c45c26;
+  border-radius: 50%;
+  width: 96px;
+  min-height: 96px;
+  padding: 0.45rem;
+}
+
+.org-chart__node--dept {
+  border-color: #0b6e7a;
+  border-radius: 2px;
+}
+
+.org-chart__node--group {
+  border-color: #1f7a4d;
+  border-radius: 8px 2px;
+}
+
+.org-chart__node--secret {
+  border-color: #9d174d;
+  border-radius: 2px 10px;
+}
+
+.org-chart__node--unit {
+  border-color: #5b7380;
+}
+
+.org-chart__node--pos {
+  border-color: #b45309;
+  border-radius: 10px 10px 2px 2px;
+}
+
+@media (max-width: 720px) {
+  .org-chart__node {
+    width: 120px;
+    min-height: 56px;
+  }
+  .org-chart__node--center {
+    width: 88px;
+    min-height: 88px;
+  }
+}

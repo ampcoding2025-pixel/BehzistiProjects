@@ -30,11 +30,11 @@ export function AppHeader() {
 
   return (
     <header className="topbar">
-      <Link href="/overview" className="brand" aria-label="دستیار هوش مدیریتی">
+      <Link href="/overview" className="brand" aria-label="دستیار هوش سازمانی">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/behzisti-logo.png" alt="" />
         <div>
-          <h1>دستیار هوش مدیریتی</h1>
+          <h1>دستیار هوش سازمانی</h1>
           <p>سازمان بهزیستی کشور</p>
         </div>
       </Link>

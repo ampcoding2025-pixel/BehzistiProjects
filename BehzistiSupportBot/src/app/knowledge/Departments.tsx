@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useLocale } from "@/lib/i18n/locale";
 import {
   ACCESS_PERMISSIONS,
@@ -15,12 +16,22 @@ import type {
   AgentRole,
   BusinessHours,
   Department,
+  DepartmentOrgNode,
   DistributionMode,
   LiveAgent,
   MemberAccess,
   Team,
 } from "@/lib/types";
+import { departmentsTabAllowed } from "@/lib/nav-access";
+import { OrgTreeEditor } from "./OrgTreeEditor";
 import "./departments.css";
+import "./org-tree.css";
+
+type DepartmentsProps = {
+  access?: MemberAccess | null;
+  bypassed?: boolean;
+  role?: string | null;
+};
 
 type TabId = "members" | "departments" | "distribution" | "hours";
 
@@ -50,13 +61,38 @@ function normalizeMode(mode?: string): DistributionMode {
 
 const DAY_KEYS = ["sat", "sun", "mon", "tue", "wed", "thu", "fri"] as const;
 
-export function Departments() {
+export function Departments({
+  access = null,
+  bypassed = false,
+  role = null,
+}: DepartmentsProps = {}) {
   const { locale, dir, t } = useLocale();
   const labels = t.departmentsPage;
   const roleLabels = locale === "fa" ? ROLE_LABELS_FA : ROLE_LABELS_EN;
   const accessLabels = locale === "fa" ? ACCESS_LABELS_FA : ACCESS_LABELS_EN;
+  const tabOpts = { bypassed, role };
+  const searchParams = useSearchParams();
+  const tabFromUrl = searchParams.get("tab") as TabId | null;
 
-  const [tab, setTab] = useState<TabId>("members");
+  const [tab, setTab] = useState<TabId>(
+    tabFromUrl &&
+      ["members", "departments", "distribution", "hours"].includes(
+        tabFromUrl,
+      )
+      ? tabFromUrl
+      : "members",
+  );
+
+  useEffect(() => {
+    if (
+      tabFromUrl &&
+      ["members", "departments", "distribution", "hours"].includes(
+        tabFromUrl,
+      )
+    ) {
+      setTab(tabFromUrl);
+    }
+  }, [tabFromUrl]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [agents, setAgents] = useState<LiveAgent[]>([]);
@@ -84,6 +120,10 @@ export function Departments() {
   const [deptName, setDeptName] = useState("");
   const [teamName, setTeamName] = useState("");
   const [teamDeptId, setTeamDeptId] = useState("");
+  const [teamLinkedDepts, setTeamLinkedDepts] = useState<string[]>([]);
+  const [teamMemberIds, setTeamMemberIds] = useState<string[]>([]);
+  const [teamAdminIds, setTeamAdminIds] = useState<string[]>([]);
+  const [orgTreeDeptId, setOrgTreeDeptId] = useState<string>("");
   const [deptModalOpen, setDeptModalOpen] = useState(false);
   const [editingDeptId, setEditingDeptId] = useState<string | null>(null);
   const [deptAiEnabled, setDeptAiEnabled] = useState(true);
@@ -177,12 +217,6 @@ export function Departments() {
     if (!res.ok) throw new Error(data.error || labels.loadError);
     applyPayload(data);
   }, [applyPayload, labels.loadError]);
-
-  useEffect(() => {
-    void refresh().catch((e: unknown) =>
-      setError(e instanceof Error ? e.message : labels.loadError),
-    );
-  }, [refresh, labels.loadError]);
 
   async function postRouting(body: Record<string, unknown>) {
     setBusy(true);
@@ -301,12 +335,25 @@ export function Departments() {
     return "tm-badge tm-badge--secondary";
   }
 
-  const tabs: Array<{ id: TabId; label: string }> = [
-    { id: "members", label: labels.tabMembers },
-    { id: "departments", label: labels.tabDepartments },
-    { id: "distribution", label: labels.tabDistribution },
-    { id: "hours", label: labels.tabHours },
-  ];
+  const tabs = useMemo(
+    () =>
+      (
+        [
+          { id: "members" as const, label: labels.tabMembers },
+          { id: "departments" as const, label: labels.tabDepartments },
+          { id: "distribution" as const, label: labels.tabDistribution },
+          { id: "hours" as const, label: labels.tabHours },
+        ] as Array<{ id: TabId; label: string }>
+      ).filter((item) => departmentsTabAllowed(item.id, access, tabOpts)),
+    [labels, locale, access, bypassed, role],
+  );
+
+  useEffect(() => {
+    if (!tabs.length) return;
+    if (!tabs.some((item) => item.id === tab)) {
+      setTab(tabs[0].id);
+    }
+  }, [tabs, tab]);
 
   return (
     <div className="tm-page" dir={dir}>
@@ -532,7 +579,7 @@ export function Departments() {
           </section>
         ) : null}
 
-        {tab === "departments" ? (
+{tab === "departments" ? (
           <section className="tm-panel tm-dept-panel">
             <header className="tm-dept-header">
               <p className="tm-dept-intro">{labels.deptTabIntro}</p>
@@ -568,6 +615,7 @@ export function Departments() {
               <ul className="tm-dept-list">
                 {departments.map((d) => {
                   const count = (d.memberIds || []).length;
+                  const treeCount = (d.orgTree || []).length;
                   return (
                     <li key={d.id} className="tm-dept-card">
                       <div>
@@ -576,20 +624,85 @@ export function Departments() {
                           {formatLabel(labels.memberCount, { n: count })}
                           {" · "}
                           {d.aiEnabled === false ? labels.aiOff : labels.aiOn}
+                          {" · "}
+                          {locale === "fa"
+                            ? `${treeCount} سطح سلسله‌مراتبی`
+                            : `${treeCount} hierarchy levels`}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        className="tm-btn tm-btn--ghost"
-                        onClick={() => openDeptModal(d)}
-                      >
-                        {labels.edit}
-                      </button>
+                      <div className="tm-inline-actions">
+                        <button
+                          type="button"
+                          className="tm-btn tm-btn--ghost tm-btn--sm"
+                          onClick={() => setOrgTreeDeptId(d.id)}
+                        >
+                          {locale === "fa" ? "ساختار درختی" : "Org tree"}
+                        </button>
+                        <button
+                          type="button"
+                          className="tm-btn tm-btn--ghost"
+                          onClick={() => openDeptModal(d)}
+                        >
+                          {labels.edit}
+                        </button>
+                      </div>
                     </li>
                   );
                 })}
               </ul>
             )}
+
+            {departments.length > 0 ? (
+              <div className="tm-org-tree-wrap">
+                <label className="tm-field">
+                  <span className="tm-field__label">
+                    {locale === "fa"
+                      ? "انتخاب حوزه برای ویرایش ساختار سلسله‌مراتبی"
+                      : "Select domain to edit hierarchy"}
+                  </span>
+                  <select
+                    value={orgTreeDeptId || departments[0]?.id || ""}
+                    onChange={(e) => setOrgTreeDeptId(e.target.value)}
+                  >
+                    {departments.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {(() => {
+                  const deptId = orgTreeDeptId || departments[0]?.id || "";
+                  const dept = departments.find((d) => d.id === deptId);
+                  if (!dept) return null;
+                  return (
+                    <OrgTreeEditor
+                      key={dept.id}
+                      departmentId={dept.id}
+                      departmentName={dept.name}
+                      nodes={dept.orgTree || []}
+                      agents={agents}
+                      busy={busy}
+                      rtl={locale === "fa"}
+                      onSave={async (nodes: DepartmentOrgNode[]) => {
+                        const data = await postRouting({
+                          action: "setDepartmentOrgTree",
+                          departmentId: dept.id,
+                          orgTree: nodes,
+                        });
+                        if (!data) {
+                          throw new Error(
+                            locale === "fa"
+                              ? "ذخیره ساختار ناموفق بود"
+                              : "Failed to save hierarchy",
+                          );
+                        }
+                      }}
+                    />
+                  );
+                })()}
+              </div>
+            ) : null}
 
             <details
               className="tm-dept-help"
@@ -623,39 +736,137 @@ export function Departments() {
             {departments.length > 0 ? (
               <div className="tm-dept-teams">
                 <h2 className="tm-section-title">{labels.teams}</h2>
+                <p className="tm-toolbar__hint">
+                  {locale === "fa"
+                    ? "تیم می‌تواند داخل یک اداره یا بین چند اداره باشد. مدیران تیم فایل‌های بارگذاری‌شده را با اعضا، نقش یا اداره به اشتراک می‌گذارند."
+                    : "Teams can be within one department or across departments. Team admins share uploaded files by member, role, or department."}
+                </p>
                 <ul className="tm-list">
                   {teams.map((team) => (
                     <li key={team.id}>
                       <strong>{team.name}</strong>
                       <span>
                         {departments.find((d) => d.id === team.departmentId)?.name || "—"}
+                        {(team.linkedDepartmentIds || []).length
+                          ? ` +${(team.linkedDepartmentIds || []).length}`
+                          : ""}
                       </span>
                     </li>
                   ))}
                 </ul>
-                <div className="tm-inline-form">
-                  <select value={teamDeptId} onChange={(e) => setTeamDeptId(e.target.value)}>
-                    {departments.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    value={teamName}
-                    onChange={(e) => setTeamName(e.target.value)}
-                    placeholder={labels.newTeamPlaceholder}
-                  />
+                <div className="tm-team-form">
+                  <div className="tm-inline-form">
+                    <select
+                      value={teamDeptId}
+                      onChange={(e) => setTeamDeptId(e.target.value)}
+                    >
+                      {departments.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      value={teamName}
+                      onChange={(e) => setTeamName(e.target.value)}
+                      placeholder={labels.newTeamPlaceholder}
+                    />
+                  </div>
+                  <label className="tm-field">
+                    <span className="tm-field__label">
+                      {locale === "fa"
+                        ? "ادارات مرتبط (بین‌اداره‌ای، اختیاری)"
+                        : "Linked departments (cross-dept, optional)"}
+                    </span>
+                    <select
+                      multiple
+                      value={teamLinkedDepts}
+                      onChange={(e) =>
+                        setTeamLinkedDepts(
+                          Array.from(e.target.selectedOptions).map((o) => o.value),
+                        )
+                      }
+                      size={Math.min(4, departments.length)}
+                    >
+                      {departments
+                        .filter((d) => d.id !== teamDeptId)
+                        .map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label className="tm-field">
+                    <span className="tm-field__label">
+                      {locale === "fa" ? "اعضا" : "Members"}
+                    </span>
+                    <select
+                      multiple
+                      value={teamMemberIds}
+                      onChange={(e) =>
+                        setTeamMemberIds(
+                          Array.from(e.target.selectedOptions).map((o) => o.value),
+                        )
+                      }
+                      size={Math.min(5, Math.max(3, agents.filter((a) => !a.deleted).length))}
+                    >
+                      {agents
+                        .filter((a) => !a.deleted)
+                        .map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name} ({roleLabels[a.role]})
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label className="tm-field">
+                    <span className="tm-field__label">
+                      {locale === "fa" ? "مدیران تیم" : "Team admins"}
+                    </span>
+                    <select
+                      multiple
+                      value={teamAdminIds}
+                      onChange={(e) =>
+                        setTeamAdminIds(
+                          Array.from(e.target.selectedOptions).map((o) => o.value),
+                        )
+                      }
+                      size={Math.min(4, Math.max(2, teamMemberIds.length || 2))}
+                    >
+                      {(teamMemberIds.length
+                        ? agents.filter((a) => teamMemberIds.includes(a.id))
+                        : agents.filter((a) => !a.deleted)
+                      ).map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <button
                     type="button"
                     className="tm-btn tm-btn--primary"
-                    disabled={busy || !teamDeptId}
+                    disabled={busy || !teamDeptId || !teamName.trim()}
                     onClick={() =>
                       void postRouting({
                         action: "upsertTeam",
-                        team: { name: teamName.trim(), departmentId: teamDeptId },
+                        team: {
+                          name: teamName.trim(),
+                          departmentId: teamDeptId,
+                          linkedDepartmentIds: teamLinkedDepts,
+                          memberIds: teamMemberIds,
+                          adminIds: teamAdminIds.length
+                            ? teamAdminIds
+                            : teamMemberIds.slice(0, 1),
+                        },
                       }).then((data) => {
-                        if (data) setTeamName("");
+                        if (data) {
+                          setTeamName("");
+                          setTeamLinkedDepts([]);
+                          setTeamMemberIds([]);
+                          setTeamAdminIds([]);
+                        }
                       })
                     }
                   >
@@ -912,7 +1123,12 @@ export function Departments() {
         {tab === "hours" && hours ? (
           <section className="tm-panel">
             <div className="tm-hours-head">
-              <h2 className="tm-section-title">{labels.tabHours}</h2>
+              <div>
+                <h2 className="tm-section-title">{labels.tabHours}</h2>
+                <p className="tm-desc" style={{ margin: "6px 0 0" }}>
+                  {labels.hoursHint}
+                </p>
+              </div>
               <label className="tm-switch">
                 <input
                   type="checkbox"
@@ -924,67 +1140,125 @@ export function Departments() {
                 {labels.hoursEnabled}
               </label>
             </div>
-            <p className="tm-desc">{labels.hoursHint}</p>
-            <ul className="tm-hours-list">
-              {DAY_KEYS.map((day) => (
-                <li key={day}>
-                  <label className="tm-switch">
-                    <input
-                      type="checkbox"
-                      checked={hours.days[day].enabled}
-                      onChange={(e) =>
-                        setHours({
-                          ...hours,
-                          days: {
-                            ...hours.days,
-                            [day]: { ...hours.days[day], enabled: e.target.checked },
-                          },
-                        })
+
+            <div className="tm-table-wrap tm-table-wrap--hours">
+              <table className="tm-table tm-table--hours">
+                <thead>
+                  <tr>
+                    <th scope="col">
+                      {locale === "fa" ? "روز" : "Day"}
+                    </th>
+                    <th scope="col">
+                      {locale === "fa" ? "فعال" : "Active"}
+                    </th>
+                    <th scope="col">
+                      {locale === "fa" ? "شروع" : "Start"}
+                    </th>
+                    <th scope="col">
+                      {locale === "fa" ? "پایان" : "End"}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {DAY_KEYS.map((day) => (
+                    <tr
+                      key={day}
+                      className={
+                        hours.days[day].enabled ? undefined : "is-disabled"
                       }
-                    />
-                    {labels.days[day]}
-                  </label>
-                  <input
-                    type="time"
-                    value={hours.days[day].start}
-                    disabled={!hours.days[day].enabled}
-                    onChange={(e) =>
-                      setHours({
-                        ...hours,
-                        days: {
-                          ...hours.days,
-                          [day]: { ...hours.days[day], start: e.target.value },
-                        },
-                      })
-                    }
-                  />
-                  <input
-                    type="time"
-                    value={hours.days[day].end}
-                    disabled={!hours.days[day].enabled}
-                    onChange={(e) =>
-                      setHours({
-                        ...hours,
-                        days: {
-                          ...hours.days,
-                          [day]: { ...hours.days[day], end: e.target.value },
-                        },
-                      })
-                    }
-                  />
-                </li>
-              ))}
-            </ul>
-            <button
-              type="button"
-              className="tm-btn tm-btn--primary"
-              disabled={busy}
-              onClick={() =>
-                void postRouting({ action: "setBusinessHours", businessHours: hours })
-              }
-            >
-              {labels.saveHours}
-            </button>
+                    >
+                      <td className="tm-table__day">{labels.days[day]}</td>
+                      <td>
+                        <label className="tm-switch tm-switch--compact">
+                          <input
+                            type="checkbox"
+                            checked={hours.days[day].enabled}
+                            aria-label={labels.days[day]}
+                            onChange={(e) =>
+                              setHours({
+                                ...hours,
+                                days: {
+                                  ...hours.days,
+                                  [day]: {
+                                    ...hours.days[day],
+                                    enabled: e.target.checked,
+                                  },
+                                },
+                              })
+                            }
+                          />
+                          <span>
+                            {hours.days[day].enabled
+                              ? locale === "fa"
+                                ? "باز"
+                                : "Open"
+                              : locale === "fa"
+                                ? "بسته"
+                                : "Closed"}
+                          </span>
+                        </label>
+                      </td>
+                      <td>
+                        <input
+                          type="time"
+                          className="tm-time-input"
+                          value={hours.days[day].start}
+                          disabled={!hours.days[day].enabled}
+                          onChange={(e) =>
+                            setHours({
+                              ...hours,
+                              days: {
+                                ...hours.days,
+                                [day]: {
+                                  ...hours.days[day],
+                                  start: e.target.value,
+                                },
+                              },
+                            })
+                          }
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="time"
+                          className="tm-time-input"
+                          value={hours.days[day].end}
+                          disabled={!hours.days[day].enabled}
+                          onChange={(e) =>
+                            setHours({
+                              ...hours,
+                              days: {
+                                ...hours.days,
+                                [day]: {
+                                  ...hours.days[day],
+                                  end: e.target.value,
+                                },
+                              },
+                            })
+                          }
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="tm-hours-actions">
+              <button
+                type="button"
+                className="tm-btn tm-btn--primary"
+                disabled={busy}
+                onClick={() =>
+                  void postRouting({
+                    action: "setBusinessHours",
+                    businessHours: hours,
+                  })
+                }
+              >
+                {labels.saveHours}
+              </button>
+            </div>
           </section>
         ) : null}
       </div>
@@ -1095,6 +1369,7 @@ export function Departments() {
           </aside>
         </div>
       )}
+
     </div>
   );
 }

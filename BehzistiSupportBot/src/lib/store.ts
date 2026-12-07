@@ -10,6 +10,7 @@ import {
   pgListSessions,
   pgUpsertSession,
 } from "@/lib/db/sessions-pg";
+import { mintChatAccessKey } from "@/lib/chat-access";
 
 const SESSIONS_FILE = path.join(runtimeDir(), "sessions.json");
 const REDACT_MESSAGES =
@@ -39,6 +40,7 @@ function newSession(userLabel?: string, appId?: string): ChatSession {
   const now = new Date().toISOString();
   return {
     id: randomUUID(),
+    accessKey: mintChatAccessKey(),
     createdAt: now,
     updatedAt: now,
     status: "bot",

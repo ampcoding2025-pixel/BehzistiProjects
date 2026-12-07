@@ -1,0 +1,2212 @@
+/* Knowledge governance — LiveChat / kn-app design system */
+
+.kn-agent-main--governance-page {
+  background: var(--surface-primary-default);
+  overflow: auto;
+  min-height: 0;
+  position: relative;
+  isolation: isolate;
+}
+
+.kn-gov {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-height: 100%;
+  min-width: 0;
+  padding: var(--spacing-5) var(--spacing-5) var(--spacing-8);
+  background: var(--surface-primary-default);
+  color: var(--content-basic-primary);
+  font-family: var(--font);
+  position: relative;
+  overflow-x: hidden;
+  overflow-y: visible;
+}
+
+.kn-gov *,
+.kn-gov *::before,
+.kn-gov *::after {
+  box-sizing: border-box;
+}
+
+.kn-gov__inner {
+  width: 100%;
+  max-width: min(1100px, 100%);
+  min-width: 0;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  position: relative;
+  z-index: 1;
+}
+
+.kn-gov__inner--wide {
+  max-width: 100%;
+}
+
+.kn-gov--page {
+  overflow-x: hidden;
+}
+
+.kn-gov--embedded {
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+  width: 100%;
+  min-width: 0;
+}
+
+.kn-gov__acl--in-sources {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+}
+
+/* Must beat .kn-gov__section.kn-gov__workspace (2-col grid for guide+panel) */
+.kn-gov__section.kn-gov__workspace.kn-gov__workspace--single,
+.kn-gov__workspace.kn-gov__workspace--single {
+  display: block;
+  grid-template-columns: none;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kn-gov__stepper {
+  margin: 0;
+}
+
+.kn-gov__steps {
+  list-style: none;
+  margin: 0;
+  padding: 8px 10px;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  border: 1px solid var(--border-basic-tertiary);
+  border-radius: var(--radius-3);
+  background: var(--surface-secondary-default);
+  overflow: visible;
+}
+
+.kn-gov__step-item {
+  position: relative;
+  min-width: 0;
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+
+.kn-gov__step-arrow {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  color: var(--content-basic-secondary);
+  font-size: 1rem;
+  line-height: 1;
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+[dir="rtl"] .kn-gov__step-arrow {
+  transform: scaleX(-1);
+}
+
+.kn-gov__step {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 10px;
+  border: 0;
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--content-basic-secondary);
+  text-align: start;
+  cursor: pointer;
+  transition:
+    background var(--transition-duration-fast-1) var(--transition-function-global),
+    color var(--transition-duration-fast-1) var(--transition-function-global);
+}
+
+.kn-gov__step:hover {
+  background: var(--surface-secondary-hover);
+  color: var(--content-basic-primary);
+}
+
+.kn-gov__step.is-current {
+  background: var(--surface-primary-default);
+  color: var(--content-basic-primary);
+  box-shadow: inset 0 -2px 0 var(--action-primary-default);
+}
+
+.kn-gov__step.is-done {
+  color: var(--content-basic-primary);
+}
+
+.kn-gov__step-check {
+  color: var(--action-primary-default);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.kn-gov__step-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.kn-gov__step-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.kn-gov__step-hint {
+  font-size: 0.6875rem;
+  line-height: 1.35;
+  color: var(--content-basic-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.kn-gov__tip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-inline-start: 2px;
+  z-index: 2;
+}
+
+.kn-gov__tip-mark {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-basic-primary);
+  background: var(--surface-secondary-default);
+  color: var(--content-basic-secondary);
+  font-size: 0.625rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: help;
+  transition:
+    border-color var(--transition-duration-fast-1) var(--transition-function-global),
+    color var(--transition-duration-fast-1) var(--transition-function-global),
+    background var(--transition-duration-fast-1) var(--transition-function-global);
+}
+
+.kn-gov__tip:hover .kn-gov__tip-mark,
+.kn-gov__tip:focus-within .kn-gov__tip-mark,
+.kn-gov__tip.is-open .kn-gov__tip-mark {
+  border-color: var(--action-primary-default);
+  color: var(--action-primary-default);
+  background: color-mix(
+    in srgb,
+    var(--action-primary-default) 10%,
+    transparent
+  );
+}
+
+/* Guide-rail style floating tooltip */
+.kn-gov__tip-bubble {
+  position: absolute;
+  top: calc(100% + 10px);
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  width: min(300px, 72vw);
+  padding: 12px 14px;
+  border-radius: var(--radius-3);
+  border: 1px solid var(--border-basic-tertiary);
+  background: linear-gradient(
+    180deg,
+    var(--surface-secondary-default) 0%,
+    var(--surface-primary-default) 100%
+  );
+  box-shadow: 0 14px 36px rgb(0 0 0 / 18%);
+  color: var(--content-basic-primary);
+  text-align: start;
+  white-space: normal;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-4px);
+  transition:
+    opacity 140ms ease,
+    transform 140ms ease,
+    visibility 140ms ease;
+  z-index: 40;
+  display: grid;
+  gap: 8px;
+}
+
+[dir="rtl"] .kn-gov__tip-bubble {
+  translate: 50% 0;
+}
+
+.kn-gov__tip:hover .kn-gov__tip-bubble,
+.kn-gov__tip:focus-within .kn-gov__tip-bubble,
+.kn-gov__tip.is-open .kn-gov__tip-bubble {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: none;
+}
+
+.kn-gov__tip-bubble-kicker {
+  font-size: 0.625rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--content-basic-secondary);
+}
+
+.kn-gov__tip-bubble-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.kn-gov__tip-bubble-text {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--content-basic-primary);
+}
+
+.kn-gov__tip-bubble-list {
+  margin: 0;
+  padding-inline-start: 1.1rem;
+  display: grid;
+  gap: 4px;
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: var(--content-basic-secondary);
+}
+
+.kn-gov__tip-bubble-list li::marker {
+  color: var(--action-primary-default);
+}
+
+/* Keep first/last step tips inside viewport */
+.kn-gov__step-item:first-child .kn-gov__tip-bubble {
+  inset-inline-start: 0;
+  translate: 0 0;
+}
+
+.kn-gov__step-item:last-child .kn-gov__tip-bubble {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+  translate: 0 0;
+}
+
+[dir="rtl"] .kn-gov__step-item:first-child .kn-gov__tip-bubble,
+[dir="rtl"] .kn-gov__step-item:last-child .kn-gov__tip-bubble {
+  translate: 0 0;
+}
+
+.kn-gov__guide {
+  padding: var(--spacing-4);
+  border: 1px solid var(--border-basic-tertiary);
+  border-radius: var(--radius-3);
+  background: linear-gradient(
+    180deg,
+    var(--surface-secondary-default) 0%,
+    var(--surface-primary-default) 100%
+  );
+  display: grid;
+  gap: var(--spacing-3);
+}
+
+.kn-gov__guide--rail {
+  position: static;
+  align-self: stretch;
+}
+
+.kn-gov__guide--queue {
+  margin: 0 0 var(--spacing-3);
+  padding: 10px;
+  border-radius: var(--radius-2);
+  background: var(--surface-primary-default);
+  border: 1px dashed var(--border-basic-tertiary);
+  gap: 8px;
+}
+
+.kn-gov__guide--queue .kn-gov__guide-tip {
+  font-size: 0.75rem;
+}
+
+.kn-gov__guide--queue .kn-gov__guide-list {
+  font-size: 0.72rem;
+  gap: 4px;
+}
+
+.kn-gov__guide-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 12px;
+}
+
+.kn-gov__guide-kicker {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--content-basic-secondary);
+}
+
+.kn-gov__guide-title {
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
+.kn-gov__guide-tip {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  color: var(--content-basic-primary);
+}
+
+.kn-gov__guide-list {
+  margin: 0;
+  padding-inline-start: 1.15rem;
+  display: grid;
+  gap: 6px;
+  color: var(--content-basic-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.kn-gov__guide-list li::marker {
+  color: var(--action-primary-default);
+}
+
+.kn-gov__panel--step {
+  animation: kn-gov-fade 180ms var(--transition-function-global);
+}
+
+@keyframes kn-gov-fade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.kn-gov__workspace,
+.kn-gov__workflow,
+.kn-gov__section.kn-gov__workspace,
+.kn-gov__section.kn-gov__workflow {
+  display: grid;
+  grid-template-columns: minmax(200px, 260px) minmax(0, 1fr);
+  gap: var(--spacing-4);
+  align-items: start;
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kn-gov__workspace > .kn-gov__guide--rail,
+.kn-gov__workspace > .kn-gov__panel,
+.kn-gov__workspace > .kn-gov__detail {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kn-gov__workspace > .kn-gov__panel,
+.kn-gov__workspace > .kn-gov__detail {
+  width: 100%;
+  overflow: visible;
+}
+
+.kn-gov__section.kn-gov__workspace.kn-gov__workspace--single > .kn-gov__panel,
+.kn-gov__workspace.kn-gov__workspace--single > .kn-gov__panel {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: visible;
+}
+
+.kn-gov__queue {
+  position: static;
+  align-self: stretch;
+  border: 1px solid var(--border-basic-tertiary);
+  border-radius: var(--radius-3);
+  background: var(--surface-secondary-default);
+  padding: var(--spacing-3);
+  min-height: 0;
+  max-height: none;
+  overflow: visible;
+}
+
+.kn-gov__queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: var(--spacing-3);
+  padding: 4px 4px 10px;
+  border-bottom: 1px solid var(--border-basic-tertiary);
+}
+
+.kn-gov__queue-count {
+  min-width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  background: var(--action-primary-default);
+  color: var(--content-invert-primary);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.kn-gov__queue-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.kn-gov__queue-item {
+  width: 100%;
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-2);
+  background: var(--surface-primary-default);
+  color: var(--content-basic-primary);
+  text-align: start;
+  cursor: pointer;
+}
+
+.kn-gov__queue-item:hover {
+  border-color: var(--border-basic-primary);
+}
+
+.kn-gov__queue-item.is-active {
+  border-color: var(--action-primary-default);
+  box-shadow: 0 0 0 1px var(--action-primary-default);
+}
+
+.kn-gov__queue-title {
+  font-size: 0.8125rem;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.kn-gov__queue-meta {
+  font-size: 0.6875rem;
+  color: var(--content-basic-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kn-gov__preview-kicker {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--content-basic-secondary);
+}
+
+.kn-gov__preview-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: var(--spacing-3);
+  font-size: 0.75rem;
+  color: var(--content-basic-secondary);
+}
+
+.kn-gov__preview-body {
+  margin: 0 0 var(--spacing-4);
+  font-family: inherit;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.kn-gov__preview-editor {
+  min-height: 320px;
+  font-family: inherit;
+  line-height: 1.55;
+}
+
+.kn-gov__preview {
+  min-height: 420px;
+}
+
+.kn-gov__table-panel {
+  padding: var(--spacing-4);
+}
+
+.kn-gov__table-wrap {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: visible;
+  border: 1px solid var(--border-basic-tertiary);
+  border-radius: var(--radius-3);
+  background: var(--surface-primary-default);
+}
+
+.kn-gov__table-wrap--paged {
+  overflow-y: visible;
+  max-height: none;
+}
+
+.kn-gov__table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 720px;
+  table-layout: auto;
+}
+
+.kn-gov__table--access {
+  min-width: 860px;
+  table-layout: auto;
+}
+
+.kn-gov__table th,
+.kn-gov__table td {
+  padding: 12px 14px;
+  text-align: start;
+  border-bottom: 1px solid var(--border-basic-tertiary);
+  vertical-align: middle;
+  font-size: 0.8125rem;
+}
+
+.kn-gov__table th {
+  background: var(--surface-secondary-default);
+  color: var(--content-basic-secondary);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.kn-gov__table tbody tr {
+  cursor: pointer;
+  transition: background var(--transition-duration-fast-1)
+    var(--transition-function-global);
+}
+
+.kn-gov__table tbody tr:hover,
+.kn-gov__table tbody tr:focus-visible {
+  background: var(--surface-secondary-hover);
+  outline: none;
+}
+
+.kn-gov__table tbody tr.is-active {
+  background: color-mix(
+    in srgb,
+    var(--action-primary-default) 8%,
+    var(--surface-primary-default)
+  );
+  box-shadow: inset 3px 0 0 var(--action-primary-default);
+}
+
+.kn-gov__row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kn-gov__icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: var(--radius-2);
+  border: 1px solid var(--border-basic-tertiary);
+  background: var(--surface-secondary-default);
+  color: var(--content-basic-primary);
+  cursor: pointer;
+  transition:
+    border-color var(--transition-duration-fast-1) var(--transition-function-global),
+    background var(--transition-duration-fast-1) var(--transition-function-global),
+    transform var(--transition-duration-fast-1) var(--transition-function-global);
+}
+
+.kn-gov__icon-btn:hover {
+  border-color: var(--action-primary-default);
+  transform: translateY(-1px);
+}
+
+.kn-gov__table-title {
+  font-weight: 650;
+  max-width: none;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.kn-gov__table-file {
+  color: var(--content-basic-secondary);
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kn-gov__acl-cell {
+  max-width: none;
+  font-size: 0.82rem;
+  color: var(--content-basic-secondary, #64748b);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.kn-gov__pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.kn-gov__pagination--center {
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  padding: 12px 0 4px;
+  text-align: center;
+}
+
+.kn-gov__pagination-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.kn-gov__pagination-btn {
+  border: 1px solid var(--border-basic-tertiary);
+  background: var(--surface-secondary-default);
+  color: var(--content-basic-primary);
+  border-radius: var(--radius-2);
+  min-width: 34px;
+  height: 34px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+}
+
+.kn-gov__pagination-btn--icon {
+  padding: 0;
+  width: 34px;
+}
+
+.kn-gov__pagination-btn--page.is-active {
+  background: var(--action-primary-default);
+  border-color: var(--action-primary-default);
+  color: #fff;
+}
+
+.kn-gov__pagination-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.kn-gov__pagination-ellipsis {
+  min-width: 20px;
+  text-align: center;
+  color: var(--content-basic-secondary);
+  font-size: 0.875rem;
+}
+
+.kn-gov__th-actions,
+.kn-gov__td-actions {
+  width: 96px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.kn-gov__actions,
+.kn-acl__actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 6px;
+}
+
+.kn-gov__modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 4000;
+  display: grid;
+  place-items: center;
+  padding: var(--spacing-4);
+  background: rgb(15 23 42 / 45%);
+  backdrop-filter: blur(2px);
+}
+
+.kn-gov__panel,
+.kn-gov__table-panel,
+.kn-gov__detail {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+}
+
+.kn-gov__modal {
+  width: min(1120px, 100%);
+  height: min(92vh, 900px);
+  max-height: min(92vh, 900px);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-3);
+  border: 1px solid var(--border-basic-tertiary);
+  background: var(--surface-primary-default);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 22%);
+  overflow: hidden;
+}
+
+.kn-gov__modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  padding: var(--spacing-4) var(--spacing-5);
+  border-bottom: 1px solid var(--border-basic-tertiary);
+  background: var(--surface-secondary-default);
+}
+
+.kn-gov__modal-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.kn-gov__modal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.kn-gov__modal-close {
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border-basic-tertiary);
+  border-radius: var(--radius-2);
+  background: var(--surface-primary-default);
+  color: var(--content-basic-primary);
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.kn-gov__modal-close:hover {
+  background: var(--surface-secondary-hover);
+}
+
+.kn-gov__modal-body {
+  padding: var(--spacing-4) var(--spacing-5);
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.kn-gov__modal-content {
+  max-height: none;
+  min-height: 240px;
+}
+
+.kn-gov__modal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: var(--spacing-3) var(--spacing-5);
+  border-top: 1px solid var(--border-basic-tertiary);
+  background: var(--surface-secondary-default);
+}
+
+.kn-gov__native-note {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--content-basic-secondary);
+}
+
+.kn-gov__pdf-viewer {
+  display: grid;
+  gap: var(--spacing-3);
+  min-height: 0;
+  flex: 1;
+}
+
+.kn-gov__pdf-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.kn-gov__pdf-page-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+  color: var(--content-basic-secondary);
+}
+
+.kn-gov__pdf-page-input input {
+  width: 64px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-basic-tertiary);
+  border-radius: var(--radius-2);
+  background: var(--surface-primary-default);
+  color: var(--content-basic-primary);
+  font: inherit;
+}
+
+.kn-gov__filter-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+  font-size: 0.75rem;
+  color: var(--content-basic-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.kn-gov__magic-pen {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-basic-tertiary);
+  background: var(--surface-secondary-default);
+  color: var(--content-basic-primary);
+  font-size: 1rem;
+  cursor: pointer;
+  transition:
+    background var(--transition-duration-fast-1) var(--transition-function-global),
+    border-color var(--transition-duration-fast-1) var(--transition-function-global),
+    transform var(--transition-duration-fast-1) var(--transition-function-global);
+}
+
+.kn-gov__magic-pen:hover:not(:disabled) {
+  border-color: var(--action-primary-default);
+  transform: translateY(-1px);
+}
+
+.kn-gov__magic-pen:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.kn-gov__pdf-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--spacing-3);
+  min-height: 420px;
+  height: min(58vh, 560px);
+  align-items: stretch;
+}
+
+.kn-gov__pdf-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  border: 1px solid var(--border-basic-tertiary);
+  border-radius: var(--radius-3);
+  background: var(--surface-secondary-default);
+  padding: var(--spacing-3);
+}
+
+.kn-gov__pdf-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.8125rem;
+  flex-shrink: 0;
+}
+
+.kn-gov__pdf-pane-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kn-gov__pdf-loading {
+  margin: 0;
+  padding: var(--spacing-6);
+  text-align: center;
+  color: var(--content-basic-secondary);
+}
+
+.kn-gov__pdf-stage,
+.kn-gov__ocr-wrap,
+.kn-gov__broken-list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border-basic-tertiary);
+  border-radius: var(--radius-2);
+  background: #eceff3;
+}
+
+.kn-gov__pdf-stage {
+  padding: var(--spacing-3);
+  display: grid;
+  place-items: center;
+  transition: opacity 160ms ease;
+}
+
+.kn-gov__pdf-stage.is-loading .kn-gov__pdf-page-image {
+  opacity: 0.45;
+}
+
+.kn-gov__ocr-panel {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-basic-tertiary);
+  border-radius: var(--radius-2);
+  background: var(--surface-primary-default);
+  display: flex;
+  flex-direction: column;
+}
+
+.kn-gov__ocr-inline {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.kn-gov__ocr-backdrop,
+.kn-gov__ocr-inline-input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 12px;
+  border: 0;
+  overflow: auto;
+  font-family: inherit;
+  font-size: 0.875rem;
+  line-height: 1.65;
+  letter-spacing: normal;
+  white-space: pre-wrap;
+  word-break: break-word;
+  direction: rtl;
+  text-align: right;
+  box-sizing: border-box;
+}
+
+.kn-gov__ocr-backdrop {
+  z-index: 0;
+  pointer-events: none;
+  color: transparent;
+  background: var(--surface-primary-default);
+}
+
+.kn-gov__ocr-back-line {
+  min-height: 1.65em;
+  border-radius: 4px;
+}
+
+.kn-gov__ocr-back-line.is-broken {
+  background: color-mix(
+    in srgb,
+    var(--content-basic-warning, #b45309) 28%,
+    transparent
+  );
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--content-basic-warning, #b45309) 40%, transparent);
+}
+
+.kn-gov__ocr-back-line.is-dimmed {
+  opacity: 0.22;
+}
+
+.kn-gov__ocr-inline-input {
+  z-index: 1;
+  resize: none;
+  background: transparent;
+  color: var(--content-basic-primary);
+  caret-color: var(--content-basic-primary);
+  outline: none;
+}
+
+.kn-gov__ocr-inline-input:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.kn-gov__spinner-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  background: rgb(255 255 255 / 55%);
+  color: var(--content-basic-secondary);
+  font-size: 0.8125rem;
+}
+
+.kn-gov__spinner {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 3px solid var(--border-basic-tertiary);
+  border-top-color: var(--action-primary-default);
+  animation: kn-gov-spin 0.7s linear infinite;
+}
+
+@keyframes kn-gov-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.kn-gov__pdf-image-wrap {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+}
+
+.kn-gov__pdf-page-image {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 12%);
+  background: #fff;
+  transition: opacity 160ms ease;
+}
+
+.kn-gov__pdf-broken-box {
+  position: absolute;
+  z-index: 2;
+  padding: 0;
+  margin: 0;
+  border: 1.5px solid
+    color-mix(in srgb, var(--content-basic-warning, #b45309) 80%, transparent);
+  border-radius: 3px;
+  background: color-mix(
+    in srgb,
+    var(--content-basic-warning, #b45309) 28%,
+    transparent
+  );
+  cursor: pointer;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 35%);
+  transition:
+    background var(--transition-duration-fast-1) var(--transition-function-global),
+    transform var(--transition-duration-fast-1) var(--transition-function-global);
+}
+
+.kn-gov__pdf-broken-box:hover:not(:disabled) {
+  background: color-mix(
+    in srgb,
+    var(--content-basic-warning, #b45309) 42%,
+    transparent
+  );
+  transform: scale(1.01);
+}
+
+.kn-gov__pdf-broken-box:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.kn-gov__broken-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+  max-height: 88px;
+  overflow: auto;
+}
+
+.kn-gov__broken-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 5px 8px;
+  border-radius: var(--radius-2);
+  border: 1px solid
+    color-mix(in srgb, var(--content-basic-warning, #b45309) 40%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--content-basic-warning, #b45309) 12%,
+    transparent
+  );
+  color: inherit;
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+  text-align: start;
+}
+
+.kn-gov__broken-chip:hover:not(:disabled) {
+  border-color: var(--content-basic-warning, #b45309);
+}
+
+.kn-gov__broken-chip:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.kn-gov__broken-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  max-width: 28ch;
+}
+
+.kn-gov__fix-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  padding: var(--spacing-4);
+  background: rgb(15 23 42 / 45%);
+}
+
+.kn-gov__fix-modal {
+  width: min(520px, 100%);
+  max-height: min(80vh, 640px);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-3);
+  border: 1px solid var(--border-basic-tertiary);
+  background: var(--surface-primary-default);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 28%);
+  overflow: hidden;
+}
+
+.kn-gov__fix-modal-head,
+.kn-gov__fix-modal-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-basic-tertiary);
+}
+
+.kn-gov__fix-modal-foot {
+  border-bottom: 0;
+  border-top: 1px solid var(--border-basic-tertiary);
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.kn-gov__fix-modal-head h3 {
+  margin: 0;
+  flex: 1;
+  font-size: 1rem;
+}
+
+.kn-gov__fix-modal-body {
+  padding: 14px;
+  overflow: auto;
+  display: grid;
+  gap: 12px;
+}
+
+.kn-gov__fix-broken {
+  padding: 10px 12px;
+  border-radius: var(--radius-2);
+  border: 1px solid
+    color-mix(in srgb, var(--content-basic-warning, #b45309) 35%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--content-basic-warning, #b45309) 14%,
+    transparent
+  );
+  font-size: 0.875rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  direction: rtl;
+  text-align: right;
+}
+
+.kn-gov__pdf-ocr-editor {
+  width: 100%;
+  border: 0 !important;
+  border-radius: 0 !important;
+  resize: none;
+  box-shadow: none !important;
+}
+
+.kn-gov__broken-tag {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background: var(--surface-accent-emphasis-low-warning, #fde68a);
+  color: var(--content-basic-warning, #92400e);
+  font-size: 0.625rem;
+  font-weight: 700;
+}
+
+.kn-gov__detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  margin-bottom: var(--spacing-4);
+}
+
+.kn-gov__excerpt--full {
+  max-height: 280px;
+  overflow: auto;
+  padding: 12px;
+  border-radius: var(--radius-2);
+  background: var(--surface-secondary-default);
+  white-space: pre-wrap;
+}
+
+.kn-gov__empty--compact {
+  min-height: 160px;
+  padding: var(--spacing-4);
+}
+
+.kn-gov__header {
+  padding-bottom: var(--spacing-5);
+  border-bottom: 1px solid var(--border-basic-tertiary);
+}
+
+.kn-gov__title {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.kn-gov__desc {
+  margin: var(--spacing-2) 0 0;
+  max-width: 64ch;
+  color: var(--content-basic-secondary);
+  font-size: 0.875rem;
+  line-height: 1.55;
+}
+
+.kn-gov__stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+
+.kn-gov__stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-full);
+  background: var(--surface-secondary-default);
+  color: var(--content-basic-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.kn-gov__stat strong {
+  color: var(--content-basic-primary);
+  font-weight: 700;
+}
+
+.kn-gov__alert,
+.kn-gov__notice {
+  margin: 0;
+  border-radius: var(--radius-2);
+  padding: 10px 12px;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.kn-gov__alert {
+  background: #fff0ef;
+  color: #922b22;
+}
+
+.kn-gov__notice {
+  background: #fff6db;
+  color: #614d00;
+}
+
+.kn-gov__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+}
+
+.kn-gov__section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+}
+
+.kn-gov__section-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.kn-gov__section-desc {
+  margin: var(--spacing-1) 0 0;
+  color: var(--content-basic-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.kn-gov__panel {
+  border: 1px solid var(--border-basic-tertiary);
+  border-radius: var(--radius-3);
+  background: var(--surface-primary-default);
+  padding: var(--spacing-5);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kn-gov__form {
+  display: grid;
+  gap: var(--spacing-3);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kn-gov__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-3);
+  min-width: 0;
+  width: 100%;
+}
+
+.kn-gov__field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kn-gov__field--full {
+  grid-column: 1 / -1;
+}
+
+.kn-gov__label {
+  color: var(--content-basic-primary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.kn-gov__hint {
+  color: var(--content-basic-secondary);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.kn-gov__field input,
+.kn-gov__field select,
+.kn-gov__field textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border-basic-primary);
+  border-radius: var(--radius-2);
+  background: var(--surface-primary-default);
+  color: var(--content-basic-primary);
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 0.875rem;
+  transition: border-color var(--transition-duration-fast-1) var(--transition-function-global);
+}
+
+.kn-gov__field input:focus,
+.kn-gov__field select:focus,
+.kn-gov__field textarea:focus {
+  outline: none;
+  border-color: var(--action-primary-default);
+  box-shadow: 0 0 0 1px var(--action-primary-default);
+}
+
+.kn-gov__field textarea {
+  resize: vertical;
+  min-height: 120px;
+  line-height: 1.5;
+}
+
+.kn-gov__file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-3);
+}
+
+.kn-gov__file input[type="file"] {
+  padding: 8px;
+  border-style: dashed;
+  background: var(--surface-secondary-default);
+  cursor: pointer;
+}
+
+.kn-gov__file-name {
+  color: var(--content-basic-secondary);
+  font-size: 0.8125rem;
+}
+
+.kn-gov__form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--spacing-2);
+  padding-top: var(--spacing-2);
+}
+
+.kn-gov__empty {
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-2);
+  border: 1px dashed var(--border-basic-primary);
+  border-radius: var(--radius-3);
+  background: var(--surface-secondary-default);
+  color: var(--content-basic-secondary);
+  text-align: center;
+  padding: var(--spacing-6);
+}
+
+.kn-gov__empty p {
+  margin: 0;
+  max-width: 36ch;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.kn-gov__list {
+  display: grid;
+  gap: var(--spacing-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kn-gov__card {
+  display: grid;
+  gap: var(--spacing-3);
+  border: 1px solid var(--border-basic-tertiary);
+  border-radius: var(--radius-3);
+  background: var(--surface-primary-default);
+  padding: var(--spacing-4);
+}
+
+.kn-gov__card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+}
+
+.kn-gov__card-title {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.kn-gov__card-meta {
+  margin: 6px 0 0;
+  color: var(--content-basic-secondary);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.kn-gov__pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.kn-gov__pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-full);
+  padding: 3px 8px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--surface-secondary-default);
+  color: var(--content-basic-secondary);
+}
+
+.kn-gov__pill--draft {
+  background: var(--surface-secondary-default);
+  color: var(--content-basic-secondary);
+}
+
+.kn-gov__pill--in_review {
+  background: #fff6db;
+  color: #614d00;
+}
+
+.kn-gov__pill--approved {
+  background: #e8f1fb;
+  color: #1d4f91;
+}
+
+.kn-gov__pill--published {
+  background: #eaf6ed;
+  color: #1d6530;
+}
+
+.kn-gov__pill--deprecated,
+.kn-gov__pill--revoked {
+  background: #fff0ef;
+  color: #922b22;
+}
+
+.kn-gov__pill--extract {
+  background: #f3eefc;
+  color: #5b3d91;
+}
+
+.kn-gov__excerpt {
+  margin: 0;
+  color: var(--content-basic-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.kn-gov__versions {
+  margin: 0;
+  color: var(--content-basic-disabled);
+  font-size: 0.75rem;
+}
+
+.kn-gov__card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+  border-top: 1px solid var(--border-basic-tertiary);
+}
+
+.kn-gov__edit {
+  display: grid;
+  gap: var(--spacing-3);
+  padding: var(--spacing-3);
+  border-radius: var(--radius-2);
+  background: var(--surface-secondary-default);
+}
+
+.kn-gov__edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kn-gov__acl {
+  display: grid;
+  gap: var(--spacing-4);
+  min-width: 0;
+}
+
+.kn-acl {
+  display: grid;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+
+.kn-acl__policy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-3);
+  border: 1px solid var(--border-basic-tertiary);
+  background: linear-gradient(
+    135deg,
+    var(--surface-secondary-default) 0%,
+    var(--surface-primary-default) 100%
+  );
+}
+
+.kn-acl__policy-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.kn-acl__policy-copy strong {
+  font-size: 0.875rem;
+}
+
+.kn-acl__policy-copy p {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--content-basic-secondary);
+}
+
+.kn-acl__switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8125rem;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.kn-acl__tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-full);
+  background: var(--surface-secondary-default);
+  border: 1px solid var(--border-basic-tertiary);
+  width: fit-content;
+  max-width: 100%;
+}
+
+.kn-acl__tab {
+  border: 0;
+  background: transparent;
+  color: var(--content-basic-secondary);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  padding: 8px 14px;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+}
+
+.kn-acl__tab.is-active {
+  background: var(--surface-primary-default);
+  color: var(--content-basic-primary);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+}
+
+.kn-acl__toolbar {
+  display: grid;
+  gap: 8px;
+}
+
+.kn-acl__add,
+.kn-acl__custom {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.kn-acl__add input,
+.kn-acl__custom input {
+  flex: 1;
+  min-width: 160px;
+  border: 1px solid var(--border-basic-primary);
+  border-radius: var(--radius-2);
+  background: var(--surface-primary-default);
+  color: var(--content-basic-primary);
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.kn-acl__add input:focus,
+.kn-acl__custom input:focus,
+.kn-acl__cell-input:focus {
+  outline: none;
+  border-color: var(--action-primary-default);
+  box-shadow: 0 0 0 1px var(--action-primary-default);
+}
+
+.kn-acl__table-wrap {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: visible;
+  border: 1px solid var(--border-basic-tertiary);
+  border-radius: var(--radius-3);
+  background: var(--surface-primary-default);
+}
+
+.kn-acl__table-wrap--paged {
+  overflow-y: visible;
+  max-height: none;
+}
+
+.kn-acl__table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 520px;
+  table-layout: auto;
+}
+
+.kn-acl__table--simple {
+  min-width: 520px;
+}
+
+.kn-acl__user-cell {
+  display: grid;
+  gap: 2px;
+}
+
+.kn-acl__username {
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+.kn-acl__role {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  background: var(--surface-secondary-default);
+  border: 1px solid var(--border-basic-tertiary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--content-basic-primary);
+  white-space: nowrap;
+}
+
+.kn-acl__table th,
+.kn-acl__table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-basic-tertiary);
+  vertical-align: middle;
+  text-align: start;
+}
+
+.kn-acl__table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-secondary-default);
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--content-basic-secondary);
+  white-space: nowrap;
+}
+
+.kn-acl__table tbody tr:hover {
+  background: color-mix(
+    in srgb,
+    var(--action-primary-default) 5%,
+    transparent
+  );
+}
+
+.kn-acl__table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.kn-acl__th-key,
+.kn-acl__td-key {
+  min-width: 200px;
+}
+
+.kn-acl__th-name,
+.kn-acl__td-name {
+  min-width: 120px;
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+
+.kn-acl__meta {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.6875rem;
+  color: var(--content-basic-secondary);
+}
+
+.kn-acl__td-actions {
+  vertical-align: middle;
+}
+
+.kn-acl__icon-btn {
+  width: 30px;
+  height: 30px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--radius-2);
+  border: 1px solid var(--border-basic-tertiary);
+  background: var(--surface-secondary-default);
+  color: var(--content-basic-primary);
+  cursor: pointer;
+}
+
+.kn-acl__icon-btn:hover {
+  border-color: var(--action-primary-default);
+  color: var(--action-primary-default);
+}
+
+.kn-acl__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kn-acl__chip {
+  border: 1px solid var(--border-basic-tertiary);
+  background: var(--surface-secondary-default);
+  color: var(--content-basic-secondary);
+  border-radius: var(--radius-full);
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kn-acl__chip.is-on {
+  background: color-mix(
+    in srgb,
+    var(--action-primary-default) 14%,
+    transparent
+  );
+  border-color: var(--action-primary-default);
+  color: var(--action-primary-default);
+}
+
+.kn-acl__chip--all.is-on {
+  background: color-mix(
+    in srgb,
+    var(--content-basic-positive, #007031) 14%,
+    transparent
+  );
+  border-color: var(--content-basic-positive, #007031);
+  color: var(--content-basic-positive, #007031);
+}
+
+.kn-acl__chip.is-disabled,
+.kn-acl__chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.kn-acl__modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  display: grid;
+  place-items: center;
+  padding: var(--spacing-4);
+  background: rgb(15 23 42 / 45%);
+}
+
+.kn-acl__modal {
+  width: min(520px, 100%);
+  max-height: min(84vh, 640px);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-3);
+  border: 1px solid var(--border-basic-tertiary);
+  background: var(--surface-primary-default);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 28%);
+  overflow: hidden;
+}
+
+.kn-acl__modal-head,
+.kn-acl__modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-basic-tertiary);
+}
+
+.kn-acl__modal-foot {
+  border-bottom: 0;
+  border-top: 1px solid var(--border-basic-tertiary);
+  justify-content: flex-end;
+}
+
+.kn-acl__modal-head h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.kn-acl__modal-sub {
+  margin: 4px 0 0;
+  font-size: 0.75rem;
+  color: var(--content-basic-secondary);
+}
+
+.kn-acl__modal-body {
+  padding: 14px;
+  overflow: auto;
+  display: grid;
+  gap: 12px;
+}
+
+.kn-acl__th-check,
+.kn-acl__td-check {
+  text-align: center;
+  width: 72px;
+}
+
+.kn-acl__th-actions,
+.kn-acl__td-actions {
+  width: 120px;
+  min-width: 120px;
+  text-align: center;
+  padding-inline: 12px;
+  white-space: nowrap;
+}
+
+.kn-acl__cell-input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--content-basic-primary);
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 0.8125rem;
+}
+
+.kn-acl__cell-input:hover {
+  border-color: var(--border-basic-tertiary);
+  background: var(--surface-secondary-default);
+}
+
+.kn-acl__check {
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.kn-acl__check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--action-primary-default);
+  cursor: pointer;
+}
+
+.kn-acl__check input:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.kn-acl__remove,
+.kn-acl__close {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--radius-2);
+  border: 1px solid var(--border-basic-tertiary);
+  background: var(--surface-secondary-default);
+  color: var(--content-basic-secondary);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.kn-acl__remove--trash {
+  color: #dc2626;
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+.kn-acl__remove--trash:hover {
+  color: #fff;
+  background: #dc2626;
+  border-color: #dc2626;
+}
+
+.kn-acl__close:hover {
+  color: var(--content-basic-primary);
+  border-color: var(--action-primary-default);
+}
+
+.kn-acl__modal-lead {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--content-basic-secondary);
+}
+
+.kn-acl__empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--content-basic-secondary);
+  font-size: 0.875rem;
+  background: var(--surface-secondary-default);
+}
+
+.kn-acl__hint {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--content-basic-secondary);
+}
+
+.kn-acl__advanced {
+  border-top: 1px dashed var(--border-basic-tertiary);
+  padding-top: 8px;
+}
+
+.kn-acl__advanced summary {
+  cursor: pointer;
+  font-size: 0.75rem;
+  color: var(--content-basic-secondary);
+  user-select: none;
+}
+
+.kn-acl__json {
+  margin: 8px 0 0;
+  padding: 12px;
+  border-radius: var(--radius-2);
+  background: var(--surface-secondary-default);
+  border: 1px solid var(--border-basic-tertiary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  line-height: 1.45;
+  overflow: auto;
+  max-height: 220px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.kn-gov__acl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-3);
+  padding-top: 4px;
+  border-top: 1px solid var(--border-basic-tertiary);
+}
+
+.kn-gov__acl-msg {
+  color: var(--content-basic-secondary);
+  font-size: 0.8125rem;
+}
+
+.kn-gov__acl-msg.is-ok {
+  color: #1d6530;
+}
+
+@media (max-width: 960px) {
+  .kn-gov__steps {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .kn-gov__step-item {
+    flex-direction: column;
+  }
+
+  .kn-gov__step-arrow {
+    width: 100%;
+    height: 18px;
+    transform: rotate(90deg);
+  }
+
+  [dir="rtl"] .kn-gov__step-arrow {
+    transform: rotate(90deg);
+  }
+
+  .kn-gov__workspace,
+  .kn-gov__workflow,
+  .kn-gov__section.kn-gov__workspace,
+  .kn-gov__section.kn-gov__workflow {
+    grid-template-columns: 1fr;
+  }
+
+  .kn-gov__workspace > .kn-gov__panel,
+  .kn-gov__workspace > .kn-gov__detail {
+    overflow: visible;
+  }
+
+  .kn-gov__queue,
+  .kn-gov__guide--rail {
+    position: static;
+    max-height: none;
+  }
+
+  .kn-gov__pdf-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .kn-gov {
+    padding: var(--spacing-4);
+  }
+
+  .kn-gov__grid {
+    grid-template-columns: 1fr;
+  }
+
+  .kn-gov__card-top {
+    flex-direction: column;
+  }
+
+  .kn-gov__pills {
+    justify-content: flex-start;
+  }
+
+  .kn-gov__step-hint {
+    display: none;
+  }
+}

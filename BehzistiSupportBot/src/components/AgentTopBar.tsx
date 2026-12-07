@@ -18,7 +18,6 @@ type Props = {
 
 export function AgentTopBar({
   appName,
-  orgLabel,
   logoutLabel,
   loginLabel,
   accountLabel,
@@ -49,14 +48,7 @@ export function AgentTopBar({
 
   return (
     <header className="kn-topbar" role="banner">
-      <Link href="/overview" className="kn-topbar__brand" aria-label={appName}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/behzisti-logo.png" alt="" className="kn-topbar__logo" />
-        <span className="kn-topbar__titles">
-          <span className="kn-topbar__app">{appName}</span>
-          <span className="kn-topbar__org">{orgLabel}</span>
-        </span>
-      </Link>
+      <span className="kn-topbar__spacer" aria-hidden="true" />
 
       <div className="kn-topbar__actions">
         {user ? (
@@ -72,7 +64,7 @@ export function AgentTopBar({
             </a>
           </div>
         ) : (
-          <Link className="kn-topbar__login" href="/login">
+          <Link className="kn-topbar__login" href="/login" aria-label={appName}>
             {loginLabel}
           </Link>
         )}

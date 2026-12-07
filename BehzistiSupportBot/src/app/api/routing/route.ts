@@ -6,6 +6,7 @@ import {
   setAgentDeleted,
   setAgentOnline,
   setBusinessHours,
+  setDepartmentOrgTree,
   setDistributionMode,
   setMaxOpenChatsPerAgent,
   upsertAgent,
@@ -13,7 +14,11 @@ import {
   upsertTeam,
 } from "@/lib/routing";
 import { listSessions } from "@/lib/store";
-import type { BusinessHours, DistributionMode } from "@/lib/types";
+import type {
+  BusinessHours,
+  DepartmentOrgNode,
+  DistributionMode,
+} from "@/lib/types";
 import { corsPreflight, withCors as applyCors } from "@/lib/http/cors";
 import { requireAuth } from "@/lib/http/authz";
 import {
@@ -90,6 +95,7 @@ export async function POST(req: Request) {
         | "setMaxOpenChats"
         | "setBusinessHours"
         | "upsertDepartment"
+        | "setDepartmentOrgTree"
         | "upsertTeam"
         | "upsertAgent"
         | "setAgentOnline"
@@ -97,6 +103,8 @@ export async function POST(req: Request) {
       distributionMode?: DistributionMode | "manual" | "automatic";
       maxOpenChatsPerAgent?: number;
       businessHours?: BusinessHours;
+      departmentId?: string;
+      orgTree?: DepartmentOrgNode[];
       department?: {
         id?: string;
         name: string;
@@ -178,6 +186,27 @@ export async function POST(req: Request) {
       }
       const store = await upsertDepartment(body.department);
       return withCors(NextResponse.json(store));
+    }
+
+    if (body.action === "setDepartmentOrgTree") {
+      const denied = need("manageDepartment");
+      if (denied) return denied;
+      if (!body.departmentId?.trim()) {
+        return withCors(
+          NextResponse.json({ error: "departmentId لازم است" }, { status: 400 }),
+        );
+      }
+      try {
+        const store = await setDepartmentOrgTree(
+          body.departmentId,
+          body.orgTree || [],
+        );
+        return withCors(NextResponse.json(store));
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "ORG_TREE_UPDATE_FAILED";
+        return withCors(NextResponse.json({ error: message }, { status: 400 }));
+      }
     }
 
     if (body.action === "upsertTeam") {

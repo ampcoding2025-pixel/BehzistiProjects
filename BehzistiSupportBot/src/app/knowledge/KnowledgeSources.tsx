@@ -7,7 +7,7 @@ import { useLocale } from "@/lib/i18n/locale";
 import { AgentTopBar } from "@/components/AgentTopBar";
 import { Copilot } from "./Copilot";
 import { LaunchGuide } from "./LaunchGuide";
-import { Overview } from "./Overview";
+import { Workspace, type MeWorkspace } from "./Workspace";
 import { Playground } from "./Playground";
 import { HowItWorks } from "./HowItWorks";
 import { Profile } from "./Profile";
@@ -16,9 +16,14 @@ import { AiSettings } from "./AiSettings";
 import { DatabaseSources } from "./DatabaseSources";
 import { Departments } from "./Departments";
 import { Governance } from "./Governance";
+import { DocumentAccess } from "./DocumentAccess";
+import { CategoryAccess } from "./CategoryAccess";
+import { canAccessNav, type PanelNavId } from "@/lib/nav-access";
+import type { KnowledgeShareTarget, MemberAccess } from "@/lib/types";
 import "./knowledge.css";
 import "./launch-guide.css";
 import "./overview.css";
+import "./workspace.css";
 import "./profile.css";
 import "./skills.css";
 import "./copilot.css";
@@ -37,6 +42,9 @@ type KnowledgeSource = {
   lastUpdated: string;
   addedBy: string;
   tags?: string[];
+  /** Present when row comes from an uploaded knowledge file */
+  uploadId?: string;
+  shares?: KnowledgeShareTarget[];
 };
 
 type OllamaStatus = {
@@ -47,26 +55,16 @@ type OllamaStatus = {
   loading: boolean;
 };
 
-type NavId =
-  | "launch-guide"
-  | "overview"
-  | "profile"
-  | "skills"
-  | "knowledge"
-  | "governance"
-  | "departments"
-  | "playground"
-  | "how-it-works"
-  | "copilot"
-  | "settings";
+type NavId = PanelNavId;
 
 const NAV_IDS: NavId[] = [
-  "launch-guide",
   "overview",
+  "launch-guide",
   "profile",
   "skills",
   "knowledge",
   "governance",
+  "access",
   "departments",
   "playground",
   "how-it-works",
@@ -91,31 +89,8 @@ const PAGE_SIZE = 10;
 
 type SourceCounts = Record<SourceType, number>;
 
-function formatTemplate(template: string, values: Record<string, string | number>) {
-  return template.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key] ?? ""));
-}
-
 function uiSourceParam(filter: SourceType): string {
   return filter;
-}
-
-/** Build page list with ellipsis, e.g. [1, "…", 4, 5, 6, "…", 12] */
-function getPageItems(current: number, total: number): Array<number | "…"> {
-  if (total <= 7) {
-    return Array.from({ length: total }, (_, i) => i + 1);
-  }
-  const items: Array<number | "…"> = [];
-  const push = (n: number | "…") => {
-    if (items[items.length - 1] !== n) items.push(n);
-  };
-  push(1);
-  const start = Math.max(2, current - 1);
-  const end = Math.min(total - 1, current + 1);
-  if (start > 2) push("…");
-  for (let i = start; i <= end; i++) push(i);
-  if (end < total - 1) push("…");
-  push(total);
-  return items;
 }
 
 export function KnowledgeSources() {
@@ -147,25 +122,74 @@ export function KnowledgeSources() {
   });
   const rootRef = useRef<HTMLDivElement>(null);
   const go = (path: string) => router.push(path);
+  const [me, setMe] = useState<MeWorkspace | null>(null);
+  const [meLoading, setMeLoading] = useState(true);
+  const [access, setAccess] = useState<MemberAccess | null>(null);
+  const [bypassed, setBypassed] = useState(false);
+  const [myRole, setMyRole] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/me", { cache: "no-store" });
+        const data = await res.json();
+        if (cancelled) return;
+        if (res.ok) {
+          setMe(data as MeWorkspace);
+          setAccess((data.access as MemberAccess) || null);
+          setBypassed(Boolean(data.bypassed));
+          setMyRole(data.agent?.role || data.directory?.assignedRole || null);
+        }
+      } catch {
+        /* keep panel usable */
+      } finally {
+        if (!cancelled) setMeLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-  const sideNav = useMemo(
-    () =>
-      [
-        { id: "overview" as const, label: t.nav.overview },
-        { id: "launch-guide" as const, label: t.nav.launchGuide },
-        { id: "profile" as const, label: t.nav.profile },
-        { id: "skills" as const, label: t.nav.skills },
-        { id: "knowledge" as const, label: t.nav.knowledge, badge: "!" },
-        {
-          id: "governance" as const,
-          label: dir === "rtl" ? "حاکمیت دانش" : "Knowledge governance",
-        },
-        { id: "departments" as const, label: t.nav.departments },
-        { id: "playground" as const, label: t.nav.playground },
-        { id: "how-it-works" as const, label: t.nav.howItWorks },
-      ] satisfies Array<{ id: NavId; label: string; badge?: string }>,
-    [t, dir],
+  const navOpts = useMemo(
+    () => ({ bypassed, role: myRole }),
+    [bypassed, myRole],
   );
+
+  const sideNav = useMemo(() => {
+    const all = [
+      {
+        id: "overview" as const,
+        label: dir === "rtl" ? "فضای کاری من" : "My workspace",
+      },
+      { id: "launch-guide" as const, label: t.nav.launchGuide },
+      { id: "skills" as const, label: t.nav.skills },
+      { id: "knowledge" as const, label: t.nav.knowledge },
+      {
+        id: "governance" as const,
+        label: dir === "rtl" ? "مدیریت دانش" : "Knowledge management",
+      },
+      {
+        id: "access" as const,
+        label: dir === "rtl" ? "اعطای دسترسی" : "Grant access",
+      },
+      { id: "departments" as const, label: t.nav.departments },
+      { id: "playground" as const, label: t.nav.playground },
+      { id: "how-it-works" as const, label: t.nav.howItWorks },
+    ] satisfies Array<{ id: NavId; label: string; badge?: string }>;
+    return all.filter((item) => canAccessNav(item.id, access, navOpts));
+  }, [t, dir, access, navOpts]);
+
+  const canSettings = canAccessNav("settings", access, navOpts);
+  const canProfile = canAccessNav("profile", access, navOpts);
+  const showBottomNav = canSettings || canProfile;
+
+  useEffect(() => {
+    if (meLoading) return;
+    if (!canAccessNav(activeNav, access, navOpts)) {
+      router.replace("/overview");
+    }
+  }, [activeNav, access, navOpts, meLoading, router]);
 
   const filters = useMemo(
     () =>
@@ -229,7 +253,12 @@ export function KnowledgeSources() {
         pageSize: String(PAGE_SIZE),
         source: uiSourceParam(nextFilter),
       });
-      const res = await fetch(`/api/knowledge?${params.toString()}`);
+      const [res, uploadRes] = await Promise.all([
+        fetch(`/api/knowledge?${params.toString()}`),
+        nextFilter === "database" || nextFilter === "url"
+          ? Promise.resolve(null)
+          : fetch("/api/knowledge/upload", { cache: "no-store" }),
+      ]);
       const data = (await res.json()) as {
         page?: number;
         pageSize?: number;
@@ -244,7 +273,7 @@ export function KnowledgeSources() {
           meta?: Record<string, string>;
         }>;
       };
-      const docs = (data.docs ?? []).map((d) => {
+      const docs: KnowledgeSource[] = (data.docs ?? []).map((d) => {
         const type = mapSourceType(d.source);
         return {
           id: d.id,
@@ -262,16 +291,61 @@ export function KnowledgeSources() {
                 : d.meta?.source || "Law · data/knowledge/laws",
         };
       });
-      setSources(docs);
+
+      let uploadRows: KnowledgeSource[] = [];
+      if (uploadRes?.ok) {
+        const uploadData = (await uploadRes.json()) as {
+          items?: Array<{
+            id: string;
+            title: string;
+            source?: string;
+            updatedAt?: string;
+            ownerId?: string;
+            createdBy?: string;
+            originalFileName?: string;
+            governance?: { status?: string };
+            shares?: KnowledgeShareTarget[];
+          }>;
+        };
+        uploadRows = (uploadData.items || [])
+          .filter((it) => (it.governance?.status || "") === "published")
+          .map((it) => {
+            const src = (it.source || "circular") as "faq" | "circular" | "law";
+            const type = mapSourceType(src);
+            return {
+              id: `upload:${it.id}`,
+              uploadId: it.id,
+              type,
+              title: it.title,
+              lastUpdated: (it.updatedAt || "").slice(0, 10),
+              addedBy: it.ownerId || it.createdBy || "",
+              meta: it.originalFileName || "upload",
+              shares: it.shares || [],
+            } satisfies KnowledgeSource;
+          })
+          .filter((row) => nextFilter === "all" || row.type === nextFilter);
+      }
+
+      // Uploads first so ACL columns are visible without paging past static corpus
+      const merged =
+        nextPage === 1 ? [...uploadRows, ...docs] : docs;
+      setSources(merged);
       setPage(data.page ?? nextPage);
-      setTotal(data.total ?? docs.length);
+      const uploadExtra = uploadRows.length;
+      setTotal((data.total ?? docs.length) + uploadExtra);
       setTotalPages(Math.max(1, data.totalPages ?? 1));
       setCounts((current) => ({
-        all: data.counts?.all ?? 0,
+        all: (data.counts?.all ?? 0) + uploadExtra,
         url: data.counts?.url ?? 0,
-        file: data.counts?.file ?? 0,
-        article: data.counts?.article ?? 0,
-        faq: data.counts?.faq ?? 0,
+        file:
+          (data.counts?.file ?? 0) +
+          uploadRows.filter((u) => u.type === "file").length,
+        article:
+          (data.counts?.article ?? 0) +
+          uploadRows.filter((u) => u.type === "article").length,
+        faq:
+          (data.counts?.faq ?? 0) +
+          uploadRows.filter((u) => u.type === "faq").length,
         database: current.database,
       }));
     } catch {
@@ -333,9 +407,6 @@ export function KnowledgeSources() {
   const setDatabaseCount = (database: number) =>
     setCounts((current) => ({ ...current, database }));
 
-  const rangeFrom = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
-  const rangeTo = Math.min(page * PAGE_SIZE, total);
-
   const needsSetup =
     (!sourcesLoading && counts.all === 0) || (!ollama.loading && !ollama.ready);
 
@@ -351,26 +422,13 @@ export function KnowledgeSources() {
             <audio preload="auto" id="sound-new_visitor" />
           </div>
 
-          <AgentTopBar
-            appName={t.nav.aiAgent}
-            orgLabel={dir === "rtl" ? "سازمان بهزیستی کشور" : "State Welfare Organization"}
-            logoutLabel={t.nav.logout}
-            loginLabel={t.nav.login}
-            accountLabel={dir === "rtl" ? "حساب کاربری" : "Account"}
-          />
-
           <div className="kn-page-content">
             <div className="kn-agent-detail-layout">
               {/* Contextual side navigation — LiveChat AI Agent */}
               <aside className="kn-side-nav" aria-label={t.nav.aiAgent}>
                 <div className="kn-side-nav__content">
                   <div className="kn-side-nav__agent-field">
-                    <div className="kn-side-nav__avatar kn-side-nav__avatar--with-status">
-                      <span
-                        className="kn-side-nav__status kn-side-nav__status--accept"
-                        role="status"
-                        data-testid="avatar__status"
-                      />
+                    <div className="kn-side-nav__avatar">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         alt={t.nav.aiAgent}
@@ -428,71 +486,110 @@ export function KnowledgeSources() {
                     );
                   })}
 
-                  <div className="kn-side-nav__divider">
-                    <div className="kn-side-nav__divider-line" data-testid="divider-line-left" />
-                    <div className="kn-side-nav__divider-line" data-testid="divider-line-right" />
-                  </div>
+                  {showBottomNav ? (
+                    <div className="kn-side-nav__divider">
+                      <div className="kn-side-nav__divider-line" data-testid="divider-line-left" />
+                      <div className="kn-side-nav__divider-line" data-testid="divider-line-right" />
+                    </div>
+                  ) : null}
 
-                  <div
-                    className="kn-side-nav__item"
-                    data-active={activeNav === "settings" ? "true" : "false"}
-                    data-testid={
-                      activeNav === "settings"
-                        ? "side-navigation-active-item-test-id"
-                        : "side-navigation-item-test-id"
-                    }
-                  >
-                    <Link
-                      href="/settings"
-                      className={`kn-side-nav__anchor${activeNav === "settings" ? " is-active" : ""}`}
-                      aria-current={activeNav === "settings" ? "page" : undefined}
-                      aria-label={t.nav.settings}
-                      data-testid="settings-nav-item"
+                  {canProfile ? (
+                    <div
+                      className="kn-side-nav__item"
+                      data-active={activeNav === "profile" ? "true" : "false"}
+                      data-testid={
+                        activeNav === "profile"
+                          ? "side-navigation-active-item-test-id"
+                          : "side-navigation-item-test-id"
+                      }
                     >
-                      <span className="kn-side-nav__left-node" data-testid="side-navigation-parent-icon">
-                        <NavIcon id="settings" />
-                      </span>
-                      <span className={`kn-side-nav__label${activeNav === "settings" ? " is-active" : ""}`}>
-                        <div data-testid="tooltip-trigger">
-                          <div className="kn-text">{t.nav.settings}</div>
-                        </div>
-                      </span>
-                      <span className="kn-side-nav__right-node">
-                        <span className="kn-side-nav__badge" aria-hidden="true">
-                          !
+                      <Link
+                        href="/profile"
+                        className={`kn-side-nav__anchor${activeNav === "profile" ? " is-active" : ""}`}
+                        aria-current={activeNav === "profile" ? "page" : undefined}
+                      >
+                        <span className="kn-side-nav__left-node" data-testid="side-navigation-parent-icon">
+                          <NavIcon id="profile" />
                         </span>
-                      </span>
-                    </Link>
-                  </div>
+                        <span className={`kn-side-nav__label${activeNav === "profile" ? " is-active" : ""}`}>
+                          <div data-testid="tooltip-trigger">
+                            <div className="kn-text">{t.nav.profile}</div>
+                          </div>
+                        </span>
+                        <span className="kn-side-nav__right-node" />
+                      </Link>
+                    </div>
+                  ) : null}
+
+                  {canSettings ? (
+                    <div
+                      className="kn-side-nav__item"
+                      data-active={activeNav === "settings" ? "true" : "false"}
+                      data-testid={
+                        activeNav === "settings"
+                          ? "side-navigation-active-item-test-id"
+                          : "side-navigation-item-test-id"
+                      }
+                    >
+                      <Link
+                        href="/settings"
+                        className={`kn-side-nav__anchor${activeNav === "settings" ? " is-active" : ""}`}
+                        aria-current={activeNav === "settings" ? "page" : undefined}
+                        aria-label={t.nav.settings}
+                        data-testid="settings-nav-item"
+                      >
+                        <span className="kn-side-nav__left-node" data-testid="side-navigation-parent-icon">
+                          <NavIcon id="settings" />
+                        </span>
+                        <span className={`kn-side-nav__label${activeNav === "settings" ? " is-active" : ""}`}>
+                          <div data-testid="tooltip-trigger">
+                            <div className="kn-text">{t.nav.settings}</div>
+                          </div>
+                        </span>
+                        <span className="kn-side-nav__right-node" />
+                      </Link>
+                    </div>
+                  ) : null}
 
                 </div>
               </aside>
 
-              <div
-                className={`kn-agent-main${
-                  activeNav === "launch-guide"
-                    ? " kn-agent-main--overview"
-                    : activeNav === "overview"
-                      ? " kn-agent-main--overview-page"
-                      : activeNav === "profile"
-                        ? " kn-agent-main--profile-page"
-                        : activeNav === "skills"
-                          ? " kn-agent-main--skills-page"
-                          : activeNav === "knowledge"
-                            ? " kn-agent-main--knowledge-page"
-                            : activeNav === "departments"
-                              ? " kn-agent-main--departments-page"
-                            : activeNav === "playground"
-                              ? " kn-agent-main--playground-page"
-                              : activeNav === "how-it-works"
-                                ? " kn-agent-main--how-it-works-page"
-                              : activeNav === "copilot"
-                                ? " kn-agent-main--copilot-page"
-                                : activeNav === "settings"
-                                  ? " kn-agent-main--settings-page"
-                                : ""
-                }`}
-              >
+              <div className="kn-agent-column">
+                <AgentTopBar
+                  appName={t.nav.aiAgent}
+                  orgLabel={dir === "rtl" ? "سازمان بهزیستی کشور" : "State Welfare Organization"}
+                  logoutLabel={t.nav.logout}
+                  loginLabel={t.nav.login}
+                  accountLabel={dir === "rtl" ? "حساب کاربری" : "Account"}
+                />
+                <div
+                  className={`kn-agent-main${
+                    activeNav === "launch-guide"
+                      ? " kn-agent-main--overview"
+                      : activeNav === "overview"
+                        ? " kn-agent-main--overview-page"
+                        : activeNav === "profile"
+                          ? " kn-agent-main--profile-page"
+                          : activeNav === "skills"
+                            ? " kn-agent-main--skills-page"
+                            : activeNav === "knowledge"
+                              ? " kn-agent-main--knowledge-page"
+                              : activeNav === "departments"
+                                ? " kn-agent-main--departments-page"
+                              : activeNav === "playground"
+                                ? " kn-agent-main--playground-page"
+                                : activeNav === "how-it-works"
+                                  ? " kn-agent-main--how-it-works-page"
+                                : activeNav === "copilot"
+                                  ? " kn-agent-main--copilot-page"
+                                  : activeNav === "settings"
+                                    ? " kn-agent-main--settings-page"
+                                    : activeNav === "governance" ||
+                                        activeNav === "access"
+                                      ? " kn-agent-main--governance-page"
+                                  : ""
+                  }`}
+                >
                 {activeNav === "launch-guide" ? (
                   <LaunchGuide
                     onAddWebsite={() => go("/knowledge")}
@@ -500,12 +597,12 @@ export function KnowledgeSources() {
                     onConnectChannels={() => go("/overview")}
                   />
                 ) : activeNav === "overview" ? (
-                  <Overview
-                    knowledgeCount={sources.length}
-                    skillsCount={4}
-                    onManageKnowledge={() => go("/knowledge")}
-                    onBrowseSkills={() => go("/skills")}
-                    onOpenProfile={() => go("/profile")}
+                  <Workspace
+                    me={me}
+                    loading={meLoading}
+                    canGovernance={canAccessNav("governance", access, navOpts)}
+                    canDepartments={canAccessNav("departments", access, navOpts)}
+                    canSettings={canSettings}
                   />
                 ) : activeNav === "profile" ? (
                   <Profile />
@@ -513,8 +610,10 @@ export function KnowledgeSources() {
                   <Skills />
                 ) : activeNav === "governance" ? (
                   <Governance />
+                ) : activeNav === "access" ? (
+                  <CategoryAccess />
                 ) : activeNav === "departments" ? (
-                  <Departments />
+                  <Departments access={access} bypassed={bypassed} role={myRole} />
                 ) : activeNav === "playground" ? (
                   <Playground />
                 ) : activeNav === "how-it-works" ? (
@@ -650,251 +749,8 @@ export function KnowledgeSources() {
                                     messages={t.knowledge.databaseSources}
                                     onConnectionsCount={setDatabaseCount}
                                   />
-                                ) : sourcesLoading ? (
-                                  <p className="kn-sources-loading">{t.knowledge.loading}</p>
-                                ) : total === 0 ? (
-                                  <div className="kn-empty-state kn-empty-state--full kn-empty-state--centered">
-                                    <div
-                                      className="kn-empty-state__icon--full"
-                                      data-testid="icon"
-                                    >
-                                      <span className="kn-icon">
-                                        <svg
-                                          viewBox="0 0 24 24"
-                                          fill="none"
-                                          width="48"
-                                          height="48"
-                                          color="var(--content-basic-secondary)"
-                                          aria-hidden="true"
-                                        >
-                                          <path
-                                            d="M12 5.99996C10.6318 5.21005 9.07983 4.79419 7.5 4.79419C5.92017 4.79419 4.36817 5.21005 3 5.99996V19C4.36817 18.21 5.92017 17.7942 7.5 17.7942C9.07983 17.7942 10.6318 18.2101 12 19M12 5.99996C13.3682 5.21005 14.9202 4.79419 16.5 4.79419C18.0798 4.79419 19.6318 5.21009 21 6V19C19.6318 18.2101 18.0798 17.7942 16.5 17.7942C14.9202 17.7942 13.3682 18.2101 12 19M12 5.99996V19"
-                                            stroke="currentcolor"
-                                            strokeWidth="2"
-                                            strokeLinecap="round"
-                                            strokeLinejoin="round"
-                                          />
-                                        </svg>
-                                      </span>
-                                    </div>
-                                    <h4 className="kn-empty-state__title">
-                                      {t.knowledge.emptyTitle}
-                                    </h4>
-                                    <span className="kn-empty-state__description">
-                                      {t.knowledge.emptyDesc}
-                                    </span>
-                                    <div className="kn-empty-state__actions">
-                                      <div
-                                        className="kn-action-menu"
-                                        data-testid="action-menu-trigger-button"
-                                      >
-                                        <button
-                                          aria-disabled="false"
-                                          className="kn-btn kn-btn--primary kn-btn--sm"
-                                          type="button"
-                                          aria-expanded={menuOpen === "empty"}
-                                          aria-haspopup="menu"
-                                          aria-label="add-source"
-                                          onClick={() =>
-                                            setMenuOpen((m) => (m === "empty" ? null : "empty"))
-                                          }
-                                        >
-                                          <div className="kn-btn__content">{t.knowledge.addSource}</div>
-                                        </button>
-                                        {menuOpen === "empty" ? (
-                                          <div
-                                            className="kn-action-menu__list kn-action-menu__list--center"
-                                            role="menu"
-                                          >
-                                            <AddSourceItems
-                                              onClose={() => setMenuOpen(null)}
-                                              onAddDatabase={() => {
-                                                setFilter("database");
-                                              }}
-                                            />
-                                          </div>
-                                        ) : null}
-                                      </div>
-                                    </div>
-                                  </div>
                                 ) : (
-                                  <div className="kn-overflow-table" dir={dir}>
-                                    <div className="kn-table__container">
-                                      <div className="kn-table__scroller" data-table-scroller="true">
-                                        <table className="kn-table kn-table--large">
-                                          <thead>
-                                            <tr className="kn-table__header kn-table__header--small">
-                                              <th
-                                                scope="col"
-                                                className="kn-table__th kn-table__th--name"
-                                              >
-                                                {t.knowledge.colName}
-                                              </th>
-                                              <th
-                                                scope="col"
-                                                className="kn-table__th kn-table__th--updated"
-                                              >
-                                                {t.knowledge.colLastUpdated}
-                                              </th>
-                                              <th
-                                                scope="col"
-                                                className="kn-table__th kn-table__th--author"
-                                              >
-                                                {t.knowledge.colAddedBy}
-                                              </th>
-                                              <th
-                                                scope="col"
-                                                className="kn-table__th kn-table__th--actions"
-                                              >
-                                                {t.knowledge.colActions}
-                                              </th>
-                                            </tr>
-                                          </thead>
-                                          <tbody>
-                                            {sources.map((s) => {
-                                              const typeLabel =
-                                                s.type === "url"
-                                                  ? t.knowledge.websites
-                                                  : s.type === "file"
-                                                    ? t.knowledge.files
-                                                    : s.type === "article"
-                                                      ? t.knowledge.articles
-                                                      : t.knowledge.faq;
-                                              return (
-                                                <tr key={s.id} className="kn-table__row kn-table__row--interactive">
-                                                  <td className="kn-table__td kn-table__td--name">
-                                                    <div className="kn-source-name">
-                                                      <span
-                                                        className="kn-source-name__icon"
-                                                        aria-hidden="true"
-                                                      >
-                                                        <SourceTypeIcon type={s.type} />
-                                                      </span>
-                                                      <div className="kn-source-name__container">
-                                                        <div className="kn-source-name__text">
-                                                          {s.title}
-                                                        </div>
-                                                        <div className="kn-source-name__subtext">
-                                                          {typeLabel}
-                                                          {s.meta ? ` · ${s.meta}` : ""}
-                                                        </div>
-                                                      </div>
-                                                    </div>
-                                                  </td>
-                                                  <td className="kn-table__td kn-table__td--updated">
-                                                    {s.lastUpdated || t.knowledge.noDate}
-                                                  </td>
-                                                  <td className="kn-table__td kn-table__td--author">
-                                                    <div className="kn-author">
-                                                      <span className="kn-author__text">
-                                                        {s.addedBy || t.knowledge.addedBySystem}
-                                                      </span>
-                                                    </div>
-                                                  </td>
-                                                  <td className="kn-table__td kn-table__td--actions">
-                                                    <div className="kn-action-cell">
-                                                      <button
-                                                        type="button"
-                                                        className="kn-btn kn-btn--secondary kn-btn--sm kn-btn--icon-only"
-                                                        aria-label={t.knowledge.viewSource}
-                                                      >
-                                                        <span className="kn-btn__icon kn-btn__icon--left">
-                                                          <svg
-                                                            viewBox="0 0 24 24"
-                                                            fill="none"
-                                                            width="20"
-                                                            height="20"
-                                                            aria-hidden="true"
-                                                          >
-                                                            <path
-                                                              d="M12 12.5C12.2761 12.5 12.5 12.2761 12.5 12C12.5 11.7239 12.2761 11.5 12 11.5C11.7239 11.5 11.5 11.7239 11.5 12C11.5 12.2761 11.7239 12.5 12 12.5Z"
-                                                              stroke="currentcolor"
-                                                              strokeWidth="2"
-                                                              strokeLinecap="round"
-                                                              strokeLinejoin="round"
-                                                            />
-                                                            <path
-                                                              d="M12 6.5C12.2761 6.5 12.5 6.27614 12.5 6C12.5 5.72386 12.2761 5.5 12 5.5C11.7239 5.5 11.5 5.72386 11.5 6C11.5 6.27614 11.7239 6.5 12 6.5Z"
-                                                              stroke="currentcolor"
-                                                              strokeWidth="2"
-                                                              strokeLinecap="round"
-                                                              strokeLinejoin="round"
-                                                            />
-                                                            <path
-                                                              d="M12 18.5C12.2761 18.5 12.5 18.2761 12.5 18C12.5 17.7239 12.2761 17.5 12 17.5C11.7239 17.5 11.5 17.7239 11.5 18C11.5 18.2761 11.7239 18.5 12 18.5Z"
-                                                              stroke="currentcolor"
-                                                              strokeWidth="2"
-                                                              strokeLinecap="round"
-                                                              strokeLinejoin="round"
-                                                            />
-                                                          </svg>
-                                                        </span>
-                                                      </button>
-                                                    </div>
-                                                  </td>
-                                                </tr>
-                                              );
-                                            })}
-                                          </tbody>
-                                        </table>
-                                      </div>
-                                      <div className="kn-pagination" dir={dir}>
-                                        <span className="kn-pagination__range">
-                                          {formatTemplate(t.knowledge.rowsPerPage, {
-                                            from: rangeFrom,
-                                            to: rangeTo,
-                                            total,
-                                          })}
-                                        </span>
-                                        <div className="kn-pagination__actions">
-                                          <button
-                                            type="button"
-                                            className="kn-btn kn-btn--secondary kn-btn--sm"
-                                            disabled={page <= 1 || sourcesLoading}
-                                            onClick={() => setPage((p) => Math.max(1, p - 1))}
-                                          >
-                                            <span className="kn-btn__content">{t.knowledge.pagePrev}</span>
-                                          </button>
-                                          <div className="kn-pagination__pages" role="navigation" aria-label={t.knowledge.pageOf.replace("{page}", String(page)).replace("{totalPages}", String(totalPages))}>
-                                            {getPageItems(page, totalPages).map((item, idx) =>
-                                              item === "…" ? (
-                                                <span
-                                                  key={`ellipsis-${idx}`}
-                                                  className="kn-pagination__ellipsis"
-                                                  aria-hidden="true"
-                                                >
-                                                  …
-                                                </span>
-                                              ) : (
-                                                <button
-                                                  key={item}
-                                                  type="button"
-                                                  className={`kn-pagination__page-btn${
-                                                    item === page ? " is-active" : ""
-                                                  }`}
-                                                  aria-current={item === page ? "page" : undefined}
-                                                  disabled={sourcesLoading}
-                                                  onClick={() => setPage(item)}
-                                                >
-                                                  {item}
-                                                </button>
-                                              ),
-                                            )}
-                                          </div>
-                                          <button
-                                            type="button"
-                                            className="kn-btn kn-btn--secondary kn-btn--sm"
-                                            disabled={page >= totalPages || sourcesLoading}
-                                            onClick={() =>
-                                              setPage((p) => Math.min(totalPages, p + 1))
-                                            }
-                                          >
-                                            <span className="kn-btn__content">{t.knowledge.pageNext}</span>
-                                          </button>
-                                        </div>
-                                      </div>
-                                    </div>
-                                  </div>
+                                  <DocumentAccess embedded filter={filter} />
                                 )}
                               </div>
                             </div>
@@ -913,65 +769,13 @@ export function KnowledgeSources() {
                     </p>
                   </div>
                 )}
+                </div>
               </div>
             </div>
           </div>
         </div>
       </div>
     </div>
-  );
-}
-
-function SourceTypeIcon({ type }: { type: Exclude<SourceType, "all"> }) {
-  if (type === "url") {
-    return (
-      <svg viewBox="0 0 24 24" fill="none" width="24" height="24" aria-hidden="true">
-        <path
-          d="M3.6 9H20.4M3.6 15H20.4M11.5 3C9.8155 5.69961 8.92236 8.81787 8.92236 12C8.92236 15.1821 9.8155 18.3004 11.5 21M12.5 3C14.1847 5.69961 15.0778 8.81787 15.0778 12C15.0778 15.1821 14.1847 18.3004 12.5 21M3 12C3 16.9706 7.02944 21 12 21C16.9706 21 21 16.9706 21 12C21 7.02944 16.9706 3 12 3C7.02944 3 3 7.02944 3 12Z"
-          stroke="currentcolor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    );
-  }
-  if (type === "file") {
-    return (
-      <svg viewBox="0 0 24 24" fill="none" width="24" height="24" aria-hidden="true">
-        <path
-          d="M14 3V7C14 7.26522 14.1054 7.51957 14.2929 7.70711C14.4804 7.89464 14.7348 8 15 8H19M14 3H7C6.46957 3 5.96086 3.21071 5.58579 3.58579C5.21071 3.96086 5 4.46957 5 5V19C5 19.5304 5.21071 20.0391 5.58579 20.4142C5.96086 20.7893 6.46957 21 7 21H17C17.5304 21 18.0391 20.7893 18.4142 20.4142C18.7893 20.0391 19 19.5304 19 19V8M14 3L19 8"
-          stroke="currentcolor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    );
-  }
-  if (type === "article") {
-    return (
-      <svg viewBox="0 0 24 24" fill="none" width="24" height="24" aria-hidden="true">
-        <path
-          d="M12 6V19M12 6C10.6318 5.21005 9.07983 4.79419 7.5 4.79419C5.92017 4.79419 4.36817 5.21005 3 5.99996V19C4.36817 18.21 5.92017 17.7942 7.5 17.7942C9.07983 17.7942 10.6318 18.2101 12 19M12 6C13.3682 5.21005 14.9202 4.79419 16.5 4.79419C18.0798 4.79419 19.6318 5.21009 21 6V19C19.6318 18.2101 18.0798 17.7942 16.5 17.7942C14.9202 17.7942 13.3682 18.2101 12 19"
-          stroke="currentcolor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 24 24" fill="none" width="24" height="24" aria-hidden="true">
-      <path
-        d="M8 9H16M8 13H14M10 4H14C15.1046 4 16 4.89543 16 6V20L12 17L8 20V6C8 4.89543 8.89543 4 10 4Z"
-        stroke="currentcolor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
   );
 }
 
@@ -1219,10 +1023,27 @@ function NavIcon({ id }: { id: NavId }) {
     );
   }
 
+  if (id === "access") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"
+          fill="currentColor"
+        />
+      </svg>
+    );
+  }
+
   const d: Record<
     Exclude<
       NavId,
-      "copilot" | "playground" | "how-it-works" | "settings" | "departments" | "governance"
+      | "copilot"
+      | "playground"
+      | "how-it-works"
+      | "settings"
+      | "departments"
+      | "governance"
+      | "access"
     >,
     string
   > = {
@@ -1251,6 +1072,7 @@ function NavIcon({ id }: { id: NavId }) {
               | "settings"
               | "departments"
               | "governance"
+              | "access"
             >
           ] || d.overview
         }

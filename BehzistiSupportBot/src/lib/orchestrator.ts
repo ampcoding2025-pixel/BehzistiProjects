@@ -32,6 +32,8 @@ export type OrchestratorInput = {
   actorId?: string;
   /** When true, use tool gateway for retrieval */
   useToolGateway?: boolean;
+  /** Upload share/hierarchy ACL — omit to exclude uploads from RAG */
+  uploadVisibility?: import("@/lib/knowledge-uploads").UploadVisibilityPrincipal | null;
 };
 
 export type OrchestratorResult = {
@@ -93,6 +95,7 @@ export async function runOrchestrator(
         appId: input.appId,
         categoryIds: input.categoryIds,
         topK: 3,
+        uploadVisibility: input.uploadVisibility ?? null,
       },
     });
     if (!tool.ok) {
@@ -103,6 +106,7 @@ export async function runOrchestrator(
         appId: input.appId,
         categoryIds: input.categoryIds,
         answersOnly: true,
+        uploadVisibility: input.uploadVisibility ?? null,
       });
     } else {
       // Re-run retrieve for full chunk objects (tool returns summaries only)
@@ -111,6 +115,7 @@ export async function runOrchestrator(
         appId: input.appId,
         categoryIds: input.categoryIds,
         answersOnly: true,
+        uploadVisibility: input.uploadVisibility ?? null,
       });
       steps.push(
         step(
@@ -125,6 +130,7 @@ export async function runOrchestrator(
       appId: input.appId,
       categoryIds: input.categoryIds,
       answersOnly: true,
+      uploadVisibility: input.uploadVisibility ?? null,
     });
   }
 

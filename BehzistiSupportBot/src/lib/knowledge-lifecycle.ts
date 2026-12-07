@@ -105,14 +105,17 @@ export function isRetrievableForAnswers(doc: KnowledgeDoc, now = new Date()): bo
 
 export function matchesCategories(
   doc: KnowledgeDoc,
-  allowedCategoryIds?: string[],
+  allowedCategoryIds?: string[] | null,
 ): boolean {
-  if (!allowedCategoryIds?.length) return true;
+  // undefined/null = unrestricted; [] = deny-all (Phase 2 default-deny ACL)
+  if (allowedCategoryIds == null) return true;
   if (allowedCategoryIds.includes("*")) return true;
+  if (!allowedCategoryIds.length) return false;
   const docCats = doc.categoryIds?.length
     ? doc.categoryIds
     : doc.governance.categoryIds || [];
-  if (!docCats.length) return true; // unrestricted doc
+  // Under an ACL allowlist, uncategorized docs are not visible
+  if (!docCats.length) return false;
   return docCats.some((c) => allowedCategoryIds.includes(c));
 }
 

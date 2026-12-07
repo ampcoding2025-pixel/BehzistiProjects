@@ -8,6 +8,11 @@ import {
 } from "@/lib/category-acl";
 import { buildOperatorContext, hasPermission } from "@/lib/operator-authz";
 import { getRoutingStore } from "@/lib/routing";
+import {
+  listSsoDirectoryUsers,
+  upsertSsoDirectoryUser,
+} from "@/lib/sso/directory";
+import { listAuthSessions } from "@/lib/sso/auth-session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,8 +25,43 @@ export async function GET(req: Request) {
   const withCors = (res: NextResponse) => applyCors(req, res);
   const auth = await requireAuth(req);
   if (!auth.ok) return auth.error;
+  // Backfill directory from any active SSO sessions (users who already logged in)
+  const sessions = await listAuthSessions();
+  for (const s of sessions) {
+    await upsertSsoDirectoryUser(s.user).catch(() => undefined);
+  }
+
   const store = await getCategoryAclStore();
-  return withCors(NextResponse.json(store));
+  const directory = await listSsoDirectoryUsers();
+  const routing = await getRoutingStore();
+  const agents = routing.agents.filter((a) => !a.deleted);
+
+  function roleForKey(key: string): string | undefined {
+    const n = key.trim().toLowerCase();
+    const agent = agents.find(
+      (a) =>
+        a.id.trim().toLowerCase() === n ||
+        (a.email || "").trim().toLowerCase() === n ||
+        (a.email || "").split("@")[0]?.toLowerCase() === n,
+    );
+    return agent?.role;
+  }
+
+  return withCors(
+    NextResponse.json({
+      ...store,
+      directory: directory.map((u) => ({
+        key: u.key,
+        displayName: u.displayName,
+        userName: u.userName,
+        email: u.email,
+        personalCode: u.personalCode,
+        lastLoginAt: u.lastLoginAt,
+        loginCount: u.loginCount,
+        role: roleForKey(u.key) || roleForKey(u.userName || "") || "viewer",
+      })),
+    }),
+  );
 }
 
 export async function POST(req: Request) {

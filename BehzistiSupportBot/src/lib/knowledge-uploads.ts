@@ -3,7 +3,22 @@ import path from "path";
 import { randomUUID } from "crypto";
 import { writeJsonAtomic, runtimeDir } from "@/lib/persist/atomic";
 import { defaultGovernance } from "@/lib/knowledge-lifecycle";
-import type { KnowledgeDoc, KnowledgeLifecycleStatus, KnowledgeSource } from "@/lib/types";
+import type {
+  KnowledgeDoc,
+  KnowledgeLifecycleStatus,
+  KnowledgeShareTarget,
+  KnowledgeSource,
+} from "@/lib/types";
+import type { ExtractionStatus } from "@/lib/ingest/extract";
+
+export type KnowledgeVersionRecord = {
+  version: string;
+  status: KnowledgeLifecycleStatus;
+  textSnapshot: string;
+  at: string;
+  by?: string;
+  note?: string;
+};
 
 export type UploadedKnowledgeItem = {
   id: string;
@@ -17,6 +32,23 @@ export type UploadedKnowledgeItem = {
   createdAt: string;
   updatedAt: string;
   createdBy?: string;
+  /** Phase 2 — file ingest provenance */
+  extractionStatus?: ExtractionStatus;
+  originalFileName?: string;
+  storedFileName?: string;
+  mimeType?: string;
+  /** Full native PDF text layer (may be broken BIDI) for reviewer comparison. */
+  nativeText?: string;
+  brokenPersianNative?: boolean;
+  /** Approved per-page OCR/corrected text keyed by page number string. */
+  pageCorrections?: Record<string, string>;
+  lastTransitionNote?: string;
+  lastTransitionBy?: string;
+  versionHistory?: KnowledgeVersionRecord[];
+  /** Owner SSO key / agent id */
+  ownerId?: string;
+  /** Shared with users / teams / roles / departments */
+  shares?: KnowledgeShareTarget[];
 };
 
 type UploadStore = { items: UploadedKnowledgeItem[] };
@@ -42,9 +74,21 @@ export async function listUploads(): Promise<UploadedKnowledgeItem[]> {
   return (await loadStore()).items;
 }
 
-export async function loadUploadedDocs(): Promise<KnowledgeDoc[]> {
-  const items = await listUploads();
-  return items.map((item) => ({
+export type UploadVisibilityPrincipal = {
+  userKey: string;
+  userKeys?: string[];
+  role?: string;
+  departmentIds?: string[];
+  teamIds?: string[];
+  departments?: import("@/lib/types").Department[];
+  /** System-admin / auth bypass — all uploads eligible for RAG */
+  seeAllUploads?: boolean;
+};
+
+export function uploadedItemToKnowledgeDoc(
+  item: UploadedKnowledgeItem,
+): KnowledgeDoc {
+  return {
     id: item.id,
     source: item.source,
     title: item.title,
@@ -53,8 +97,43 @@ export async function loadUploadedDocs(): Promise<KnowledgeDoc[]> {
     appIds: item.appIds,
     categoryIds: item.categoryIds,
     governance: item.governance,
-    meta: { origin: "upload" },
-  }));
+    meta: {
+      origin: "upload",
+      ownerId: item.ownerId || item.createdBy || "",
+      shareCount: String((item.shares || []).length),
+      ...(item.originalFileName
+        ? { originalFileName: item.originalFileName }
+        : {}),
+      ...(item.extractionStatus
+        ? { extractionStatus: item.extractionStatus }
+        : {}),
+      ...(item.mimeType ? { mimeType: item.mimeType } : {}),
+    },
+  };
+}
+
+export async function loadUploadedDocs(): Promise<KnowledgeDoc[]> {
+  const items = await listUploads();
+  return items.map(uploadedItemToKnowledgeDoc);
+}
+
+/**
+ * RAG-safe upload corpus:
+ * - seeAllUploads → every upload
+ * - principal → owner / share / hierarchy ACL (same as file list API)
+ * - no principal → empty (anonymous chat never sees private uploads)
+ */
+export async function loadUploadedDocsForRag(
+  principal?: UploadVisibilityPrincipal | null,
+): Promise<KnowledgeDoc[]> {
+  if (!principal?.userKey && !principal?.seeAllUploads) {
+    return [];
+  }
+  if (principal.seeAllUploads) {
+    return loadUploadedDocs();
+  }
+  const items = await listUploadsVisibleTo(principal);
+  return items.map(uploadedItemToKnowledgeDoc);
 }
 
 export async function createUpload(input: {
@@ -67,12 +146,24 @@ export async function createUpload(input: {
   documentNumber?: string;
   issuer?: string;
   owner?: string;
+  effectiveFrom?: string;
+  effectiveTo?: string;
   createdBy?: string;
+  ownerId?: string;
   status?: KnowledgeLifecycleStatus;
+  extractionStatus?: ExtractionStatus;
+  originalFileName?: string;
+  storedFileName?: string;
+  mimeType?: string;
+  nativeText?: string;
+  brokenPersianNative?: boolean;
 }): Promise<UploadedKnowledgeItem> {
   const title = input.title.trim();
   const text = input.text.trim();
-  if (!title || !text) throw new Error("TITLE_AND_TEXT_REQUIRED");
+  if (!title) throw new Error("TITLE_REQUIRED");
+  if (!text && input.extractionStatus !== "needs_ocr") {
+    throw new Error("TITLE_AND_TEXT_REQUIRED");
+  }
 
   const now = new Date().toISOString();
   const item: UploadedKnowledgeItem = {
@@ -90,11 +181,22 @@ export async function createUpload(input: {
       issuer: input.issuer,
       owner: input.owner || input.createdBy,
       categoryIds: input.categoryIds,
+      effectiveFrom: input.effectiveFrom,
+      effectiveTo: input.effectiveTo,
       validity: "authoritative",
     }),
     createdAt: now,
     updatedAt: now,
     createdBy: input.createdBy,
+    ownerId: input.ownerId || input.createdBy,
+    shares: [],
+    extractionStatus: input.extractionStatus || (text ? "manual" : undefined),
+    originalFileName: input.originalFileName,
+    storedFileName: input.storedFileName,
+    mimeType: input.mimeType,
+    nativeText: input.nativeText,
+    brokenPersianNative: input.brokenPersianNative,
+    versionHistory: [],
   };
 
   const store = await loadStore();
@@ -103,30 +205,234 @@ export async function createUpload(input: {
   return item;
 }
 
+export async function getUploadById(
+  id: string,
+): Promise<UploadedKnowledgeItem | null> {
+  const items = await listUploads();
+  return items.find((x) => x.id === id) || null;
+}
+
+export async function updateUploadText(
+  id: string,
+  text: string,
+  opts?: { by?: string; extractionStatus?: ExtractionStatus },
+): Promise<UploadedKnowledgeItem> {
+  const store = await loadStore();
+  const idx = store.items.findIndex((x) => x.id === id);
+  if (idx < 0) throw new Error("UPLOAD_NOT_FOUND");
+  const prev = store.items[idx];
+  if (
+    prev.governance.status === "published" ||
+    prev.governance.status === "approved"
+  ) {
+    throw new Error("EDIT_LOCKED_AFTER_APPROVAL");
+  }
+  const trimmed = text.trim();
+  if (!trimmed) throw new Error("TEXT_REQUIRED");
+  const now = new Date().toISOString();
+  store.items[idx] = {
+    ...prev,
+    text: trimmed,
+    updatedAt: now,
+    extractionStatus:
+      opts?.extractionStatus ||
+      (prev.extractionStatus === "needs_ocr" ? "manual" : prev.extractionStatus),
+    lastTransitionBy: opts?.by || prev.lastTransitionBy,
+  };
+  await saveStore(store);
+  return store.items[idx];
+}
+
+/** Approve OCR/corrected text for one PDF page and rebuild working document text. */
+export async function approvePageCorrection(
+  id: string,
+  page: number,
+  correctedText: string,
+  opts?: { by?: string },
+): Promise<UploadedKnowledgeItem> {
+  const { joinPageCorrections } = await import("@/lib/ingest/pdf-pages");
+  const store = await loadStore();
+  const idx = store.items.findIndex((x) => x.id === id);
+  if (idx < 0) throw new Error("UPLOAD_NOT_FOUND");
+  const prev = store.items[idx];
+  if (
+    prev.governance.status === "published" ||
+    prev.governance.status === "approved"
+  ) {
+    throw new Error("EDIT_LOCKED_AFTER_APPROVAL");
+  }
+  const pageNo = Math.max(1, Math.floor(page));
+  const trimmed = correctedText.trim();
+  if (!trimmed) throw new Error("TEXT_REQUIRED");
+  const pageCorrections = {
+    ...(prev.pageCorrections || {}),
+    [String(pageNo)]: trimmed,
+  };
+  const now = new Date().toISOString();
+  store.items[idx] = {
+    ...prev,
+    pageCorrections,
+    text: joinPageCorrections(pageCorrections),
+    updatedAt: now,
+    extractionStatus: "ocr_ok",
+    lastTransitionBy: opts?.by || prev.lastTransitionBy,
+    lastTransitionNote: `page_correction:${pageNo}`,
+  };
+  await saveStore(store);
+  return store.items[idx];
+}
+
+export async function setUploadShares(
+  id: string,
+  shares: KnowledgeShareTarget[],
+  opts?: { by?: string; ownerId?: string },
+): Promise<UploadedKnowledgeItem> {
+  const store = await loadStore();
+  const idx = store.items.findIndex((x) => x.id === id);
+  if (idx < 0) throw new Error("UPLOAD_NOT_FOUND");
+  const prev = store.items[idx];
+  const now = new Date().toISOString();
+  store.items[idx] = {
+    ...prev,
+    ownerId: opts?.ownerId || prev.ownerId || opts?.by,
+    shares: shares.map((s) => ({
+      ...s,
+      sharedAt: s.sharedAt || now,
+      sharedBy: s.sharedBy || opts?.by,
+    })),
+    updatedAt: now,
+  };
+  await saveStore(store);
+  return store.items[idx];
+}
+
+/** Uploads owned by or shared with the given principal / teams / role / depts / org nodes. */
+export async function listUploadsVisibleTo(opts: {
+  userKey: string;
+  userKeys?: string[];
+  role?: string;
+  departmentIds?: string[];
+  teamIds?: string[];
+  /** Full department records (for hierarchy-aware org_node / department shares) */
+  departments?: import("@/lib/types").Department[];
+}): Promise<UploadedKnowledgeItem[]> {
+  const { departmentShareGrantsAccess, orgShareGrantsAccess } = await import(
+    "@/lib/dept-hierarchy"
+  );
+  const items = await listUploads();
+  const teams = new Set(opts.teamIds || []);
+  const depts = new Set(opts.departmentIds || []);
+  const role = (opts.role || "").toLowerCase();
+  const key = opts.userKey.toLowerCase();
+  const userKeys = Array.from(
+    new Set([key, ...(opts.userKeys || []).map((k) => k.toLowerCase())]),
+  );
+  const deptById = new Map((opts.departments || []).map((d) => [d.id, d]));
+
+  return items.filter((item) => {
+    if ((item.ownerId || item.createdBy || "").toLowerCase() === key) return true;
+    for (const s of item.shares || []) {
+      const id = s.id;
+      if (s.type === "user" && userKeys.includes(id.toLowerCase())) return true;
+      if (s.type === "team" && (teams.has(s.id) || teams.has(id))) return true;
+      if (s.type === "role" && id.toLowerCase() === role) return true;
+      if (s.type === "department") {
+        if (depts.has(s.id) || depts.has(id.toLowerCase())) return true;
+        const dept = deptById.get(s.id);
+        if (departmentShareGrantsAccess(s.id, dept, userKeys)) return true;
+      }
+      if (s.type === "org_node") {
+        if (s.departmentId) {
+          const dept = deptById.get(s.departmentId);
+          if (dept && orgShareGrantsAccess(s, dept, userKeys)) return true;
+        } else {
+          for (const dept of deptById.values()) {
+            if (orgShareGrantsAccess(s, dept, userKeys)) return true;
+          }
+        }
+      }
+    }
+    return false;
+  });
+}
+
+function bumpVersion(current?: string): string {
+  const n = Number.parseInt(String(current || "1"), 10);
+  if (!Number.isFinite(n) || n < 1) return "2";
+  return String(n + 1);
+}
+
 export async function updateUploadStatus(
   id: string,
   status: KnowledgeLifecycleStatus,
-  opts?: { note?: string; version?: string },
+  opts?: { note?: string; version?: string; by?: string },
 ): Promise<UploadedKnowledgeItem> {
   const store = await loadStore();
   const idx = store.items.findIndex((x) => x.id === id);
   if (idx < 0) throw new Error("UPLOAD_NOT_FOUND");
   const now = new Date().toISOString();
   const prev = store.items[idx];
+
+  if (status === "published") {
+    const cats =
+      prev.categoryIds?.length
+        ? prev.categoryIds
+        : prev.governance.categoryIds || [];
+    if (!cats.length) {
+      throw new Error("CATEGORIES_REQUIRED_TO_PUBLISH");
+    }
+    if (!prev.text.trim()) {
+      throw new Error("TEXT_REQUIRED_TO_PUBLISH");
+    }
+    if (prev.extractionStatus === "needs_ocr") {
+      throw new Error("OCR_OR_MANUAL_TEXT_REQUIRED");
+    }
+  }
+
+  const history = [...(prev.versionHistory || [])];
+  let nextVersion = opts?.version || prev.governance.version || "1";
+
+  // Immutable version snapshot when (re)publishing
+  if (status === "published") {
+    if (prev.governance.status === "published") {
+      nextVersion = bumpVersion(prev.governance.version);
+    } else if (
+      prev.governance.status === "deprecated" ||
+      prev.governance.status === "revoked"
+    ) {
+      nextVersion = bumpVersion(prev.governance.version);
+    }
+    history.push({
+      version: nextVersion,
+      status: "published",
+      textSnapshot: prev.text,
+      at: now,
+      by: opts?.by,
+      note: opts?.note,
+    });
+  }
+
   store.items[idx] = {
     ...prev,
     updatedAt: now,
+    lastTransitionNote: opts?.note || prev.lastTransitionNote,
+    lastTransitionBy: opts?.by || prev.lastTransitionBy,
+    versionHistory: history,
     governance: {
       ...prev.governance,
       status,
-      version: opts?.version || prev.governance.version,
-      reviewedAt: status === "in_review" || status === "approved" ? now : prev.governance.reviewedAt,
+      version: nextVersion,
+      reviewedAt:
+        status === "in_review" || status === "approved"
+          ? now
+          : prev.governance.reviewedAt,
       publishedAt: status === "published" ? now : prev.governance.publishedAt,
       revokedAt:
-        status === "revoked" || status === "deprecated" ? now : prev.governance.revokedAt,
+        status === "revoked" || status === "deprecated"
+          ? now
+          : prev.governance.revokedAt,
     },
   };
-  void opts?.note;
   await saveStore(store);
   return store.items[idx];
 }
@@ -145,4 +451,119 @@ export function canTransition(
     revoked: ["draft"],
   };
   return edges[from]?.includes(to) ?? false;
+}
+
+/** Import built-in fixtures (txt + Excel) for Phase 2 governance demo. */
+export async function seedFixtureUploads(opts?: {
+  createdBy?: string;
+}): Promise<UploadedKnowledgeItem[]> {
+  const { readFile, copyFile, mkdir: mk, access } = await import("fs/promises");
+  const { join } = await import("path");
+  const { extractKnowledgeFile } = await import("@/lib/ingest/extract");
+  const fixtures: Array<{
+    /** Path relative to process.cwd() */
+    path: string;
+    title: string;
+    source: KnowledgeSource;
+    categoryIds: string[];
+    tags: string[];
+    documentNumber: string;
+    issuer: string;
+  }> = [
+    {
+      path: join("data", "knowledge", "fixtures", "circ-1403-12-sla.txt"),
+      title: "بخشنامه به‌روزرسانی فرآیند پاسخگویی به درخواست‌های خدمت",
+      source: "circular",
+      categoryIds: ["circular", "operations", "sla"],
+      tags: ["پاسخگویی", "خدمت", "SLA"],
+      documentNumber: "۱۴۰۳/۱۲",
+      issuer: "سازمان بهزیستی کشور",
+    },
+    {
+      path: join("data", "knowledge", "fixtures", "circ-1402-88-privacy.txt"),
+      title: "بخشنامه محرمانگی اطلاعات مددجویان",
+      source: "circular",
+      categoryIds: ["circular", "privacy"],
+      tags: ["محرمانگی", "حریم خصوصی"],
+      documentNumber: "۱۴۰۲/۸۸",
+      issuer: "سازمان بهزیستی کشور",
+    },
+    {
+      path: join("data", "knowledge", "fixtures", "faq-001-register.txt"),
+      title: "نحوه ثبت‌نام در سامانه خدمات بهزیستی",
+      source: "faq",
+      categoryIds: ["faq", "systems"],
+      tags: ["ثبت‌نام", "سامانه"],
+      documentNumber: "faq-001",
+      issuer: "سازمان بهزیستی کشور",
+    },
+    {
+      path: join("knowledge", "کدهایICF.xlsx"),
+      title: "کدهای ICF (طبقه‌بندی بین‌المللی کارکرد، معلولیت و سلامت)",
+      source: "law",
+      categoryIds: ["law", "icf", "disability"],
+      tags: ["ICF", "کد", "معلولیت"],
+      documentNumber: "ICF-codes",
+      issuer: "سازمان بهزیستی کشور",
+    },
+  ];
+
+  const existing = await listUploads();
+  const titles = new Set(existing.map((i) => i.title));
+  const filesDir = join(runtimeDir(), "knowledge-files");
+  await mk(filesDir, { recursive: true });
+  const created: UploadedKnowledgeItem[] = [];
+
+  for (const f of fixtures) {
+    if (titles.has(f.title)) continue;
+    const src = join(process.cwd(), f.path);
+    try {
+      await access(src);
+    } catch {
+      continue;
+    }
+
+    const originalName = f.path.split(/[/\\]/).pop() || f.path;
+    const isText = /\.txt$/i.test(originalName);
+    let text = "";
+    let storedFileName: string | undefined;
+    let mimeType = "text/plain";
+    let extractionStatus: ExtractionStatus = "ok";
+
+    if (isText) {
+      text = (await readFile(src, "utf8")).trim();
+      storedFileName = `${Date.now()}-${randomUUID().slice(0, 8)}.txt`;
+      await copyFile(src, join(filesDir, storedFileName));
+    } else {
+      const buf = await readFile(src);
+      const extracted = await extractKnowledgeFile({
+        buffer: buf,
+        originalName,
+      });
+      text = extracted.text;
+      storedFileName = extracted.storedFileName;
+      mimeType = extracted.mimeType;
+      extractionStatus = extracted.status;
+      if (!text) continue;
+    }
+
+    const item = await createUpload({
+      source: f.source,
+      title: f.title,
+      text,
+      tags: f.tags,
+      categoryIds: f.categoryIds,
+      documentNumber: f.documentNumber,
+      issuer: f.issuer,
+      createdBy: opts?.createdBy || "fixture-seed",
+      status: "draft",
+      extractionStatus,
+      originalFileName: originalName,
+      storedFileName,
+      mimeType,
+    });
+    created.push(item);
+    titles.add(f.title);
+  }
+  return created;
 }

@@ -1,11 +1,13 @@
 import { retrieve } from "@/lib/rag";
 import { toCitation } from "@/lib/knowledge-lifecycle";
+import type { UploadVisibilityPrincipal } from "@/lib/knowledge-uploads";
 
 export type KnowledgeLookupArgs = {
   query: string;
   appId?: string;
   categoryIds?: string[];
   topK?: number;
+  uploadVisibility?: UploadVisibilityPrincipal | null;
 };
 
 export type KnowledgeLookupResult = {
@@ -33,6 +35,7 @@ export async function knowledgeLookup(
     appId: args.appId,
     categoryIds: args.categoryIds,
     answersOnly: true,
+    uploadVisibility: args.uploadVisibility ?? null,
   });
 
   return {

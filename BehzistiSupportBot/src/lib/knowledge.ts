@@ -5,10 +5,18 @@ import {
   applyLifecycleOverrides,
   defaultGovernance,
 } from "./knowledge-lifecycle";
-import { loadUploadedDocs } from "./knowledge-uploads";
+import {
+  loadUploadedDocsForRag,
+  type UploadVisibilityPrincipal,
+} from "./knowledge-uploads";
 import type { KnowledgeDoc, KnowledgeLifecycleStatus } from "./types";
 
 const ROOT = path.join(process.cwd(), "data", "knowledge");
+
+export type LoadKnowledgeOptions = {
+  /** When set, uploads are filtered by share/hierarchy ACL. Absent → no uploads in corpus. */
+  uploadVisibility?: UploadVisibilityPrincipal | null;
+};
 
 type FaqItem = {
   id: string;
@@ -61,8 +69,9 @@ type LawItem = {
   effectiveTo?: string;
 };
 
-let cache: KnowledgeDoc[] | null = null;
-let cacheAt = 0;
+/** Base corpus only (faq / circular / law / DB) — never include ACL-scoped uploads. */
+let baseCache: KnowledgeDoc[] | null = null;
+let baseCacheAt = 0;
 const CACHE_TTL_MS = Number(process.env.KNOWLEDGE_CACHE_TTL_MS || 60_000) || 60_000;
 
 async function readJson<T>(filePath: string): Promise<T> {
@@ -77,9 +86,9 @@ async function loadJsonFolder<T>(folder: string): Promise<T[]> {
   return chunks.flat();
 }
 
-export async function loadKnowledge(): Promise<KnowledgeDoc[]> {
+async function loadBaseKnowledge(): Promise<KnowledgeDoc[]> {
   const now = Date.now();
-  if (cache && now - cacheAt < CACHE_TTL_MS) return cache;
+  if (baseCache && now - baseCacheAt < CACHE_TTL_MS) return baseCache;
 
   const [faqs, circulars, laws] = await Promise.all([
     loadJsonFolder<FaqItem>("faq"),
@@ -155,18 +164,31 @@ export async function loadKnowledge(): Promise<KnowledgeDoc[]> {
       meta: { source: item.source ?? "" },
     })),
     ...(await loadEnabledDatabaseDocs()),
-    ...(await loadUploadedDocs()),
   ];
 
   const withOverrides = await applyLifecycleOverrides(docs);
-  cache = withOverrides;
-  cacheAt = now;
+  baseCache = withOverrides;
+  baseCacheAt = now;
   return withOverrides;
 }
 
+/**
+ * Organizational knowledge + ACL-filtered uploads.
+ * Pass `uploadVisibility` from SSO for chat/RAG; omit for admin inventory
+ * (uploads excluded unless principal provided — use loadUploadedDocs separately).
+ */
+export async function loadKnowledge(
+  opts?: LoadKnowledgeOptions,
+): Promise<KnowledgeDoc[]> {
+  const base = await loadBaseKnowledge();
+  const uploads = await loadUploadedDocsForRag(opts?.uploadVisibility ?? null);
+  if (!uploads.length) return base;
+  return applyLifecycleOverrides([...base, ...uploads]);
+}
+
 export function invalidateKnowledgeCache() {
-  cache = null;
-  cacheAt = 0;
+  baseCache = null;
+  baseCacheAt = 0;
   void import("./embeddings")
     .then((m) => m.invalidateEmbeddingCache())
     .catch(() => undefined);

@@ -74,6 +74,11 @@ export type RetrieveOptions = {
   answersOnly?: boolean;
   /** Override RAG_MODE env */
   mode?: RagMode;
+  /**
+   * Upload share/hierarchy ACL. Without a principal, uploaded files are
+   * excluded from the retrieval corpus (static FAQ/circular/law still apply).
+   */
+  uploadVisibility?: import("@/lib/knowledge-uploads").UploadVisibilityPrincipal | null;
 };
 
 export function getRagMode(override?: RagMode): RagMode {
@@ -214,7 +219,9 @@ export async function retrieve(
 
   const topK = opts.topK ?? 3;
   const mode = getRagMode(opts.mode);
-  const docs = (await loadKnowledge()).filter((d) => {
+  const docs = (
+    await loadKnowledge({ uploadVisibility: opts.uploadVisibility ?? null })
+  ).filter((d) => {
     if (!matchesApp(d.appIds, opts.appId)) return false;
     if (!matchesCategories(d, opts.categoryIds)) return false;
     if (opts.answersOnly !== false && !isRetrievableForAnswers(d)) return false;

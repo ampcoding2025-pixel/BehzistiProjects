@@ -25,6 +25,11 @@ export const TOOL_REGISTRY: Record<string, ToolContract> = {
       appId: { type: "string", required: false, description: "App scope" },
       categoryIds: { type: "string[]", required: false, description: "Category ACL" },
       topK: { type: "number", required: false, description: "Max chunks (1-5)" },
+      uploadVisibility: {
+        type: "object",
+        required: false,
+        description: "Upload share/hierarchy ACL principal (server-injected)",
+      },
     },
   },
   stats_query: {

@@ -7,7 +7,10 @@ import {
   canTransition,
   createUpload,
   listUploads,
+  listUploadsVisibleTo,
+  seedFixtureUploads,
   updateUploadStatus,
+  updateUploadText,
 } from "@/lib/knowledge-uploads";
 import type { KnowledgeLifecycleStatus, KnowledgeSource } from "@/lib/types";
 import {
@@ -15,9 +18,12 @@ import {
   hasPermission,
 } from "@/lib/operator-authz";
 import { getRoutingStore } from "@/lib/routing";
+import { extractKnowledgeFile } from "@/lib/ingest/extract";
+import { ssoAclKey } from "@/lib/sso/directory";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 300;
 
 const STATUSES: KnowledgeLifecycleStatus[] = [
   "draft",
@@ -36,8 +42,181 @@ export async function GET(req: Request) {
   const withCors = (res: NextResponse) => applyCors(req, res);
   const auth = await requireAuth(req);
   if (!auth.ok) return auth.error;
-  const items = await listUploads();
+  const routing = await getRoutingStore();
+  const op = buildOperatorContext(auth, routing.agents);
+  if (op.bypassed || op.agent?.role === "admin") {
+    const items = await listUploads();
+    return withCors(NextResponse.json({ items }));
+  }
+  const user = auth.session?.user;
+  const key = user ? ssoAclKey(user) : op.agent?.id || "";
+  const teamIds = routing.teams
+    .filter(
+      (t) =>
+        (t.memberIds || []).includes(key) ||
+        (t.adminIds || []).includes(key) ||
+        t.id === op.agent?.teamId,
+    )
+    .map((t) => t.id);
+  const departmentIds = [
+    op.agent?.departmentId,
+    ...routing.teams
+      .filter((t) => teamIds.includes(t.id))
+      .flatMap((t) => [t.departmentId, ...(t.linkedDepartmentIds || [])]),
+  ].filter(Boolean) as string[];
+  const items = await listUploadsVisibleTo({
+    userKey: key,
+    userKeys: [key, op.agent?.id || ""].filter(Boolean),
+    role: op.agent?.role,
+    departmentIds,
+    teamIds,
+    departments: routing.departments,
+  });
   return withCors(NextResponse.json({ items }));
+}
+
+async function createFromJson(
+  req: Request,
+  auth: Awaited<ReturnType<typeof requireAuth>> & { ok: true },
+  body: Record<string, unknown>,
+) {
+  const withCors = (res: NextResponse) => applyCors(req, res);
+  try {
+    const item = await createUpload({
+      source: body.source as KnowledgeSource | undefined,
+      title: String(body.title || ""),
+      text: String(body.text || ""),
+      tags: Array.isArray(body.tags) ? (body.tags as string[]) : undefined,
+      appIds: Array.isArray(body.appIds) ? (body.appIds as string[]) : undefined,
+      categoryIds: Array.isArray(body.categoryIds)
+        ? (body.categoryIds as string[])
+        : undefined,
+      documentNumber:
+        typeof body.documentNumber === "string"
+          ? body.documentNumber
+          : undefined,
+      issuer: typeof body.issuer === "string" ? body.issuer : undefined,
+      effectiveFrom:
+        typeof body.effectiveFrom === "string" ? body.effectiveFrom : undefined,
+      effectiveTo:
+        typeof body.effectiveTo === "string" ? body.effectiveTo : undefined,
+      createdBy: auth.session?.user.displayName || auth.session?.user.email,
+      ownerId: auth.session?.user
+        ? ssoAclKey(auth.session.user)
+        : undefined,
+      status: "draft",
+      extractionStatus: "manual",
+    });
+    invalidateKnowledgeCache();
+    await writeAudit({
+      action: "knowledge.upload",
+      actorId: auth.session?.user.id,
+      actorName: auth.session?.user.displayName,
+      resourceType: "knowledge_doc",
+      resourceId: item.id,
+      outcome: "ok",
+    }).catch(() => undefined);
+    return withCors(NextResponse.json({ ok: true, item }));
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "UPLOAD_FAILED";
+    return withCors(NextResponse.json({ error: message }, { status: 400 }));
+  }
+}
+
+async function createFromMultipart(
+  req: Request,
+  auth: Awaited<ReturnType<typeof requireAuth>> & { ok: true },
+  form: FormData,
+) {
+  const withCors = (res: NextResponse) => applyCors(req, res);
+  const file = form.get("file");
+  if (!(file instanceof File)) {
+    return withCors(
+      NextResponse.json({ error: "file لازم است" }, { status: 400 }),
+    );
+  }
+  const buf = Buffer.from(await file.arrayBuffer());
+  const extracted = await extractKnowledgeFile({
+    buffer: buf,
+    originalName: file.name || "upload.bin",
+    mimeType: file.type || undefined,
+  });
+
+  const title =
+    String(form.get("title") || "").trim() ||
+    (file.name || "سند").replace(/\.[^.]+$/, "");
+  const categoryRaw = String(form.get("categoryIds") || form.get("categories") || "");
+  const tagsRaw = String(form.get("tags") || "");
+  const source = (String(form.get("source") || "circular") ||
+    "circular") as KnowledgeSource;
+
+  // Allow needs_ocr drafts with empty text for later manual fill
+  const text =
+    extracted.text ||
+    (extracted.status === "needs_ocr" ? "" : String(form.get("text") || ""));
+
+  try {
+    const item = await createUpload({
+      source: ["faq", "circular", "law"].includes(source) ? source : "circular",
+      title,
+      text,
+      tags: tagsRaw.split(/[,\s]+/).filter(Boolean),
+      categoryIds: categoryRaw.split(/[,\s]+/).filter(Boolean),
+      documentNumber: String(form.get("documentNumber") || "") || undefined,
+      issuer: String(form.get("issuer") || "") || undefined,
+      effectiveFrom: String(form.get("effectiveFrom") || "") || undefined,
+      effectiveTo: String(form.get("effectiveTo") || "") || undefined,
+      createdBy: auth.session?.user.displayName || auth.session?.user.email,
+      ownerId: auth.session?.user
+        ? ssoAclKey(auth.session.user)
+        : undefined,
+      status: "draft",
+      extractionStatus: extracted.status,
+      originalFileName: extracted.originalName,
+      storedFileName: extracted.storedFileName,
+      mimeType: extracted.mimeType,
+      nativeText: extracted.nativeText,
+      brokenPersianNative: extracted.brokenPersianNative,
+    });
+
+    invalidateKnowledgeCache();
+    await writeAudit({
+      action: "knowledge.upload.file",
+      actorId: auth.session?.user.id,
+      actorName: auth.session?.user.displayName,
+      resourceType: "knowledge_doc",
+      resourceId: item.id,
+      outcome: extracted.status === "failed" ? "error" : "ok",
+      meta: {
+        extractionStatus: extracted.status,
+        warning: extracted.warning ?? null,
+        originalFileName: extracted.originalName,
+      },
+    }).catch(() => undefined);
+
+    if (extracted.status === "failed" && !extracted.text) {
+      return withCors(
+        NextResponse.json(
+          { error: extracted.warning || "extraction_failed", item },
+          { status: 400 },
+        ),
+      );
+    }
+
+    return withCors(
+      NextResponse.json({
+        ok: true,
+        item,
+        extraction: {
+          status: extracted.status,
+          warning: extracted.warning,
+        },
+      }),
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "UPLOAD_FAILED";
+    return withCors(NextResponse.json({ error: message }, { status: 400 }));
+  }
 }
 
 export async function POST(req: Request) {
@@ -47,45 +226,76 @@ export async function POST(req: Request) {
 
   const routing = await getRoutingStore();
   const op = buildOperatorContext(auth, routing.agents);
-  // Allow bypassed local + any authenticated user to draft; publish needs manageSettings-ish
   if (!op.bypassed && !auth.session) {
-    return withCors(NextResponse.json({ error: "احراز هویت لازم است" }, { status: 401 }));
+    return withCors(
+      NextResponse.json({ error: "احراز هویت لازم است" }, { status: 401 }),
+    );
   }
 
-  const body = (await req.json()) as {
-    action?: "create" | "transition";
-    source?: KnowledgeSource;
-    title?: string;
-    text?: string;
-    tags?: string[];
-    appIds?: string[];
-    categoryIds?: string[];
-    documentNumber?: string;
-    issuer?: string;
-    id?: string;
-    status?: KnowledgeLifecycleStatus;
-    note?: string;
-  };
+  const contentType = req.headers.get("content-type") || "";
 
-  const action = body.action || "create";
+  if (contentType.includes("multipart/form-data")) {
+    const form = await req.formData();
+    const action = String(form.get("action") || "create");
+    if (action !== "create") {
+      return withCors(
+        NextResponse.json(
+          { error: "multipart فقط برای create پشتیبانی می‌شود" },
+          { status: 400 },
+        ),
+      );
+    }
+    return createFromMultipart(req, auth, form);
+  }
+
+  const body = (await req.json()) as Record<string, unknown>;
+  const action = String(body.action || "create");
 
   if (action === "create") {
+    return createFromJson(req, auth, body);
+  }
+
+  if (action === "seed_fixtures") {
     try {
-      const item = await createUpload({
-        source: body.source,
-        title: body.title || "",
-        text: body.text || "",
-        tags: body.tags,
-        appIds: body.appIds,
-        categoryIds: body.categoryIds,
-        documentNumber: body.documentNumber,
-        issuer: body.issuer,
+      const created = await seedFixtureUploads({
         createdBy: auth.session?.user.displayName || auth.session?.user.email,
-        status: "draft",
       });
       invalidateKnowledgeCache();
       await writeAudit({
-        action: "knowledge.upload",
+        action: "knowledge.seed_fixtures",
+        actorId: auth.session?.user.id,
+        actorName: auth.session?.user.displayName,
+        resourceType: "knowledge_doc",
+        resourceId: created.map((c) => c.id).join(",") || "none",
+        outcome: "ok",
+        meta: { count: created.length },
+      }).catch(() => undefined);
+      return withCors(
+        NextResponse.json({
+          ok: true,
+          created,
+          count: created.length,
+        }),
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "SEED_FAILED";
+      return withCors(NextResponse.json({ error: message }, { status: 400 }));
+    }
+  }
+
+  if (action === "update_text") {
+    if (typeof body.id !== "string" || typeof body.text !== "string") {
+      return withCors(
+        NextResponse.json({ error: "id and text required" }, { status: 400 }),
+      );
+    }
+    try {
+      const item = await updateUploadText(body.id, body.text, {
+        by: auth.session?.user.displayName || auth.session?.user.email,
+      });
+      invalidateKnowledgeCache();
+      await writeAudit({
+        action: "knowledge.edit_text",
         actorId: auth.session?.user.id,
         actorName: auth.session?.user.displayName,
         resourceType: "knowledge_doc",
@@ -94,63 +304,103 @@ export async function POST(req: Request) {
       }).catch(() => undefined);
       return withCors(NextResponse.json({ ok: true, item }));
     } catch (err) {
-      const message = err instanceof Error ? err.message : "UPLOAD_FAILED";
+      const message = err instanceof Error ? err.message : "EDIT_FAILED";
       return withCors(NextResponse.json({ error: message }, { status: 400 }));
     }
   }
 
   if (action === "transition") {
-    if (!body.id || !body.status || !STATUSES.includes(body.status)) {
-      return withCors(
-        NextResponse.json({ error: "id and valid status required" }, { status: 400 }),
-      );
-    }
-    if (
-      (body.status === "published" || body.status === "approved") &&
-      !op.bypassed &&
-      !hasPermission(op, "manageSettings") &&
-      op.agent?.role !== "admin" &&
-      op.agent?.role !== "supervisor"
-    ) {
+    const id = typeof body.id === "string" ? body.id : "";
+    const status = body.status as KnowledgeLifecycleStatus;
+    if (!id || !status || !STATUSES.includes(status)) {
       return withCors(
         NextResponse.json(
-          { error: "فقط سرپرست/مدیر می‌تواند تأیید یا انتشار کند" },
-          { status: 403 },
+          { error: "id and valid status required" },
+          { status: 400 },
         ),
       );
     }
+    if (status === "approved") {
+      const allowed =
+        op.bypassed ||
+        hasPermission(op, "knowledgeApprove") ||
+        hasPermission(op, "manageSettings") ||
+        op.agent?.role === "admin" ||
+        op.agent?.role === "supervisor";
+      if (!allowed) {
+        return withCors(
+          NextResponse.json(
+            {
+              error:
+                "مجوز تأیید ندارید — نقش سرپرست/مدیر یا permission دانش لازم است",
+            },
+            { status: 403 },
+          ),
+        );
+      }
+    }
+    if (status === "published" || status === "deprecated" || status === "revoked") {
+      const allowed =
+        op.bypassed ||
+        hasPermission(op, "knowledgePublish") ||
+        hasPermission(op, "manageSettings") ||
+        op.agent?.role === "admin" ||
+        op.agent?.role === "supervisor";
+      if (!allowed) {
+        return withCors(
+          NextResponse.json(
+            {
+              error:
+                "مجوز انتشار/ابطال ندارید — نقش سرپرست/مدیر یا permission انتشار لازم است",
+            },
+            { status: 403 },
+          ),
+        );
+      }
+    }
 
     const items = await listUploads();
-    const current = items.find((x) => x.id === body.id);
+    const current = items.find((x) => x.id === id);
     if (!current) {
-      return withCors(NextResponse.json({ error: "UPLOAD_NOT_FOUND" }, { status: 404 }));
+      return withCors(
+        NextResponse.json({ error: "UPLOAD_NOT_FOUND" }, { status: 404 }),
+      );
     }
-    if (!canTransition(current.governance.status, body.status)) {
+    if (!canTransition(current.governance.status, status)) {
       return withCors(
         NextResponse.json(
           {
-            error: `transition_not_allowed:${current.governance.status}->${body.status}`,
+            error: `transition_not_allowed:${current.governance.status}->${status}`,
           },
           { status: 400 },
         ),
       );
     }
 
-    const item = await updateUploadStatus(body.id, body.status, { note: body.note });
-    // Keep lifecycle override file in sync for published/revoked visibility
-    const { setLifecycleStatus } = await import("@/lib/knowledge-lifecycle");
-    await setLifecycleStatus(item.id, body.status, { note: body.note });
-    invalidateKnowledgeCache();
-    await writeAudit({
-      action: "knowledge.transition",
-      actorId: auth.session?.user.id,
-      actorName: auth.session?.user.displayName,
-      resourceType: "knowledge_doc",
-      resourceId: item.id,
-      outcome: "ok",
-      meta: { status: body.status },
-    }).catch(() => undefined);
-    return withCors(NextResponse.json({ ok: true, item }));
+    try {
+      const item = await updateUploadStatus(id, status, {
+        note: typeof body.note === "string" ? body.note : undefined,
+        by: auth.session?.user.displayName || auth.session?.user.email,
+      });
+      const { setLifecycleStatus } = await import("@/lib/knowledge-lifecycle");
+      await setLifecycleStatus(item.id, status, {
+        note: typeof body.note === "string" ? body.note : undefined,
+      });
+      invalidateKnowledgeCache();
+      await writeAudit({
+        action: "knowledge.transition",
+        actorId: auth.session?.user.id,
+        actorName: auth.session?.user.displayName,
+        resourceType: "knowledge_doc",
+        resourceId: item.id,
+        outcome: "ok",
+        meta: { status },
+      }).catch(() => undefined);
+      return withCors(NextResponse.json({ ok: true, item }));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "TRANSITION_FAILED";
+      return withCors(NextResponse.json({ error: message }, { status: 400 }));
+    }
   }
 
   return withCors(NextResponse.json({ error: "action نامعتبر" }, { status: 400 }));

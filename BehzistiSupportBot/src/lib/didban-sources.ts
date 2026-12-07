@@ -7,6 +7,13 @@ import { defaultGovernance } from "./knowledge-lifecycle";
 
 const RUNTIME_DIR = path.join(process.cwd(), "data", "runtime");
 const CONNECTIONS_FILE = path.join(RUNTIME_DIR, "database-connections.json");
+const LOCAL_SEED_FILE = path.join(
+  process.cwd(),
+  "data",
+  "knowledge",
+  "faq",
+  "didban-frequent-faq.json",
+);
 const PAGE_SIZE = 100;
 const MAX_PAGES = 10_000;
 let docsByConnection = new Map<string, KnowledgeDoc[]>();
@@ -22,7 +29,12 @@ export type DatabaseConnection = {
 
 export type DatabaseConnectionStatus = DatabaseConnection & {
   host: string;
+  /** True when live API is reachable OR a local/offline index is ready to use. */
   connected: boolean;
+  /** True when the AiTicket API responded to a live health check. */
+  live: boolean;
+  /** True when a local cases index (synced or seeded) exists on disk. */
+  cached: boolean;
   error: string | null;
   credentials: "managed-on-upstream";
 };
@@ -260,29 +272,151 @@ function indexPath(id: string): string {
   return path.join(RUNTIME_DIR, `didban-cases-${id}.json`);
 }
 
+async function readLocalIndex(id: string): Promise<KnowledgeDoc[] | null> {
+  try {
+    let docs = docsByConnection.get(id);
+    if (!docs) {
+      const raw = await readFile(indexPath(id), "utf8");
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return null;
+      docs = (parsed as KnowledgeDoc[]).map((doc) => ({
+        ...doc,
+        governance:
+          doc.governance ||
+          defaultGovernance({
+            status: "published",
+            validity:
+              (doc.meta?.validity as "available_unvalidated" | undefined) ||
+              "available_unvalidated",
+            issuer: "دیده‌بان / AiTicket",
+          }),
+      }));
+      docsByConnection.set(id, docs);
+    }
+    return docs;
+  } catch (error) {
+    if (isMissingFile(error)) return null;
+    throw error;
+  }
+}
+
+async function writeLocalIndex(id: string, docs: KnowledgeDoc[]): Promise<void> {
+  await mkdir(RUNTIME_DIR, { recursive: true });
+  const tempFile = path.join(RUNTIME_DIR, `didban-cases-${id}-${randomUUID()}.tmp`);
+  await writeFile(tempFile, JSON.stringify(docs), "utf8");
+  await rename(tempFile, indexPath(id));
+  docsByConnection.set(id, docs);
+}
+
+type LocalFaqSeed = {
+  id?: string;
+  title?: string;
+  category?: string;
+  tags?: string[];
+  appIds?: string[];
+  question?: string;
+  answer?: string;
+};
+
+async function loadLocalSeedDocs(): Promise<KnowledgeDoc[]> {
+  const raw = await readFile(LOCAL_SEED_FILE, "utf8");
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) {
+    throw new Error("Local Didban FAQ seed is invalid.");
+  }
+  return (parsed as LocalFaqSeed[])
+    .filter((item) => item.id && item.title && item.answer?.trim())
+    .map((item) => {
+      const answer = item.answer!
+        .replace(/(?<![0-9۰-۹])[0-9۰-۹]{10}(?![0-9۰-۹])/g, "[کد ملی]")
+        .replace(/0[0-9۰-۹]{9,10}/g, "[تلفن]")
+        .replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, "[رایانامه]");
+      return {
+        id: `didban-seed-${item.id}`,
+        source: "faq" as const,
+        title: item.title!,
+        text: `سؤال: ${item.question || item.title}\nپاسخ ثبت‌شده (اعتبارسنجی‌نشده): ${answer}`,
+        tags: (item.tags || []).filter(Boolean),
+        appIds: item.appIds?.length ? item.appIds : ["behzisti-portal"],
+        categoryIds: ["didban-historical"],
+        governance: defaultGovernance({
+          status: "published",
+          validity: "available_unvalidated",
+          version: "historical-seed",
+          issuer: "دیده‌بان / seed محلی",
+          categoryIds: ["didban-historical"],
+        }),
+        meta: {
+          category: item.category || "پاسخ تاریخی دیده‌بان · اعتبارسنجی‌نشده",
+          validity: "available_unvalidated",
+          seed: "local-faq",
+        },
+      };
+    });
+}
+
+/** Ensure a Didban connection exists and has a usable local index (API optional). */
+export async function ensureDefaultDidbanConnection(): Promise<DatabaseConnection[]> {
+  let connections = await readConnections();
+  if (!connections.length) {
+    const connection: DatabaseConnection = {
+      id: randomUUID(),
+      name: "دیده‌بان (AiTicket)",
+      endpoint: getConfiguredDatabaseEndpoint(),
+      enabled: false,
+      syncedAt: null,
+      syncedCases: 0,
+    };
+    await writeConnections([connection]);
+    connections = [connection];
+  }
+
+  for (const connection of connections) {
+    const existing = await readLocalIndex(connection.id);
+    if (existing?.length) continue;
+    const seed = await loadLocalSeedDocs();
+    await writeLocalIndex(connection.id, seed);
+    const updated: DatabaseConnection = {
+      ...connection,
+      syncedAt: new Date().toISOString(),
+      syncedCases: seed.length,
+    };
+    connections = connections.map((item) =>
+      item.id === connection.id ? updated : item,
+    );
+    await writeConnections(connections);
+  }
+  return connections;
+}
+
 export async function listDatabaseConnections(): Promise<DatabaseConnection[]> {
-  return readConnections();
+  return ensureDefaultDidbanConnection();
 }
 
 export async function listDatabaseConnectionStatuses(): Promise<DatabaseConnectionStatus[]> {
-  const connections = await readConnections();
+  const connections = await ensureDefaultDidbanConnection();
   return Promise.all(
     connections.map(async (connection) => {
-      let connected = false;
+      let live = false;
       let error: string | null = null;
       try {
         await testDatabaseEndpoint(connection.endpoint, 5_000);
-        connected = true;
+        live = true;
       } catch (cause) {
         error = cause instanceof Error ? cause.message : "Could not reach the AiTicket API.";
       }
 
+      const cachedDocs = await readLocalIndex(connection.id);
+      const cached = Boolean(cachedDocs?.length);
       const url = new URL(connection.endpoint);
       return {
         ...connection,
         host: url.host,
-        connected,
-        error,
+        live,
+        cached,
+        // Usable for chat when live OR when offline local index exists
+        connected: live || cached,
+        error: live || cached ? null : error,
         credentials: "managed-on-upstream",
       };
     }),
@@ -357,13 +491,26 @@ export async function removeDatabaseConnection(id: string): Promise<void> {
 export async function syncDatabaseConnection(id: string): Promise<DatabaseConnection> {
   const connections = await readConnections();
   const connection = getConnectionOrThrow(connections, id);
-  const docs = await syncCases(connection.endpoint);
-  await mkdir(RUNTIME_DIR, { recursive: true });
-  const tempFile = path.join(RUNTIME_DIR, `didban-cases-${id}-${randomUUID()}.tmp`);
-  await writeFile(tempFile, JSON.stringify(docs), "utf8");
-  await rename(tempFile, indexPath(id));
-  docsByConnection.set(id, docs);
 
+  let docs: KnowledgeDoc[];
+  try {
+    docs = await syncCases(connection.endpoint);
+  } catch (liveError) {
+    // Offline / API down: keep or seed a local index so toggle still works.
+    const existing = await readLocalIndex(id);
+    if (existing?.length) {
+      return connection;
+    }
+    try {
+      docs = await loadLocalSeedDocs();
+    } catch {
+      throw liveError instanceof Error
+        ? liveError
+        : new Error("Could not sync AiTicket API and no local Didban seed is available.");
+    }
+  }
+
+  await writeLocalIndex(id, docs);
   const updated: DatabaseConnection = {
     ...connection,
     syncedAt: new Date().toISOString(),
@@ -380,7 +527,11 @@ export async function setDatabaseConnectionEnabled(
   const connections = await readConnections();
   const current = getConnectionOrThrow(connections, id);
   if (enabled) {
-    await syncDatabaseConnection(id);
+    const cached = await readLocalIndex(id);
+    if (!cached?.length) {
+      // Prefer live sync; falls back to local FAQ seed when API is down.
+      await syncDatabaseConnection(id);
+    }
   }
   const latest = await readConnections();
   const target = getConnectionOrThrow(latest, id);
@@ -390,39 +541,17 @@ export async function setDatabaseConnectionEnabled(
 }
 
 export async function loadEnabledDatabaseDocs(): Promise<KnowledgeDoc[]> {
-  const connections = await readConnections();
+  const connections = await ensureDefaultDidbanConnection();
   const enabled = connections.filter((connection) => connection.enabled);
   const indexes = await Promise.all(
     enabled.map(async (connection) => {
-      try {
-        let docs = docsByConnection.get(connection.id);
-        if (!docs) {
-          const raw = await readFile(indexPath(connection.id), "utf8");
-          const parsed: unknown = JSON.parse(raw);
-          if (!Array.isArray(parsed)) {
-            throw new Error(`Invalid synced index for database connection ${connection.name}.`);
-          }
-          docs = (parsed as KnowledgeDoc[]).map((doc) => ({
-            ...doc,
-            governance:
-              doc.governance ||
-              defaultGovernance({
-                status: "published",
-                validity:
-                  (doc.meta?.validity as "available_unvalidated" | undefined) ||
-                  "available_unvalidated",
-                issuer: "دیده‌بان / AiTicket",
-              }),
-          }));
-          docsByConnection.set(connection.id, docs);
-        }
-        return docs;
-      } catch (error) {
-        if (isMissingFile(error)) {
-          throw new Error(`Database connection "${connection.name}" is enabled but not synced.`);
-        }
-        throw error;
+      const docs = await readLocalIndex(connection.id);
+      if (!docs?.length) {
+        throw new Error(
+          `Database connection "${connection.name}" is enabled but has no local index. Turn it off or sync once.`,
+        );
       }
+      return docs;
     }),
   );
   return indexes.flat();

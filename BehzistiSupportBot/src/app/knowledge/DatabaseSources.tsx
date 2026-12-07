@@ -13,6 +13,8 @@ type DatabaseConnection = {
   host: string;
   enabled: boolean;
   connected: boolean;
+  live?: boolean;
+  cached?: boolean;
   error: string | null;
   syncedAt: string | null;
   syncedCases: number;
@@ -199,7 +201,11 @@ export function DatabaseSources({
                       connection.connected ? " is-connected" : ""
                     }`}
                   >
-                    {connection.connected ? messages.connected : messages.disconnected}
+                    {connection.live
+                      ? messages.connected
+                      : connection.cached
+                        ? messages.cachedOffline
+                        : messages.disconnected}
                   </span>
                   <span
                     className={`kn-db-connection__enabled${

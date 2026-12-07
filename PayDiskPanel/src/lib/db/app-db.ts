@@ -7,12 +7,23 @@
 import { join } from "path";
 import { pathToFileURL } from "url";
 import { readFileSync } from "fs";
+import {
+  withSqlDriverBind,
+  wrapPoolWithDriverLock,
+} from "./sql-driver-lock";
+import { sanitizeOdbcConnectionString } from "./config";
 
 type AnyRequest = {
   timeout?: number;
   input: (...args: unknown[]) => AnyRequest;
   query: (q: string) => Promise<{
     recordset: Record<string, unknown>[];
+    recordsets?: unknown[];
+    rowsAffected?: number | number[];
+  }>;
+  execute: (proc: string) => Promise<{
+    recordset: Record<string, unknown>[];
+    recordsets?: unknown[];
     rowsAffected?: number | number[];
   }>;
 };
@@ -59,21 +70,29 @@ export function appDbEnabled() {
   return process.env.PAYDISK_APP_SQL_DISABLED !== "true";
 }
 
+/**
+ * ODBC Driver 17 rejects boolean true/false — only yes/no (case-insensitive).
+ * Always build a dedicated App DB string; do not rewrite the lab ops string
+ * (that path previously leaked Encrypt=false / TrustServerCertificate=true).
+ */
 function defaultConnectionString() {
   const driver =
+    process.env.PAYDISK_APP_SQL_ODBC_DRIVER ||
     process.env.PAYDISK_TEST_SQL_ODBC_DRIVER ||
     "ODBC Driver 17 for SQL Server";
   const host = appDbHost();
   const db = appDbName();
-  if (process.env.PAYDISK_APP_SQL_CONNECTION?.trim()) {
-    return process.env.PAYDISK_APP_SQL_CONNECTION.trim();
+  const fromEnv = process.env.PAYDISK_APP_SQL_CONNECTION?.trim();
+  let cs = sanitizeOdbcConnectionString(
+    fromEnv ||
+      `Driver={${driver}};Server=${host};Database=${db};Trusted_Connection=Yes;Encrypt=No;LoginTimeout=15;`,
+  );
+  // Scrub leaked Encrypt=true/false → force No (lab SQL has no forced TLS).
+  cs = cs.replace(/(^|;)Encrypt\s*=\s*[^;]*/i, "$1Encrypt=No");
+  if (!/;Encrypt=/i.test(cs)) {
+    cs = `${cs.replace(/;?$/, ";")}Encrypt=No;`;
   }
-  if (process.env.PAYDISK_TEST_SQL_CONNECTION?.trim()) {
-    return process.env.PAYDISK_TEST_SQL_CONNECTION.trim()
-      .replace(/Database=[^;]+/i, `Database=${db}`)
-      .replace(/Initial Catalog=[^;]+/i, `Initial Catalog=${db}`);
-  }
-  return `Driver={${driver}};Server=${host};Database=${db};Trusted_Connection=Yes;TrustServerCertificate=Yes;LoginTimeout=15;`;
+  return sanitizeOdbcConnectionString(cs);
 }
 
 async function getDriversApi(): Promise<DriversApi> {
@@ -107,17 +126,13 @@ async function loadWindowsSql(): Promise<SqlModule> {
 }
 
 function wrapAppPool(raw: AnyPool): AnyPool {
-  return {
-    request: () => {
-      if (!driversApi) {
-        throw new Error("درایور App DB هنوز بارگذاری نشده");
-      }
-      // Rebind before every request (ops pools may have switched to Tedious).
-      driversApi.loadWindows();
-      return raw.request();
-    },
-    close: () => raw.close(),
-  };
+  return wrapPoolWithDriverLock(raw, () => {
+    if (!driversApi) {
+      throw new Error("درایور App DB هنوز بارگذاری نشده");
+    }
+    // Rebind for the whole query/execute (ops pools may have switched to Tedious).
+    driversApi.loadWindows();
+  }) as AnyPool;
 }
 
 function friendlyAppDbError(err: unknown): Error {
@@ -153,20 +168,27 @@ export async function getAppPool(): Promise<AnyPool> {
   if (inflight) return inflight;
   inflight = (async () => {
     try {
-      const sql = await loadWindowsSql();
+      await getDriversApi();
       const connectionString = defaultConnectionString();
-      // Prefer ConnectionPool (same as lab ops pool) so shared.driver stays msnodesqlv8.
-      const raw = await new sql.ConnectionPool({
-        connectionString,
-        options: { trustedConnection: true },
-        connectionTimeout: 15_000,
-        requestTimeout: 120_000,
-        pool: { max: 5, min: 0, idleTimeoutMillis: 60_000 },
-      }).connect();
-      await raw.request().query("SELECT 1 AS ok");
-      await loadWindowsSql();
-      pool = wrapAppPool(raw);
-      return pool;
+      // Whole connect+probe under driver lock so Tedious cannot interleave.
+      return await withSqlDriverBind(
+        () => {
+          driversApi!.loadWindows();
+        },
+        async () => {
+          const sql = driversApi!.loadWindows();
+          // connectionString only — do not pass options that some stacks merge as true/false
+          const raw = await new sql.ConnectionPool({
+            connectionString,
+            connectionTimeout: 15_000,
+            requestTimeout: 120_000,
+            pool: { max: 5, min: 0, idleTimeoutMillis: 60_000 },
+          }).connect();
+          await raw.request().query("SELECT 1 AS ok");
+          pool = wrapAppPool(raw);
+          return pool;
+        },
+      );
     } catch (err) {
       pool = null;
       throw friendlyAppDbError(err);

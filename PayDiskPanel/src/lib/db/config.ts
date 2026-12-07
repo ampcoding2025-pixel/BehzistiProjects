@@ -92,21 +92,86 @@ export const AMAR_DB = {
   trustServerCertificate: SQL_TRUST,
 } as const;
 
+/**
+ * Lab ODBC Driver 17 on this host:
+ * - Rejects Encrypt=true/false and TrustServerCertificate=true/false (need Yes/No)
+ * - Encrypt=Yes fails to connect (no forced TLS) — always use Encrypt=No
+ */
 function defaultLabConnectionString(driver: string) {
-  return `Driver={${driver}};Server=${TEST_HOST};Database=${TEST_DB_NAME};Trusted_Connection=Yes;TrustServerCertificate=Yes;LoginTimeout=10;`;
+  return `Driver={${driver}};Server=${TEST_HOST};Database=${TEST_DB_NAME};Trusted_Connection=Yes;Encrypt=No;LoginTimeout=10;`;
 }
 
-/** @deprecated use DB_TARGETS.test */
+/**
+ * ODBC Driver 17/18 reject boolean true/false for several keys — must be Yes/No.
+ */
+export function sanitizeOdbcConnectionString(raw: string): string {
+  let cs = String(raw || "").trim();
+  if (!cs) return cs;
+  const boolKeys =
+    "Trusted_Connection|TrustServerCertificate|Encrypt|MultiSubnetFailover|Integrated Security|Persist Security Info";
+  cs = cs.replace(
+    new RegExp(`(^|;)(${boolKeys})\\s*=\\s*(true|false|1|0)\\s*(?=;|$)`, "gi"),
+    (_m, sep: string, key: string, val: string) => {
+      const yes = /^(true|1)$/i.test(val);
+      return `${sep}${key}=${yes ? "Yes" : "No"}`;
+    },
+  );
+  cs = cs.replace(/\s*=\s*/g, "=").replace(/;{2,}/g, ";");
+  if (!cs.endsWith(";")) cs += ";";
+  return cs;
+}
+
+/** Force/replace a single ODBC key (case-insensitive). */
+function setOdbcAttr(cs: string, key: string, value: string): string {
+  const re = new RegExp(`(^|;)(${key})\\s*=\\s*[^;]*`, "i");
+  if (re.test(cs)) return cs.replace(re, `$1${key}=${value}`);
+  return `${cs.replace(/;?$/, ";")}${key}=${value};`;
+}
+
+function stripOdbcAttr(cs: string, key: string): string {
+  return cs
+    .replace(new RegExp(`(^|;)(${key})\\s*=\\s*[^;]*`, "gi"), "$1")
+    .replace(/;{2,}/g, ";");
+}
+
+/**
+ * Canonical lab string — always Encrypt=No; never leave boolean true/false in place.
+ * Env override is allowed but scrubbed so leaked Encrypt=false cannot break connect.
+ */
+export function windowsConnectionString() {
+  const driver =
+    process.env.PAYDISK_TEST_SQL_ODBC_DRIVER ||
+    "ODBC Driver 17 for SQL Server";
+  const fromEnv = (process.env.PAYDISK_TEST_SQL_CONNECTION || "").trim();
+  let cs = sanitizeOdbcConnectionString(
+    fromEnv || defaultLabConnectionString(driver),
+  );
+  // Lab SQL here does not speak TLS the way Driver 17 Encrypt=Yes expects.
+  cs = setOdbcAttr(cs, "Encrypt", "No");
+  cs = setOdbcAttr(cs, "Trusted_Connection", "Yes");
+  // Prefer LoginTimeout without space (both work; keep one).
+  cs = stripOdbcAttr(cs, "Login Timeout");
+  cs = setOdbcAttr(cs, "LoginTimeout", "10");
+  return sanitizeOdbcConnectionString(cs);
+}
+
+/** Ultra-minimal retry string (no TrustServerCertificate). */
+export function windowsConnectionStringMinimal() {
+  const driver =
+    process.env.PAYDISK_TEST_SQL_ODBC_DRIVER ||
+    "ODBC Driver 17 for SQL Server";
+  return sanitizeOdbcConnectionString(
+    `Driver={${driver}};Server=${TEST_HOST};Database=${TEST_DB_NAME};Trusted_Connection=Yes;Encrypt=No;LoginTimeout=10;`,
+  );
+}
+
+/** @deprecated use DB_TARGETS.test + windowsConnectionString() */
 export const TEST_DB = {
   host: DB_TARGETS.test.host,
   database: DB_TARGETS.test.database,
-  connectionString:
-    process.env.PAYDISK_TEST_SQL_CONNECTION ||
-    // Prefer 18; this host currently ships 17 until ODBC 18 reboot finishes.
-    defaultLabConnectionString(
-      process.env.PAYDISK_TEST_SQL_ODBC_DRIVER ||
-        "ODBC Driver 17 for SQL Server",
-    ),
+  get connectionString() {
+    return windowsConnectionString();
+  },
 } as const;
 
 /** Fallback when no data/db-target.json yet */
@@ -297,10 +362,6 @@ export function tediousWriteConfigFor(target: DbTargetId) {
   };
 }
 
-export function windowsConnectionString() {
-  return TEST_DB.connectionString;
-}
-
 /** Active host/db summary used by older call sites */
 export function getActiveDbInfo() {
   const m = getTargetMeta();
@@ -325,13 +386,16 @@ export function mostamaryConnectionString() {
   if (process.env.PAYDISK_SQL_CONNECTION) return process.env.PAYDISK_SQL_CONNECTION;
   const cfg = tediousConfigFor(peekActiveTarget());
   if (!cfg) return null;
+  // ODBC needs yes/no — boolean true/false → "Invalid … connection string attribute"
+  const enc = cfg.options.encrypt ? "yes" : "no";
+  const tsc = cfg.options.trustServerCertificate ? "yes" : "no";
   return [
     `Server=${cfg.server},${cfg.port}`,
     `Database=${cfg.database}`,
     `User Id=${cfg.user}`,
     `Password=${cfg.password}`,
-    `Encrypt=${cfg.options.encrypt}`,
-    `TrustServerCertificate=${cfg.options.trustServerCertificate}`,
+    `Encrypt=${enc}`,
+    `TrustServerCertificate=${tsc}`,
   ].join(";");
 }
 

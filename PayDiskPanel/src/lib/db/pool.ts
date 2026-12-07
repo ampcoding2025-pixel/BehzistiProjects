@@ -17,6 +17,7 @@ import {
   tediousConfigFor,
   tediousWriteConfigFor,
   windowsConnectionString,
+  windowsConnectionStringMinimal,
 } from "./config";
 import {
   clearSchemaCapsCache,
@@ -25,6 +26,7 @@ import {
   resolveSchemaCaps,
   type DbSchemaCaps,
 } from "./schema";
+import { wrapPoolWithDriverLock } from "./sql-driver-lock";
 
 type AnyRequest = {
   /** Per-request ms override (mssql / msnodesqlv8). Calculate* needs 15–30+ min. */
@@ -149,21 +151,18 @@ export function preloadSqlDrivers() {
 }
 
 /**
- * mssql keeps one process-wide Request class. Rebind before every request()
- * so a lab ODBC touch cannot leave msnodesqlv8 bound onto a Tedious pool.
+ * mssql keeps one process-wide Request class. Rebind + serialize every
+ * query/execute so Tedious (prod) and msnodesqlv8 (lab/App DB) cannot race
+ * into «connection.on is not a function».
  */
 function wrapPool(pool: AnyPool, target: DbTargetId): AnyPool {
-  return {
-    request: () => {
-      if (!drivers) {
-        throw new Error("SQL driver not loaded yet — await getReadPool() first");
-      }
-      if (DB_TARGETS[target].auth === "windows") drivers.loadWindows();
-      else drivers.loadTedious();
-      return pool.request();
-    },
-    close: () => pool.close(),
-  };
+  return wrapPoolWithDriverLock(pool, () => {
+    if (!drivers) {
+      throw new Error("SQL driver not loaded yet — await getReadPool() first");
+    }
+    if (DB_TARGETS[target].auth === "windows") drivers.loadWindows();
+    else drivers.loadTedious();
+  }) as AnyPool;
 }
 
 export function getDbTarget() {
@@ -231,13 +230,29 @@ async function openPool(target: DbTargetId): Promise<AnyPool> {
     // LoginTimeout in the ODBC string is the real deadline — do NOT Promise.race
     // abandon this connect (orphan ODBC opens deadlock the next attempt).
     const sqlWin = d.loadWindows();
-    return new sqlWin.ConnectionPool({
-      connectionString: windowsConnectionString(),
-      connectionTimeout: 15000,
-      // Lab hosts Calculate* — default must be long; procs also set request.timeout.
-      requestTimeout: LAB_CALC_REQUEST_TIMEOUT_MS,
-      pool: { max: poolMax, min: 0, idleTimeoutMillis: 60000 },
-    }).connect();
+    const openWith = (connectionString: string) =>
+      new sqlWin.ConnectionPool({
+        connectionString,
+        connectionTimeout: 15000,
+        // Lab hosts Calculate* — default must be long; procs also set request.timeout.
+        requestTimeout: LAB_CALC_REQUEST_TIMEOUT_MS,
+        pool: { max: poolMax, min: 0, idleTimeoutMillis: 60000 },
+      }).connect();
+    try {
+      return await openWith(windowsConnectionString());
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      // Driver 17: boolean true/false or bad Encrypt → retry canonical minimal string.
+      if (
+        /Invalid (value specified for )?connection string attribute/i.test(
+          msg,
+        ) ||
+        /Invalid connection string attribute/i.test(msg)
+      ) {
+        return await openWith(windowsConnectionStringMinimal());
+      }
+      throw err;
+    }
   }
 
   const sql = d.loadTedious();
@@ -292,7 +307,8 @@ async function ensurePool(target: DbTargetId): Promise<AnyPool> {
       }
       live.set(target, pool);
       // Schema probe after publish — must not block connect success
-      void detectSchemaCaps(pool, target).catch(() => null);
+      // Use wrapped pool so driver lock applies (avoids Tedious/ODBC races).
+      void detectSchemaCaps(wrapPool(pool, target), target).catch(() => null);
       return pool;
     } catch (err) {
       live.delete(target);

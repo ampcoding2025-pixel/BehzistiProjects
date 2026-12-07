@@ -155,8 +155,38 @@ BEGIN
 END
 GO
 
+/* v3 — center snapshots for change report (also ensured by app at runtime) */
+IF OBJECT_ID(N'dbo.CenterSnapshot', N'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.CenterSnapshot (
+    Id bigint IDENTITY(1,1) NOT NULL CONSTRAINT PK_CenterSnapshot PRIMARY KEY,
+    TakenAt datetime2 NOT NULL CONSTRAINT DF_CenterSnapshot_TakenAt DEFAULT (SYSUTCDATETIME()),
+    SourceHost nvarchar(100) NOT NULL,
+    SourceDatabase nvarchar(100) NOT NULL,
+    SourceTarget nvarchar(30) NULL,
+    TakenBy nvarchar(100) NULL,
+    RowCount int NOT NULL,
+    Note nvarchar(400) NULL
+  );
+  CREATE INDEX IX_CenterSnapshot_TakenAt ON dbo.CenterSnapshot (TakenAt DESC);
+END
+GO
+
+IF OBJECT_ID(N'dbo.CenterSnapshotRow', N'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.CenterSnapshotRow (
+    SnapshotId bigint NOT NULL,
+    CenterId bigint NOT NULL,
+    PayloadJson nvarchar(max) NOT NULL,
+    CONSTRAINT PK_CenterSnapshotRow PRIMARY KEY (SnapshotId, CenterId),
+    CONSTRAINT FK_CenterSnapshotRow_Snap FOREIGN KEY (SnapshotId)
+      REFERENCES dbo.CenterSnapshot (Id) ON DELETE CASCADE
+  );
+END
+GO
+
 MERGE dbo.AppSchemaVersion AS t
-USING (SELECT 1 AS Id, 2 AS Version, N'v2: PanelUser, grants, secrets, login audit' AS Note) AS s
+USING (SELECT 1 AS Id, 3 AS Version, N'v3: center snapshots + login audit' AS Note) AS s
   ON t.Id = s.Id
 WHEN MATCHED THEN
   UPDATE SET Version = s.Version, AppliedAt = SYSUTCDATETIME(), Note = s.Note

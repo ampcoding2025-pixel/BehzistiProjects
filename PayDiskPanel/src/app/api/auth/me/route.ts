@@ -8,6 +8,13 @@ import { getSessionUser } from "@/lib/auth/http";
 import { refreshPanelUsersCache } from "@/lib/auth/panel-store";
 import { isLiveMode } from "@/lib/worker/whitelist";
 
+function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([
+    p.catch(() => fallback),
+    new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
+}
+
 export async function GET() {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ ok: false, user: null }, { status: 401 });
@@ -15,7 +22,21 @@ export async function GET() {
   // Never block nav on app-DB ODBC — refresh in background.
   void refreshPanelUsersCache().catch(() => undefined);
 
-  const access = await getEffectiveAccess(user.username, user.role);
+  // Cap access lookup so a wedged SQL lock cannot freeze every page shell.
+  const access = await withTimeout(
+    getEffectiveAccess(user.username, user.role),
+    2500,
+    {
+      username: user.username,
+      role: user.role,
+      // Fail-open like pre-ACL: unrestricted lists so UI is not stuck blank.
+      allowedSupplyIds: null,
+      allowedMostamariIds: null,
+      canCreate: user.role === "admin" || user.role === "operator",
+      canApprove: user.role === "admin" || user.role === "operator",
+    },
+  );
+
   return NextResponse.json({
     ok: true,
     user,

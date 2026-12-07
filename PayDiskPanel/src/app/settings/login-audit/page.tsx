@@ -35,18 +35,30 @@ export default function LoginAuditPage() {
         });
         const u = opts?.username ?? username;
         if (u.trim()) params.set("username", u.trim());
-        const res = await fetch(`/api/settings/login-audit?${params}`);
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.ok) {
-          setError(data.message || "بارگذاری ناموفق");
-          return;
+        const ac = new AbortController();
+        const timer = window.setTimeout(() => ac.abort(), 20_000);
+        try {
+          const res = await fetch(`/api/settings/login-audit?${params}`, {
+            signal: ac.signal,
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) {
+            setError(data.message || "بارگذاری ناموفق");
+            return;
+          }
+          setRows((data.rows || []) as Row[]);
+          setPage(Number(data.page || 1));
+          setTotalPages(Number(data.totalPages || 1));
+          setTotal(Number(data.total || 0));
+        } finally {
+          window.clearTimeout(timer);
         }
-        setRows((data.rows || []) as Row[]);
-        setPage(Number(data.page || 1));
-        setTotalPages(Number(data.totalPages || 1));
-        setTotal(Number(data.total || 0));
-      } catch {
-        setError("خطای شبکه");
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          setError("زمان انتظار تمام شد — اتصال دیتابیس برنامه را بررسی کنید");
+        } else {
+          setError("خطای شبکه");
+        }
       } finally {
         setLoading(false);
       }

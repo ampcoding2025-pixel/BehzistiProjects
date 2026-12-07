@@ -1,13 +1,20 @@
 import { createHash } from "crypto";
 import {
+  ensureActiveTarget,
   getPoolForTarget,
   getReadPool,
   getWritePool,
-  isLabDb,
+  hqWritesEnabled,
+  peekActiveTarget,
   sql,
   type DbTargetId,
 } from "@/lib/db/pool";
 import { findAllowlistEntry } from "@/lib/auth/users";
+import {
+  findPanelUser,
+  refreshPanelUsersCache,
+  upsertPanelUser,
+} from "@/lib/auth/panel-store";
 import type { UserRole } from "@/lib/types";
 
 export type DbUserHit = {
@@ -80,7 +87,24 @@ export async function searchDbUsers(q: string, limit = 25): Promise<DbUserHit[]>
       u.UserID
   `);
 
-  return (rs.recordset || []).map((r) => mapHit(r as Record<string, unknown>));
+  const hits = (rs.recordset || []).map((r) =>
+    mapHit(r as Record<string, unknown>),
+  );
+  // Panel App DB role wins for «ادمین سیستم» checkbox when HQ flag lags.
+  try {
+    const panelUsers = await refreshPanelUsersCache();
+    const adminSet = new Set(
+      panelUsers
+        .filter((u) => u.role === "admin" && u.isEnabled)
+        .map((u) => u.username.toLowerCase()),
+    );
+    for (const hit of hits) {
+      if (adminSet.has(hit.username.toLowerCase())) hit.isAdmin = true;
+    }
+  } catch {
+    /* keep HQ IsAdministrator only */
+  }
+  return hits;
 }
 
 /** Resolve First+Last names for a set of UserIDs. */
@@ -245,26 +269,88 @@ export async function authenticateDbUser(
   return null;
 }
 
-/** Promote / demote administrator flag on lab DB (writes only when test mode). */
-export async function setDbUserAdmin(userId: string, isAdmin: boolean) {
-  if (!isLabDb()) {
-    throw new Error("تغییر ادمین فقط روی دیتابیس آزمایشی مجاز است");
+/**
+ * Promote / demote administrator:
+ * 1) Always persist panel role in PayDiskPanel App DB (settings access).
+ * 2) When active target is writable (lab, or 155 with PAYDISK_HQ_WRITES),
+ *    also set dbo.[User].IsAdministrator on that HQ database.
+ */
+export async function setDbUserAdmin(
+  userId: string,
+  isAdmin: boolean,
+  opts?: { actor?: string },
+) {
+  const username = userId.trim();
+  if (!username) throw new Error("نام کاربری لازم است");
+
+  await ensureActiveTarget();
+  const target = peekActiveTarget();
+
+  const existing = await findPanelUser(username);
+  await upsertPanelUser(
+    {
+      username,
+      password: existing?.password || "",
+      displayName: existing?.displayName || username,
+      role: isAdmin ? "admin" : "operator",
+      localBypass: existing?.localBypass,
+      hqUserId: existing?.hqUserId || username,
+    },
+    { actor: opts?.actor || "admin-ui" },
+  );
+
+  let hqUpdated = false;
+  let hqMessage: string | null = null;
+
+  const canWriteHq =
+    target === "test" || (target === "prod" && hqWritesEnabled());
+
+  if (target === "replica") {
+    hqMessage =
+      "رپلیکا فقط خواندنی است — نقش ادمین پنل ذخیره شد؛ پرچم HQ را روی تولید اعمال کنید";
+  } else if (target === "prod" && !hqWritesEnabled()) {
+    hqMessage =
+      "نوشتن روی تولید غیرفعال است — فقط نقش ادمین پنل در PayDiskPanel ذخیره شد";
+  } else if (canWriteHq) {
+    try {
+      const pool = await getWritePool();
+      const req = pool.request();
+      req.input("uid", sql.NVarChar, username);
+      req.input("admin", sql.Bit, isAdmin ? 1 : 0);
+      req.input("role", sql.NVarChar, isAdmin ? "Admin" : "User");
+      const result = await req.query(`
+        UPDATE dbo.[User]
+        SET IsAdministrator = @admin,
+            Role = @role,
+            IsEnabled = 1
+        WHERE UserID = @uid
+      `);
+      const affected = Array.isArray(result.rowsAffected)
+        ? result.rowsAffected.reduce((a, b) => a + b, 0)
+        : Number(result.rowsAffected || 0);
+      if (!affected) {
+        hqMessage = "کاربر در دیتابیس HQ یافت نشد — نقش پنل ذخیره شد";
+      } else {
+        hqUpdated = true;
+      }
+    } catch (err) {
+      hqMessage = err instanceof Error ? err.message : String(err);
+      // Lab-only failure used to hard-fail; keep panel role and surface HQ error.
+      if (target === "test" && !hqUpdated) {
+        throw new Error(
+          `نقش پنل ذخیره شد ولی نوشتن روی lab ناموفق بود: ${hqMessage}`,
+        );
+      }
+    }
   }
-  const pool = await getWritePool();
-  const req = pool.request();
-  req.input("uid", sql.NVarChar, userId.trim());
-  req.input("admin", sql.Bit, isAdmin ? 1 : 0);
-  req.input("role", sql.NVarChar, isAdmin ? "Admin" : "User");
-  const result = await req.query(`
-    UPDATE dbo.[User]
-    SET IsAdministrator = @admin,
-        Role = @role,
-        IsEnabled = 1
-    WHERE UserID = @uid
-  `);
-  const affected = Array.isArray(result.rowsAffected)
-    ? result.rowsAffected.reduce((a, b) => a + b, 0)
-    : Number(result.rowsAffected || 0);
-  if (!affected) throw new Error("کاربر در دیتابیس یافت نشد");
-  return { ok: true as const, username: userId.trim(), isAdmin };
+
+  return {
+    ok: true as const,
+    username,
+    isAdmin,
+    panelRoleSaved: true as const,
+    hqUpdated,
+    target,
+    message: hqMessage,
+  };
 }

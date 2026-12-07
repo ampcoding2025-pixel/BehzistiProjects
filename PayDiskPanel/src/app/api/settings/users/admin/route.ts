@@ -28,8 +28,17 @@ export async function POST(req: Request) {
   }
 
   try {
-    const result = await setDbUserAdmin(username, !!body?.isAdmin);
-    return NextResponse.json({ ...result, by: user.username });
+    const result = await setDbUserAdmin(username, !!body?.isAdmin, {
+      actor: user.username,
+    });
+    return NextResponse.json({
+      ...result,
+      by: user.username,
+      // Prefer HQ warning in UI when panel save succeeded but HQ flag did not.
+      message:
+        result.message ||
+        (result.isAdmin ? "کاربر ادمین شد" : "دسترسی ادمین برداشته شد"),
+    });
   } catch (err) {
     return NextResponse.json(
       { ok: false, message: err instanceof Error ? err.message : String(err) },

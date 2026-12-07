@@ -76,8 +76,12 @@ export function AccessSettingsPanel() {
   const loadAccess = useCallback(async () => {
     setLoading(true);
     setError(null);
+    const ac = new AbortController();
+    const timer = window.setTimeout(() => ac.abort(), 20_000);
     try {
-      const res = await fetch("/api/settings/access?family=yarane");
+      const res = await fetch("/api/settings/access?family=yarane", {
+        signal: ac.signal,
+      });
       const data = await res.json();
       if (!res.ok || !data.ok) {
         setError(data.message || "بارگذاری دسترسی‌ها ناموفق");
@@ -95,9 +99,14 @@ export function AccessSettingsPanel() {
         })),
       );
       setTypeOptions(data.typeOptions || []);
-    } catch {
-      setError("خطای شبکه");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setError("زمان انتظار تمام شد — دیتابیس برنامه یا قفل SQL را بررسی کنید");
+      } else {
+        setError("خطای شبکه");
+      }
     } finally {
+      window.clearTimeout(timer);
       setLoading(false);
     }
   }, []);
@@ -240,7 +249,10 @@ export function AccessSettingsPanel() {
         return;
       }
       setSelectedUser({ ...selectedUser, isAdmin, role: isAdmin ? "Admin" : "User" });
-      setMsg(isAdmin ? "کاربر ادمین شد" : "دسترسی ادمین برداشته شد");
+      setMsg(
+        data.message ||
+          (isAdmin ? "کاربر ادمین شد" : "دسترسی ادمین برداشته شد"),
+      );
     } catch {
       setError("خطای شبکه در تغییر ادمین");
     } finally {
@@ -443,7 +455,10 @@ export function AccessSettingsPanel() {
                   تایید
                 </label>
                 {canManageAdmins ? (
-                  <label className="inline-flex items-center gap-2" title="ادمین پنل — همه انواع تراکنش">
+                  <label
+                    className="inline-flex items-center gap-2"
+                    title="ادمین پنل (PayDiskPanel) + در صورت اتصال نوشتنی، پرچم ادمین روی دیتابیس فعال (155 یا lab)"
+                  >
                     <input
                       type="checkbox"
                       checked={!!selectedUser.isAdmin}

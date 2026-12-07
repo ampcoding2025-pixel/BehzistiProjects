@@ -39,6 +39,8 @@ export type SupportChatConfig = {
 
 export type ChatSendResponse = {
   sessionId: string;
+  /** Required for subsequent getSession / sendMessage on public embeds */
+  accessKey?: string;
   message: WidgetMessage;
   status: WidgetSessionStatus;
   handoffSuggested: boolean;

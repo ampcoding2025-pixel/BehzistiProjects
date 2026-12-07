@@ -19,8 +19,6 @@ export default function ChatPage() {
       <SupportChatWidget
         apiBaseUrl=""
         appId="behzisti-portal"
-        title="سامانه هوشمند پاسخگویی و پشتیبانی سازمانی"
-        subtitle="دانش سازمانی · بخشنامه · قانون · FAQ"
         position="bottom-right"
         primaryColor="#00BAD1"
       />

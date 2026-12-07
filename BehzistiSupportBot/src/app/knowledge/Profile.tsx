@@ -3,19 +3,11 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { useLocale } from "@/lib/i18n/locale";
 import { localeFromProfileLanguage } from "@/lib/i18n/messages";
+import { AgentChatPanel, type AgentChatMessage } from "@/components/AgentChatPanel";
 
 const TONE_KEYS = ["friendly", "professional", "casual", "empathetic"] as const;
 const LENGTH_KEYS = ["short", "medium", "long"] as const;
 const LANGUAGE_KEYS = ["allLanguages", "english", "persian"] as const;
-
-const DEFAULT_AGENT_MESSAGE =
-  "Good morning, Amp! Welcome to our chat—you're in a preview chat, and it's great to have you here for the first time. How can I assist you today?";
-
-type ChatMessage = {
-  id: string;
-  role: "agent" | "visitor";
-  text: string;
-};
 
 type Props = {
   initialName?: string;
@@ -74,15 +66,31 @@ export function Profile({
   }
   const [previewKey, setPreviewKey] = useState(0);
   const [draft, setDraft] = useState("");
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    { id: "a1", role: "agent", text: DEFAULT_AGENT_MESSAGE },
-    { id: "v1", role: "visitor", text: "بلبلب" },
-  ]);
+  const welcomeFa =
+    "عصر بخیر! خوش آمدید به چت پیش‌نمایش ما، خیلی خوشحالیم که اینجا هستید. چطور می‌توانم امروز به شما کمک کنم؟";
+  const welcomeEn =
+    "Good morning! Welcome to our preview chat—great to have you here. How can I assist you today?";
+  const [messages, setMessages] = useState<AgentChatMessage[]>([]);
 
-  const sendDraft = () => {
-    const text = draft.trim();
-    if (!text) return;
-    setMessages((prev) => [...prev, { id: `v-${Date.now()}`, role: "visitor", text }]);
+  useEffect(() => {
+    setMessages([
+      {
+        id: "a1",
+        role: "assistant",
+        content: locale === "fa" ? welcomeFa : welcomeEn,
+      },
+    ]);
+    setDraft("");
+    setPreviewKey((k) => k + 1);
+  }, [locale]);
+
+  const sendDraft = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    setMessages((prev) => [
+      ...prev,
+      { id: `v-${Date.now()}`, role: "user", content: trimmed },
+    ]);
     setDraft("");
   };
 
@@ -90,8 +98,11 @@ export function Profile({
     setPreviewKey((k) => k + 1);
     setDraft("");
     setMessages([
-      { id: "a1", role: "agent", text: DEFAULT_AGENT_MESSAGE },
-      { id: "v1", role: "visitor", text: "بلبلب" },
+      {
+        id: "a1",
+        role: "assistant",
+        content: locale === "fa" ? welcomeFa : welcomeEn,
+      },
     ]);
   };
 
@@ -387,157 +398,20 @@ export function Profile({
           <div className="pf-preview__chat">
             <div className="pf-preview__widget">
               <div className="pf-preview__widget-frame" key={previewKey}>
-                <div
-                  data-testid="maximized"
-                  id="chat-widget-maximized"
-                  dir="ltr"
-                  className="lg-widget"
-                  role="presentation"
-                >
-                  <div role="main" className="lg-widget__main">
-                    <div className="lg-widget__top">
-                      <div
-                        aria-labelledby="pf-dynamic-island-aria-label"
-                        data-testid="agent-bar"
-                        id="agent-bar"
-                        role="button"
-                        tabIndex={0}
-                        className="lg-widget__agent-bar"
-                      >
-                        <div className="lg-widget__agent-bar-inner">
-                          <div data-testid="agent-avatar" className="lg-widget__avatar-wrap">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              alt="Current agent avatar"
-                              draggable={false}
-                              className="lg-widget__avatar"
-                              src="/behzisti-logo.png"
-                            />
-                          </div>
-                          <div className="lg-widget__agent-meta">
-                            <h1>{name}</h1>
-                            <span className="lg-widget__agent-sub">AI Assistant</span>
-                          </div>
-                        </div>
-                        <span
-                          id="pf-dynamic-island-aria-label"
-                          aria-live="polite"
-                          className="lg-widget__sr-only"
-                        >
-                          {name}, Press to expand details
-                        </span>
-                      </div>
-                    </div>
-
-                    <div data-testid="chat-view" className="lg-widget__chat-view">
-                      <div
-                        id="message-list"
-                        data-testid="message-list"
-                        className="lg-widget__message-list"
-                      >
-                        <div role="grid" aria-live="polite" aria-relevant="additions" tabIndex={-1}>
-                          {messages.map((m) =>
-                            m.role === "agent" ? (
-                              <div
-                                key={m.id}
-                                data-testid="message-group-null"
-                                className="lg-widget__message-group"
-                              >
-                                <div className="lg-widget__msg-avatar-col">
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img
-                                    alt="Current agent avatar"
-                                    draggable={false}
-                                    className="lg-widget__msg-avatar"
-                                    src="/behzisti-logo.png"
-                                  />
-                                </div>
-                                <div className="lg-widget__msg-col">
-                                  <div role="row">
-                                    <div data-testid="message-item" className="lg-widget__message-item">
-                                      <div role="gridcell" className="lg-widget__bubble" tabIndex={0}>
-                                        {m.text}
-                                      </div>
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-                            ) : (
-                              <div
-                                key={m.id}
-                                data-testid="message-group-null"
-                                className="lg-widget__message-group lg-widget__message-group--visitor"
-                              >
-                                <div className="lg-widget__msg-col lg-widget__msg-col--visitor">
-                                  <div role="row">
-                                    <div data-testid="message-item" className="lg-widget__message-item">
-                                      <div
-                                        role="gridcell"
-                                        className="lg-widget__bubble lg-widget__bubble--visitor"
-                                        tabIndex={0}
-                                      >
-                                        <span className="Linkify">{m.text}</span>
-                                      </div>
-                                      <div className="lg-widget__read">Read</div>
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-                            )
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="lg-widget__composer-wrap">
-                        <div className="lg-widget__composer">
-                          <textarea
-                            data-testid="message-input"
-                            aria-label="Write a message…"
-                            data-enable-grammarly="false"
-                            enterKeyHint="send"
-                            dir="ltr"
-                            id="chat-widget-text-input"
-                            className="lg-widget__input"
-                            placeholder="Write a message…"
-                            rows={1}
-                            style={{ height: "45px" }}
-                            value={draft}
-                            onChange={(e) => setDraft(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" && !e.shiftKey) {
-                                e.preventDefault();
-                                sendDraft();
-                              }
-                            }}
-                          />
-                          <div className="lg-widget__send-wrap">
-                            <button
-                              data-testid="send-message"
-                              aria-label="Send message"
-                              className={`lg-widget__send${draft.trim() ? " lg-widget__send--ready" : ""}`}
-                              disabled={!draft.trim()}
-                              type="button"
-                              onClick={sendDraft}
-                            >
-                              <svg viewBox="0 0 32 32" aria-hidden="true" width="20" height="20">
-                                <path
-                                  d="M16.7071068,8.29289322 L22.7071068,14.2928932 C23.0976311,14.6834175 23.0976311,15.3165825 22.7071068,15.7071068 C22.3466228,16.0675907 21.7793918,16.0953203 21.3871006,15.7902954 L21.2928932,15.7071068 L17,11.414 L17,24 C17,24.5128358 16.6139598,24.9355072 16.1166211,24.9932723 L16,25 C15.4871642,25 15.0644928,24.6139598 15.0067277,24.1166211 L15,24 L15,11.414 L10.7071068,15.7071068 C10.3466228,16.0675907 9.77939176,16.0953203 9.38710056,15.7902954 L9.29289322,15.7071068 C8.93240926,15.3466228 8.90467972,14.7793918 9.20970461,14.3871006 L9.29289322,14.2928932 L15.2928932,8.29289322 C15.6533772,7.93240926 16.2206082,7.90467972 16.6128994,8.20970461 L16.7071068,8.29289322 Z"
-                                  fill="currentColor"
-                                />
-                              </svg>
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                <AgentChatPanel
+                  variant="overlay"
+                  title={name}
+                  messages={messages}
+                  input={draft}
+                  onInputChange={setDraft}
+                  onSend={sendDraft}
+                />
               </div>
 
               <button
                 type="button"
                 className="pf-btn pf-btn--float pf-preview__reset"
-                aria-label="Reset chat"
+                aria-label={locale === "fa" ? "بازنشانی گفتگو" : "Reset chat"}
                 onClick={resetChat}
               >
                 <svg viewBox="0 0 24 24" fill="none" width="20" height="20" aria-hidden="true">

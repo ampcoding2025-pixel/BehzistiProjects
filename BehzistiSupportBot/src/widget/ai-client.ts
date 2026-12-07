@@ -16,13 +16,18 @@ export type FaqItem = {
 export type AiClient = {
   sendMessage: (args: {
     sessionId: string | null;
+    accessKey?: string | null;
     message: string;
     userLabel?: string;
   }) => Promise<ChatSendResponse>;
-  getSession: (sessionId: string) => Promise<{
+  getSession: (
+    sessionId: string,
+    accessKey?: string | null,
+  ) => Promise<{
     id: string;
     status: WidgetSessionStatus;
     messages: WidgetMessage[];
+    accessKey?: string;
   }>;
   requestHandoff: (sessionId: string) => Promise<{
     id: string;
@@ -40,12 +45,16 @@ export function createAiClient(config: SupportChatConfig): AiClient {
   };
 
   return {
-    async sendMessage({ sessionId, message, userLabel }) {
+    async sendMessage({ sessionId, accessKey, message, userLabel }) {
       const res = await fetch(joinUrl(config.apiBaseUrl, "/api/chat"), {
         method: "POST",
-        headers,
+        headers: {
+          ...headers,
+          ...(accessKey ? { "X-Chat-Access-Key": accessKey } : {}),
+        },
         body: JSON.stringify({
           sessionId,
+          accessKey: accessKey || undefined,
           message,
           userLabel: userLabel ?? config.userLabel,
           appId: config.appId,
@@ -56,10 +65,20 @@ export function createAiClient(config: SupportChatConfig): AiClient {
       return data as ChatSendResponse;
     },
 
-    async getSession(sessionId) {
+    async getSession(sessionId, accessKey) {
+      const q = new URLSearchParams({
+        sessionId,
+        appId: config.appId,
+      });
+      if (accessKey) q.set("accessKey", accessKey);
       const res = await fetch(
-        joinUrl(config.apiBaseUrl, `/api/chat?sessionId=${encodeURIComponent(sessionId)}&appId=${encodeURIComponent(config.appId)}`),
-        { headers },
+        joinUrl(config.apiBaseUrl, `/api/chat?${q}`),
+        {
+          headers: {
+            ...headers,
+            ...(accessKey ? { "X-Chat-Access-Key": accessKey } : {}),
+          },
+        },
       );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "جلسه پیدا نشد");

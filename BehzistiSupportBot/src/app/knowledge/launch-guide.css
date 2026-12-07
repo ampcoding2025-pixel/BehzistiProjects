@@ -439,6 +439,31 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Embedded / reusable panel (Playground and other pages) — fills parent, not overlay */
+.lg-widget--panel {
+  position: relative;
+  inset: auto;
+  padding: 0;
+  will-change: auto;
+}
+
+.lg-widget--panel .lg-widget__main {
+  box-shadow: none;
+  border: 1px solid var(--border-basic-tertiary, #13131712);
+}
+
+.lg-widget__typing {
+  padding: 8px 16px 12px;
+  font-size: 0.8125rem;
+  color: var(--content-basic-secondary, #62626d);
+}
+
+.lg-widget__error {
+  margin: 0 16px 8px;
+  font-size: 0.8125rem;
+  color: #b42318;
+}
+
 .lg-widget__main {
   position: relative;
   display: flex;
@@ -670,6 +695,47 @@
 .lg-widget__send-wrap {
   display: flex;
   align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.lg-widget__mic {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #62626d;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.lg-widget__mic:hover:not(:disabled) {
+  background: #f0f0f2;
+  color: var(--content-basic-primary, #131317);
+}
+
+.lg-widget__mic.is-listening {
+  background: #fee2e2;
+  color: #dc2626;
+  animation: lg-mic-pulse 1.2s ease-in-out infinite;
+}
+
+.lg-widget__mic:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@keyframes lg-mic-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 #dc262655;
+  }
+  50% {
+    box-shadow: 0 0 0 6px #dc262600;
+  }
 }
 
 .lg-widget__send {

@@ -18,6 +18,38 @@ export type AiProviderStatus = {
   error: string | null;
 };
 
+/** When false (default in production intent), Copilot is rejected; openai needs ALLOW_CLOUD_LLM or explicit allowlist. */
+export function cloudLlmAllowed(): boolean {
+  const raw = (process.env.ALLOW_CLOUD_LLM || "false").trim().toLowerCase();
+  return raw === "1" || raw === "true" || raw === "yes";
+}
+
+/** Providers that may leave the org network (Copilot always; openai unless marked internal). */
+export function isCloudProvider(provider: AiProvider): boolean {
+  if (provider === "copilot") return true;
+  if (provider === "openai") {
+    // Internal OpenAI-compatible (e.g. on-prem Ollama /v1) is allowed without cloud flag.
+    const base = (process.env.OPENAI_COMPAT_BASE_URL || "").trim().toLowerCase();
+    const internal =
+      base.includes("10.") ||
+      base.includes("127.0.0.1") ||
+      base.includes("localhost") ||
+      (process.env.OPENAI_COMPAT_TREAT_AS_INTERNAL || "")
+        .trim()
+        .toLowerCase() === "true";
+    return !internal;
+  }
+  return false;
+}
+
+export function assertProviderAllowed(provider: AiProvider): void {
+  if (isCloudProvider(provider) && !cloudLlmAllowed()) {
+    throw new Error(
+      "ارائه‌دهنده ابری مجاز نیست (ALLOW_CLOUD_LLM=false). از Ollama یا endpoint داخلی استفاده کنید.",
+    );
+  }
+}
+
 const RUNTIME_DIR = path.join(process.cwd(), "data", "runtime");
 const PROVIDER_FILE = path.join(RUNTIME_DIR, "ai-provider.json");
 
@@ -51,10 +83,16 @@ export async function getAiProvider(): Promise<AiProvider> {
   ) {
     throw new Error("Invalid AI provider configuration");
   }
-  return parsed.provider;
+  const provider = parsed.provider;
+  // Soft-fallback: do not crash chat if a forbidden provider was persisted earlier.
+  if (isCloudProvider(provider) && !cloudLlmAllowed()) {
+    return "ollama";
+  }
+  return provider;
 }
 
 export async function setAiProvider(provider: AiProvider): Promise<void> {
+  assertProviderAllowed(provider);
   await mkdir(RUNTIME_DIR, { recursive: true });
   const tempFile = path.join(RUNTIME_DIR, `ai-provider-${randomUUID()}.tmp`);
   await writeFile(tempFile, JSON.stringify({ provider }, null, 2), "utf8");

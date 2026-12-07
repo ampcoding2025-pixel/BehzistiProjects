@@ -1,19 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createAiClient, type FaqItem } from "./ai-client";
 import type { SupportChatConfig, WidgetMessage, WidgetSessionStatus } from "./types";
+import { AgentChatPanel, type AgentChatMessage } from "@/components/AgentChatPanel";
+import { useLocale } from "@/lib/i18n/locale";
 import "./support-chat-widget.css";
-
-const STATUS_LABEL: Record<WidgetSessionStatus, string> = {
-  bot: "پاسخ‌گویی هوشمند",
-  waiting_agent: "در انتظار کارشناس",
-  with_agent: "متصل به کارشناس",
-  closed: "بسته شده",
-};
-
-const DEFAULT_WELCOME =
-  "سلام! من دستیار دانش سازمانی هستم. سؤال خود را بپرسید یا یکی از پرسش‌های متداول زیر را انتخاب کنید.";
 
 /** Fallback only from Didban frequent topics (not sample/AiTicket FAQs). */
 const FALLBACK_FAQS: FaqItem[] = [
@@ -46,12 +38,24 @@ export type SupportChatWidgetProps = SupportChatConfig & {
   showFaqs?: boolean;
 };
 
+function toPanelMessages(messages: WidgetMessage[]): AgentChatMessage[] {
+  return messages
+    .filter((m) => m.role === "user" || m.role === "assistant" || m.role === "agent")
+    .map((m) => ({
+      id: m.id,
+      role: m.role === "user" ? "user" : "assistant",
+      content: m.content,
+    }));
+}
+
 export function SupportChatWidget(props: SupportChatWidgetProps) {
+  const { locale, t } = useLocale();
+  const fa = locale === "fa";
   const {
     apiBaseUrl,
     appId,
-    title = "سامانه هوشمند پاسخگویی و پشتیبانی سازمانی",
-    subtitle = "پاسخ بر اساس دانش مرتبط با این برنامه",
+    title,
+    subtitle,
     userLabel,
     primaryColor = "#00BAD1",
     defaultOpen = false,
@@ -59,9 +63,18 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
     headers,
     onHandoff,
     className,
-    logoSrc = "/behzisti-logo.png",
+    logoSrc,
     showFaqs = true,
   } = props;
+
+  const resolvedTitle = title || t.nav.aiAgent;
+  const resolvedSubtitle =
+    subtitle ||
+    (fa ? "سازمان بهزیستی کشور" : "State Welfare Organization");
+  const welcome =
+    fa
+      ? "سلام! من دستیار دانش سازمانی هستم. سؤال خود را بپرسید یا یکی از پرسش‌های متداول زیر را انتخاب کنید."
+      : "Hello! I’m the organizational knowledge assistant. Ask a question or pick a FAQ below.";
 
   const client = useMemo(
     () =>
@@ -76,27 +89,26 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
 
   const [open, setOpen] = useState(defaultOpen);
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<WidgetMessage[]>([
-    {
-      id: "welcome",
-      role: "assistant",
-      content: DEFAULT_WELCOME,
-      createdAt: "0",
-    },
-  ]);
+  const [messages, setMessages] = useState<WidgetMessage[]>([]);
   const [status, setStatus] = useState<WidgetSessionStatus>("bot");
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [handoffSuggested, setHandoffSuggested] = useState(false);
   const [faqs, setFaqs] = useState<FaqItem[]>(FALLBACK_FAQS);
-  const [faqExpanded, setFaqExpanded] = useState(true);
-  const bottomRef = useRef<HTMLDivElement>(null);
-
-  const showFaqPanel = showFaqs && status === "bot" && messages.length <= 3 && !busy;
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, open, faqs, faqExpanded]);
+    setMessages([
+      {
+        id: "welcome",
+        role: "assistant",
+        content: welcome,
+        createdAt: "0",
+      },
+    ]);
+  }, [welcome]);
+
+  const showFaqPanel = showFaqs && status === "bot" && messages.length <= 3 && !busy;
 
   useEffect(() => {
     if (!open || !showFaqs) return;
@@ -117,7 +129,7 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
   useEffect(() => {
     if (!sessionId || !open) return;
     if (status !== "waiting_agent" && status !== "with_agent") return;
-    const t = setInterval(async () => {
+    const tmr = setInterval(async () => {
       try {
         const data = await client.getSession(sessionId);
         setMessages(data.messages);
@@ -126,7 +138,7 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
         /* ignore poll errors */
       }
     }, 2500);
-    return () => clearInterval(t);
+    return () => clearInterval(tmr);
   }, [sessionId, status, open, client]);
 
   async function send(text: string) {
@@ -134,6 +146,7 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
     if (!trimmed || busy) return;
     setBusy(true);
     setInput("");
+    setError(null);
     setMessages((m) => [
       ...m,
       {
@@ -159,15 +172,13 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
       setMessages(session.messages);
       setStatus(session.status);
     } catch (err) {
-      setMessages((m) => [
-        ...m,
-        {
-          id: `err-${Date.now()}`,
-          role: "system",
-          content: err instanceof Error ? err.message : "خطا در ارتباط با لایه هوش مصنوعی",
-          createdAt: new Date().toISOString(),
-        },
-      ]);
+      setError(
+        err instanceof Error
+          ? err.message
+          : fa
+            ? "خطا در ارتباط با لایه هوش مصنوعی"
+            : "AI connection error",
+      );
     } finally {
       setBusy(false);
     }
@@ -183,15 +194,13 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
       setHandoffSuggested(false);
       onHandoff?.(sessionId);
     } catch (err) {
-      setMessages((m) => [
-        ...m,
-        {
-          id: `err-${Date.now()}`,
-          role: "system",
-          content: err instanceof Error ? err.message : "خطا در ارجاع",
-          createdAt: new Date().toISOString(),
-        },
-      ]);
+      setError(
+        err instanceof Error
+          ? err.message
+          : fa
+            ? "خطا در ارجاع"
+            : "Handoff error",
+      );
     } finally {
       setBusy(false);
     }
@@ -203,146 +212,61 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
     ["--bzw-primary-soft" as string]: `${primaryColor}40`,
   };
 
-  const quickChips = faqs.slice(0, 4);
-  const listItems = faqs.slice(0, 10);
+  const quickChips = showFaqPanel
+    ? faqs.slice(0, 8).map((f) => f.question)
+    : undefined;
 
   return (
     <div className={`bzw-root ${className ?? ""}`} style={styleVars} data-app-id={appId}>
       {open && (
         <section
-          className={`bzw-panel ${isRight ? "is-right" : ""}`}
+          className={`bzw-panel bzw-panel--lg ${isRight ? "is-right" : ""}`}
           role="dialog"
-          aria-label={title}
+          aria-label={resolvedTitle}
         >
-          <header className="bzw-header">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={logoSrc} alt="" />
-            <div>
-              <h3>{title}</h3>
-              {subtitle ? <p>{subtitle}</p> : null}
-            </div>
-            <div className="bzw-header-actions">
-              <button
-                type="button"
-                className="bzw-icon-btn"
-                aria-label="بستن"
-                onClick={() => setOpen(false)}
-              >
-                ×
-              </button>
-            </div>
-          </header>
-
-          <div className="bzw-messages" aria-live="polite">
-            {messages.map((m) => (
-              <div key={m.id} className={`bzw-bubble ${m.role}`}>
-                {m.content}
-                {typeof m.confidence === "number" && m.role === "assistant" && (
-                  <div className="bzw-meta">اطمینان: {Math.round(m.confidence * 100)}٪</div>
-                )}
-                {m.sources && m.sources.length > 0 && (
-                  <div className="bzw-chips">
-                    {m.sources.map((s) => (
-                      <span key={s.id} className="bzw-chip">
-                        {s.title}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-
-            {showFaqPanel && (
-              <div className="bzw-faq">
-                <div className="bzw-faq__head">
-                  <h4 className="bzw-faq__title">پرسش‌های متداول دیده‌بان</h4>
+          <button
+            type="button"
+            className="bzw-panel__close"
+            aria-label={fa ? "بستن" : "Close"}
+            onClick={() => setOpen(false)}
+          >
+            ×
+          </button>
+          <AgentChatPanel
+            variant="panel"
+            className="bzw-agent-chat"
+            title={resolvedTitle}
+            subtitle={resolvedSubtitle}
+            logoSrc={logoSrc}
+            messages={toPanelMessages(messages)}
+            input={input}
+            onInputChange={setInput}
+            onSend={(text) => void send(text)}
+            busy={busy}
+            error={error}
+            quickReplies={quickChips}
+            footer={
+              sessionId &&
+              (handoffSuggested || status === "bot") &&
+              status !== "with_agent" ? (
+                <div className="bzw-handoff bzw-handoff--in-panel">
+                  <span>
+                    {fa
+                      ? "پاسخ موردنظرتان را دریافت نکردید؟"
+                      : "Didn’t get the answer you needed?"}
+                  </span>
                   <button
                     type="button"
-                    className="bzw-faq__toggle"
-                    onClick={() => setFaqExpanded((v) => !v)}
+                    className="bzw-btn ghost"
+                    disabled={busy}
+                    onClick={() => void requestHandoff()}
                   >
-                    {faqExpanded ? "جمع کردن" : "نمایش لیست"}
+                    {fa ? "گفتگو با پشتیبانی" : "Talk to support"}
                   </button>
                 </div>
-
-                <div className="bzw-faq__chips">
-                  {quickChips.map((f) => (
-                    <button
-                      key={`chip-${f.id}`}
-                      type="button"
-                      className="bzw-faq__chip"
-                      disabled={busy}
-                      onClick={() => void send(f.question)}
-                      title={f.title}
-                    >
-                      {f.title || f.question}
-                    </button>
-                  ))}
-                </div>
-
-                {faqExpanded && (
-                  <div className="bzw-faq__list" style={{ marginTop: "0.55rem" }}>
-                    {listItems.length === 0 ? (
-                      <p className="bzw-faq__empty">فعلاً پرسشی ثبت نشده است.</p>
-                    ) : (
-                      listItems.map((f) => (
-                        <button
-                          key={f.id}
-                          type="button"
-                          className="bzw-faq__item"
-                          disabled={busy}
-                          onClick={() => void send(f.question)}
-                        >
-                          {f.question}
-                        </button>
-                      ))
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div ref={bottomRef} />
-          </div>
-
-          <footer className="bzw-footer">
-            {sessionId && (handoffSuggested || status === "bot") && status !== "with_agent" ? (
-              <div className="bzw-handoff">
-                <span>پاسخ موردنظرتان را دریافت نکردید؟</span>
-                <button
-                  type="button"
-                  className="bzw-btn ghost"
-                  disabled={busy}
-                  onClick={requestHandoff}
-                >
-                  گفتگو با پشتیبانی
-                </button>
-              </div>
-            ) : null}
-            <form
-              className="bzw-composer"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void send(input);
-              }}
-            >
-              <textarea
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                placeholder="سؤال خود را بنویسید…"
-                rows={2}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void send(input);
-                  }
-                }}
-              />
-              <button className="bzw-btn" type="submit" disabled={busy || !input.trim()}>
-                ارسال
-              </button>
-            </form>
-          </footer>
+              ) : null
+            }
+          />
         </section>
       )}
 
@@ -351,7 +275,7 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
           <button
             type="button"
             className="bzw-launcher"
-            aria-label="باز کردن گفتگو"
+            aria-label={fa ? "باز کردن گفتگو" : "Open chat"}
             aria-expanded={false}
             onClick={() => setOpen(true)}
           >

@@ -13,9 +13,6 @@ export default function AgentLayout({
       <SupportChatWidget
         apiBaseUrl=""
         appId="behzisti-portal"
-        logoSrc="/behzisti-logo.png"
-        title="دستیار هوش مدیریتی"
-        subtitle="سازمان بهزیستی کشور"
         position="bottom-right"
         primaryColor="#00BAD1"
       />

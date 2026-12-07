@@ -1,17 +1,41 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ChatMessage, Department, SessionStatus, Team } from "@/lib/types";
+import { useLocale } from "@/lib/i18n/locale";
+import { AgentChatPanel, type AgentChatMessage } from "@/components/AgentChatPanel";
 
-const STATUS_LABEL: Record<SessionStatus, string> = {
+const STATUS_LABEL_FA: Record<SessionStatus, string> = {
   bot: "پاسخ‌گویی هوشمند",
   waiting_agent: "در انتظار کارشناس",
   with_agent: "متصل به کارشناس",
   closed: "بسته شده",
 };
 
+const STATUS_LABEL_EN: Record<SessionStatus, string> = {
+  bot: "AI assistant",
+  waiting_agent: "Waiting for agent",
+  with_agent: "Connected to agent",
+  closed: "Closed",
+};
+
+function toPanelMessages(messages: ChatMessage[]): AgentChatMessage[] {
+  return messages
+    .filter((m) => m.role === "user" || m.role === "assistant" || m.role === "agent")
+    .map((m) => ({
+      id: m.id,
+      role: m.role === "user" ? "user" : "assistant",
+      content: m.content,
+    }));
+}
+
 export function ChatWidget() {
+  const { locale, t } = useLocale();
+  const fa = locale === "fa";
+  const statusLabel = fa ? STATUS_LABEL_FA : STATUS_LABEL_EN;
+
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [accessKey, setAccessKey] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [status, setStatus] = useState<SessionStatus>("bot");
   const [input, setInput] = useState("");
@@ -21,12 +45,27 @@ export function ChatWidget() {
   const [teams, setTeams] = useState<Team[]>([]);
   const [departmentId, setDepartmentId] = useState("");
   const [teamId, setTeamId] = useState("");
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const welcome = fa
+    ? "سلام، به سامانه هوشمند پاسخگویی و پشتیبانی سازمانی خوش آمدید. سؤال خود را بنویسید."
+    : "Hello — welcome to organizational support. Ask your question below.";
 
   const teamsForDept = useMemo(
     () => (departmentId ? teams.filter((t) => t.departmentId === departmentId) : []),
     [teams, departmentId],
   );
+
+  useEffect(() => {
+    setMessages([
+      {
+        id: "welcome",
+        role: "assistant",
+        content: welcome,
+        createdAt: new Date().toISOString(),
+      },
+    ]);
+  }, [welcome]);
 
   useEffect(() => {
     void fetch("/api/routing", { cache: "no-store" })
@@ -39,27 +78,25 @@ export function ChatWidget() {
   }, []);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
-
-  useEffect(() => {
-    if (!sessionId) return;
+    if (!sessionId || !accessKey) return;
     if (status !== "waiting_agent" && status !== "with_agent") return;
-    const t = setInterval(async () => {
-      const res = await fetch(`/api/chat?sessionId=${sessionId}`);
+    const timer = setInterval(async () => {
+      const q = new URLSearchParams({ sessionId, accessKey });
+      const res = await fetch(`/api/chat?${q}`);
       if (!res.ok) return;
       const data = await res.json();
       setMessages(data.messages);
       setStatus(data.status);
     }, 2500);
-    return () => clearInterval(t);
-  }, [sessionId, status]);
+    return () => clearInterval(timer);
+  }, [sessionId, accessKey, status]);
 
   async function send(text: string) {
     const trimmed = text.trim();
     if (!trimmed || busy) return;
     setBusy(true);
     setInput("");
+    setError(null);
     const optimistic: ChatMessage = {
       id: `tmp-${Date.now()}`,
       role: "user",
@@ -71,30 +108,28 @@ export function ChatWidget() {
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId, message: trimmed }),
+        headers: {
+          "Content-Type": "application/json",
+          ...(accessKey ? { "X-Chat-Access-Key": accessKey } : {}),
+        },
+        body: JSON.stringify({
+          message: trimmed,
+          sessionId: sessionId ?? undefined,
+        }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "خطا");
-
-      setSessionId(data.sessionId);
-      setStatus(data.status);
-      setHandoffSuggested(Boolean(data.handoffSuggested));
-
-      const full = await fetch(`/api/chat?sessionId=${data.sessionId}`);
-      const session = await full.json();
+      if (!res.ok) throw new Error("send failed");
+      const session = await res.json();
+      setSessionId(session.id);
+      if (session.accessKey) setAccessKey(session.accessKey);
       setMessages(session.messages);
       setStatus(session.status);
+      setHandoffSuggested(Boolean(session.handoffSuggested));
     } catch {
-      setMessages((m) => [
-        ...m,
-        {
-          id: `err-${Date.now()}`,
-          role: "system",
-          content: "ارسال پیام با خطا روبه‌رو شد. لطفاً دوباره تلاش کنید.",
-          createdAt: new Date().toISOString(),
-        },
-      ]);
+      setError(
+        fa
+          ? "ارسال پیام با خطا روبه‌رو شد. لطفاً دوباره تلاش کنید."
+          : "Could not send the message. Please try again.",
+      );
     } finally {
       setBusy(false);
     }
@@ -103,6 +138,7 @@ export function ChatWidget() {
   async function requestHandoff() {
     if (!sessionId || busy) return;
     setBusy(true);
+    setError(null);
     try {
       const res = await fetch("/api/handoff", {
         method: "POST",
@@ -118,20 +154,22 @@ export function ChatWidget() {
       setMessages(session.messages);
       setStatus(session.status);
       setHandoffSuggested(false);
+    } catch {
+      setError(fa ? "خطا در ارجاع" : "Handoff error");
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <>
+    <div className="chat-page-widget">
       <div className="status-bar">
         <span
           className={`badge ${
             status === "with_agent" ? "ok" : status === "waiting_agent" ? "warn" : ""
           }`}
         >
-          وضعیت: {STATUS_LABEL[status]}
+          {fa ? "وضعیت" : "Status"}: {statusLabel[status]}
         </span>
         {(handoffSuggested || status === "bot") && status !== "with_agent" && (
           <div className="handoff-controls">
@@ -141,9 +179,9 @@ export function ChatWidget() {
                 setDepartmentId(e.target.value);
                 setTeamId("");
               }}
-              aria-label="اداره"
+              aria-label={fa ? "اداره" : "Department"}
             >
-              <option value="">اداره (اختیاری)</option>
+              <option value="">{fa ? "اداره (اختیاری)" : "Department (optional)"}</option>
               {departments.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.name}
@@ -153,13 +191,13 @@ export function ChatWidget() {
             <select
               value={teamId}
               onChange={(e) => setTeamId(e.target.value)}
-              aria-label="تیم"
+              aria-label={fa ? "تیم" : "Team"}
               disabled={!departmentId}
             >
-              <option value="">تیم (اختیاری)</option>
-              {teamsForDept.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
+              <option value="">{fa ? "تیم (اختیاری)" : "Team (optional)"}</option>
+              {teamsForDept.map((team) => (
+                <option key={team.id} value={team.id}>
+                  {team.name}
                 </option>
               ))}
             </select>
@@ -169,63 +207,30 @@ export function ChatWidget() {
               disabled={busy || !sessionId}
               onClick={() => void requestHandoff()}
             >
-              اتصال به کارشناس زنده
+              {fa ? "اتصال به کارشناس زنده" : "Connect to live agent"}
             </button>
           </div>
         )}
       </div>
 
-      <div className="chat-panel">
-        <div className="messages" aria-live="polite">
-          {messages.length === 0 && (
-            <div className="bubble assistant">
-              سلام، به سامانه هوشمند پاسخگویی و پشتیبانی سازمانی خوش آمدید. سؤال خود را بنویسید.
-            </div>
-          )}
-          {messages.map((m) => (
-            <div key={m.id} className={`bubble ${m.role}`}>
-              {m.content}
-              {typeof m.confidence === "number" && m.role === "assistant" && (
-                <div className="meta">اطمینان پاسخ: {Math.round(m.confidence * 100)}٪</div>
-              )}
-              {m.sources && m.sources.length > 0 && (
-                <div className="sources">
-                  {m.sources.map((s) => (
-                    <span key={s.id} className="chip">
-                      {s.source === "faq" ? "FAQ" : s.source === "circular" ? "بخشنامه" : "قانون"} · {s.title}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
-          <div ref={bottomRef} />
-        </div>
-
-        <form
-          className="composer"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void send(input);
-          }}
-        >
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="سؤال خود را بنویسید… (مثلاً شرایط مستمری یا ثبت‌نام سامانه)"
-            rows={2}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void send(input);
-              }
-            }}
-          />
-          <button className="btn" type="submit" disabled={busy || !input.trim()}>
-            ارسال
-          </button>
-        </form>
+      <div className="chat-page-widget__panel">
+        <AgentChatPanel
+          variant="panel"
+          className="chat-page-agent"
+          title={t.nav.aiAgent}
+          subtitle={
+            fa
+              ? "دانش سازمانی · بخشنامه · قانون · FAQ"
+              : "Org knowledge · circulars · law · FAQ"
+          }
+          messages={toPanelMessages(messages)}
+          input={input}
+          onInputChange={setInput}
+          onSend={(text) => void send(text)}
+          busy={busy}
+          error={error}
+        />
       </div>
-    </>
+    </div>
   );
 }

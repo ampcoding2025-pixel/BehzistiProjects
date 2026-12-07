@@ -23,9 +23,15 @@ import type { ChatApiResponse } from "@/lib/types";
 import { TraceBuilder, saveAgentTrace } from "@/lib/agent-trace";
 import { corsPreflight, withCors as applyCors } from "@/lib/http/cors";
 import { getOptionalAuth } from "@/lib/http/authz";
+import {
+  canAccessChatSession,
+  isChatOperator,
+  sessionForClient,
+} from "@/lib/chat-access";
 import { resolveCategoryIds } from "@/lib/category-acl";
 import { applyClaimGate, verifyClaimsAgainstEvidence } from "@/lib/claim-verify";
 import { executeTool } from "@/lib/tools/gateway";
+import { resolveUploadVisibility } from "@/lib/upload-visibility";
 
 export const runtime = "nodejs";
 
@@ -39,6 +45,7 @@ export async function POST(req: Request) {
   try {
     const body = (await req.json()) as {
       sessionId?: string;
+      accessKey?: string;
       message?: string;
       userLabel?: string;
       appId?: string;
@@ -63,6 +70,17 @@ export async function POST(req: Request) {
     }
 
     let session = body.sessionId ? await getSession(body.sessionId) : null;
+    if (session) {
+      const allowed = await canAccessChatSession(req, session, body);
+      if (!allowed) {
+        return withCors(
+          NextResponse.json(
+            { error: "دسترسی به این گفتگو مجاز نیست (کلید جلسه یا نقش کارشناس لازم است)" },
+            { status: 403 },
+          ),
+        );
+      }
+    }
     trace.addStep({
       id: "intake",
       label: "Receive message",
@@ -95,6 +113,7 @@ export async function POST(req: Request) {
       return withCors(
         NextResponse.json({
           sessionId: session.id,
+          accessKey: session.accessKey,
           message: updated!.messages[updated!.messages.length - 1],
           status: updated!.status,
           handoffSuggested: false,
@@ -129,6 +148,7 @@ export async function POST(req: Request) {
       });
       const response: ChatApiResponse & { trace: unknown } = {
         sessionId: session.id,
+        accessKey: session.accessKey,
         message: msg.messages[msg.messages.length - 1],
         status: "waiting_agent",
         handoffSuggested: true,
@@ -242,6 +262,7 @@ export async function POST(req: Request) {
       user: authSession?.user,
       appId: scopeAppId,
     });
+    const uploadVisibility = await resolveUploadVisibility(authSession);
     invalidateKnowledgeCache();
     trace.beginStep();
     const toolLookup = await executeTool({
@@ -253,6 +274,7 @@ export async function POST(req: Request) {
         appId: scopeAppId,
         ...(categoryIds ? { categoryIds } : {}),
         topK: 3,
+        uploadVisibility,
       },
     });
     const chunks = await retrieve(text, {
@@ -260,6 +282,7 @@ export async function POST(req: Request) {
       appId: scopeAppId,
       categoryIds,
       answersOnly: true,
+      uploadVisibility,
     });
     trace.addStep({
       id: "retrieve",
@@ -273,6 +296,11 @@ export async function POST(req: Request) {
         chunkCount: chunks.length,
         topScore: chunks[0] ? Number(chunks[0].score.toFixed(3)) : null,
         categoryAcl: (categoryIds ?? ["*"]).join(","),
+        uploadAcl: uploadVisibility
+          ? uploadVisibility.seeAllUploads
+            ? "admin-all"
+            : `user:${uploadVisibility.userKey}`
+          : "uploads-excluded",
         toolOk: toolLookup.ok,
       },
     });
@@ -468,6 +496,10 @@ export async function POST(req: Request) {
     if (gated.blocked) {
       confidence = 0;
       citations = [];
+    } else if (verification.groundedCitationIds?.length) {
+      // Align with orchestrator: only return evidence-backed citations
+      const grounded = new Set(verification.groundedCitationIds);
+      citations = citations.filter((c) => grounded.has(c.id));
     }
     if (gated.handoffSuggested) handoffSuggested = true;
     trace.addStep({
@@ -535,6 +567,7 @@ export async function POST(req: Request) {
 
     const response = {
       sessionId: session.id,
+      accessKey: session.accessKey,
       message: assistant.messages[assistant.messages.length - 1],
       status: fresh!.status,
       handoffSuggested,
@@ -568,5 +601,19 @@ export async function GET(req: Request) {
   if (!session) {
     return withCors(NextResponse.json({ error: "جلسه پیدا نشد" }, { status: 404 }));
   }
-  return withCors(NextResponse.json(session));
+  const allowed = await canAccessChatSession(req, session);
+  if (!allowed) {
+    return withCors(
+      NextResponse.json(
+        { error: "دسترسی به این گفتگو مجاز نیست" },
+        { status: 403 },
+      ),
+    );
+  }
+  const asOperator = await isChatOperator(req);
+  return withCors(
+    NextResponse.json(
+      sessionForClient(session, { includeAccessKey: !asOperator }),
+    ),
+  );
 }

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useLocale } from "@/lib/i18n/locale";
+import { AgentChatPanel } from "@/components/AgentChatPanel";
 
 type StepId = "create" | "activate" | "train" | "channels";
 
@@ -310,129 +311,30 @@ export function LaunchGuide({ onAddWebsite, onAddFiles, onConnectChannels }: Pro
 }
 
 function WidgetPreview() {
-  const { t, dir } = useLocale();
+  const { t } = useLocale();
   const lg = t.launchGuide;
+  const [input, setInput] = useState("");
   const quickReplies = [lg.quickReply1, lg.quickReply2, lg.quickReply3];
 
   return (
-    <div
-      data-testid="maximized"
-      id="chat-widget-maximized"
-      dir={dir}
-      className="lg-widget"
-      role="presentation"
-    >
-      <div role="main" className="lg-widget__main">
-        <div className="lg-widget__top">
-          <div
-            aria-labelledby="dynamic-island-aria-label"
-            data-testid="agent-bar"
-            id="agent-bar"
-            role="button"
-            tabIndex={0}
-            className="lg-widget__agent-bar"
-          >
-            <div className="lg-widget__agent-bar-inner">
-              <div data-testid="agent-avatar" className="lg-widget__avatar-wrap">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  alt={t.nav.aiAgent}
-                  draggable={false}
-                  className="lg-widget__avatar"
-                  src="/behzisti-logo.png"
-                />
-              </div>
-              <div className="lg-widget__agent-meta">
-                <h1>{t.nav.aiAgent}</h1>
-                <span className="lg-widget__agent-sub">{lg.agentSub}</span>
-              </div>
-            </div>
-            <span id="dynamic-island-aria-label" aria-live="polite" className="lg-widget__sr-only">
-              {t.nav.aiAgent}
-            </span>
-          </div>
-        </div>
-
-        <div data-testid="chat-view" className="lg-widget__chat-view">
-          <div id="message-list" data-testid="message-list" className="lg-widget__message-list">
-            <div role="grid" aria-live="polite" aria-relevant="additions" tabIndex={-1}>
-              <div data-testid="message-group-null" className="lg-widget__message-group">
-                <div className="lg-widget__msg-avatar-col">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    alt={t.nav.aiAgent}
-                    draggable={false}
-                    className="lg-widget__msg-avatar"
-                    src="/behzisti-logo.png"
-                  />
-                </div>
-                <div className="lg-widget__msg-col">
-                  <div role="row">
-                    <div data-testid="message-item" className="lg-widget__message-item">
-                      <div role="gridcell" className="lg-widget__bubble" tabIndex={0}>
-                        {lg.welcomeMessage}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="lg-widget__quick-wrap">
-            <div role="row">
-              <div role="gridcell" id="quick-replies-container">
-                <div
-                  data-testid="quick-replies"
-                  className="lg-widget__quick-replies"
-                  role="group"
-                >
-                  {quickReplies.map((q, i) => (
-                    <button key={q} type="button" value={String(i)} className="lg-widget__quick-reply">
-                      {q}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="lg-widget__composer-wrap">
-            <div className="lg-widget__composer">
-              <textarea
-                data-testid="message-input"
-                aria-label={lg.writeMessage}
-                data-enable-grammarly="false"
-                enterKeyHint="send"
-                dir={dir}
-                id="chat-widget-text-input"
-                className="lg-widget__input"
-                placeholder={lg.writeMessage}
-                readOnly
-                rows={1}
-                style={{ height: "45px" }}
-              />
-              <div className="lg-widget__send-wrap">
-                <button
-                  data-testid="send-message"
-                  aria-label={lg.sendMessage}
-                  className="lg-widget__send"
-                  disabled
-                  type="button"
-                >
-                  <svg viewBox="0 0 32 32" aria-hidden="true" width="20" height="20">
-                    <path
-                      d="M16.7071068,8.29289322 L22.7071068,14.2928932 C23.0976311,14.6834175 23.0976311,15.3165825 22.7071068,15.7071068 C22.3466228,16.0675907 21.7793918,16.0953203 21.3871006,15.7902954 L21.2928932,15.7071068 L17,11.414 L17,24 C17,24.5128358 16.6139598,24.9355072 16.1166211,24.9932723 L16,25 C15.4871642,25 15.0644928,24.6139598 15.0067277,24.1166211 L15,24 L15,11.414 L10.7071068,15.7071068 C10.3466228,16.0675907 9.77939176,16.0953203 9.38710056,15.7902954 L9.29289322,15.7071068 C8.93240926,15.3466228 8.90467972,14.7793918 9.20970461,14.3871006 L9.29289322,14.2928932 L15.2928932,8.29289322 C15.6533772,7.93240926 16.2206082,7.90467972 16.6128994,8.20970461 L16.7071068,8.29289322 Z"
-                      fill="currentColor"
-                    />
-                  </svg>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+    <AgentChatPanel
+      variant="overlay"
+      subtitle={lg.agentSub}
+      messages={[
+        {
+          id: "welcome",
+          role: "assistant",
+          content: lg.welcomeMessage,
+        },
+      ]}
+      input={input}
+      onInputChange={setInput}
+      onSend={() => undefined}
+      busy={false}
+      placeholder={lg.writeMessage}
+      sendLabel={lg.sendMessage}
+      quickReplies={quickReplies}
+    />
   );
 }
 

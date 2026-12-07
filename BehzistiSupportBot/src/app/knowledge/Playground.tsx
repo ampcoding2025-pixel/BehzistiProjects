@@ -1,10 +1,12 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useLocale } from "@/lib/i18n/locale";
 import type { AgentTrace } from "@/lib/agent-trace";
+import { AgentChatPanel } from "@/components/AgentChatPanel";
 import "./how-it-works.css";
+import "./playground.css";
 
 type PlayMsg = {
   id: string;
@@ -39,8 +41,6 @@ export function Playground() {
   const [error, setError] = useState<string | null>(null);
   const [lastAssistant, setLastAssistant] = useState<PlayMsg | null>(null);
   const [lastTrace, setLastTrace] = useState<AgentTrace | null>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
   const fa = locale === "fa";
 
   useEffect(() => {
@@ -70,11 +70,6 @@ export function Playground() {
   }, []);
 
   useEffect(() => {
-    const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, busy]);
-
-  useEffect(() => {
     setMessages((prev) => {
       if (prev.length === 1 && prev[0].id === "welcome") {
         return [{ id: "welcome", role: "assistant", content: t.playground.welcome }];
@@ -90,7 +85,6 @@ export function Playground() {
     setLastTrace(null);
     setError(null);
     setInput("");
-    inputRef.current?.focus();
   }
 
   async function sendMessage(text: string) {
@@ -136,18 +130,6 @@ export function Playground() {
       setError(err instanceof Error ? err.message : "Request failed");
     } finally {
       setBusy(false);
-    }
-  }
-
-  function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    void sendMessage(input);
-  }
-
-  function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      void sendMessage(input);
     }
   }
 
@@ -239,60 +221,18 @@ export function Playground() {
           </div>
         </section>
 
-        {/* Center — chat preview */}
+        {/* Center — chat preview (shared RTL AgentChatPanel) */}
         <div className="pg-chat">
           <section className="pg-chat__preview" aria-label={t.playground.title}>
-            <div className="pg-widget">
-              <div className="pg-widget__bar" data-testid="agent-bar">
-                <div className="pg-widget__titles">
-                  <h1 className="pg-widget__name">{t.playground.agentName}</h1>
-                </div>
-              </div>
-
-              <div className="pg-widget__messages" id="message-list" ref={listRef} data-testid="message-list">
-                {messages.map((m) => (
-                  <div
-                    key={m.id}
-                    className={`pg-msg${m.role === "user" ? " pg-msg--user" : " pg-msg--agent"}`}
-                    data-testid="message-item"
-                  >
-                    <div className="pg-msg__bubble" dir="auto">
-                      {m.content}
-                    </div>
-                  </div>
-                ))}
-                {busy ? <div className="pg-typing">{t.playground.typing}</div> : null}
-              </div>
-
-              {error ? <p className="pg-error">{error}</p> : null}
-
-              <form className="pg-composer" onSubmit={onSubmit}>
-                <textarea
-                  ref={inputRef}
-                  data-testid="message-input"
-                  aria-label={t.playground.writeMessage}
-                  className="pg-composer__input"
-                  placeholder={t.playground.writeMessage}
-                  maxLength={2000}
-                  rows={1}
-                  value={input}
-                  disabled={busy}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={onKeyDown}
-                  dir="auto"
-                />
-                <button
-                  type="submit"
-                  data-testid="send-message"
-                  aria-label={t.playground.send}
-                  className="pg-composer__send"
-                  disabled={busy || !input.trim()}
-                >
-                  <SendIcon />
-                </button>
-              </form>
-            </div>
-
+            <AgentChatPanel
+              className="pg-agent-chat"
+              messages={messages}
+              input={input}
+              onInputChange={setInput}
+              onSend={(text) => void sendMessage(text)}
+              busy={busy}
+              error={error}
+            />
             <button
               type="button"
               className="pg-reset"
@@ -456,17 +396,6 @@ function InfoIcon() {
         strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-function SendIcon() {
-  return (
-    <svg viewBox="0 0 32 32" width="20" height="20" aria-hidden="true">
-      <path
-        d="M16.7071068,8.29289322 L22.7071068,14.2928932 C23.0976311,14.6834175 23.0976311,15.3165825 22.7071068,15.7071068 C22.3466228,16.0675907 21.7793918,16.0953203 21.3871006,15.7902954 L21.2928932,15.7071068 L17,11.414 L17,24 C17,24.5128358 16.6139598,24.9355072 16.1166211,24.9932723 L16,25 C15.4871642,25 15.0644928,24.6139598 15.0067277,24.1166211 L15,24 L15,11.414 L10.7071068,15.7071068 C10.3466228,16.0675907 9.77939176,16.0953203 9.38710056,15.7902954 L9.29289322,15.7071068 C8.93240926,15.3466228 8.90467972,14.7793918 9.20970461,14.3871006 L9.29289322,14.2928932 L15.2928932,8.29289322 C15.6533772,7.93240926 16.2206082,7.90467972 16.6128994,8.20970461 L16.7071068,8.29289322 Z"
-        fill="currentColor"
       />
     </svg>
   );

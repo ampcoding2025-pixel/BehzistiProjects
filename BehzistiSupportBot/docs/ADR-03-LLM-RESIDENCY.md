@@ -6,8 +6,9 @@
 ## Decision
 1. **Default answer path:** lexical / hybrid RAG (no cloud).
 2. **Preferred generative path:** local **Ollama** on org network.
-3. **OpenAI-compatible / Copilot:** allowed only when operators explicitly select them; Didban unvalidated text follows ADR-12 labeling and should avoid cloud when possible.
-4. Golden-set bake-off records the chosen provider in `data/eval/chosen-provider.json` (currently lexical).
+3. **OpenAI-compatible on internal hosts** (e.g. `10.x` / localhost) may be selected by authorized operators.
+4. **Cloud / Copilot:** blocked unless `ALLOW_CLOUD_LLM=true` (runtime hard gate in `assertProviderAllowed`).
+5. Golden-set bake-off records the chosen provider in `data/eval/chosen-provider.json` (currently lexical).
 
 ## Consequences
-Production sign-off still needs a named business owner for any cloud provider that may see PII.
+Production keeps `ALLOW_CLOUD_LLM=false` until a named business owner signs off any path that may send PII off-box.

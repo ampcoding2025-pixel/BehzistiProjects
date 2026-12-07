@@ -2015,7 +2015,54 @@ td,th{border-color:#d6e0ec}
 <h1>10. Implementation roadmap</h1>
 <p>I recommend implementing the To-Be architecture in six phases.</p>
 <h3>Phase 1 — Enterprise foundation</h3>
-<p><strong>Critical</strong></p>
+<p><strong>Critical</strong> · <span class="status implemented">Implementation complete (pilot)</span></p>
+<p>Phase 1 closes the enterprise trust boundary for the dual-surface product (SSO operator console + public widget APIs). Remaining production cutovers that need infrastructure/owner sign-off are marked below.</p>
+<table>
+<thead>
+<tr>
+<th>Work item</th>
+<th>Status</th>
+<th>Evidence / notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Scope: internal assistant vs public support bot</td>
+<td><span class="status partial">Accepted interim</span></td>
+<td><code>docs/ADR-01-PRODUCT-SCOPE.md</code> — dual surface; formal business countersign still optional</td>
+</tr>
+<tr>
+<td>SSO + 2FA</td>
+<td><span class="status implemented">Done</span></td>
+<td>OIDC on <code>chat.behzisti.ir</code>; <strong>2FA is IdP-side</strong> (<code>docs/ADR-02-SSO-2FA.md</code>, <code>docs/SSO.md</code>)</td>
+</tr>
+<tr>
+<td>Backend authorization</td>
+<td><span class="status implemented">Done</span></td>
+<td><code>requireAuth</code> + operator permissions; settings APIs (<code>/api/ai/providers</code>, <code>/api/ollama</code>, <code>/api/database-connections</code>) gated with <code>manageSettings</code>; chat GET/POST require <code>accessKey</code> or operator <code>viewQueue</code>; <code>npm run test:authz</code></td>
+</tr>
+<tr>
+<td>PostgreSQL instead of JSON</td>
+<td><span class="status partial">Code ready</span></td>
+<td><code>STORAGE_BACKEND=json|postgres</code>, <code>db/schema.sql</code>, <code>npm run db:migrate</code>, <code>docs/ADR-04-POSTGRES.md</code> — flip <code>DATABASE_URL</code> on host to finish cutover</td>
+</tr>
+<tr>
+<td>Secure sessions + workspace isolation</td>
+<td><span class="status implemented">Done (MVP)</span></td>
+<td>HMAC SSO cookie + server auth store; chat <code>accessKey</code>; knowledge category ACL + app scope</td>
+</tr>
+<tr>
+<td>CORS + API protection</td>
+<td><span class="status implemented">Done</span></td>
+<td>Allowlist only (<code>docs/P0-AUTHZ-CORS.md</code>); no <code>*</code></td>
+</tr>
+<tr>
+<td>Private model and data policies</td>
+<td><span class="status implemented">Done (enforced)</span></td>
+<td><code>ALLOW_CLOUD_LLM=false</code> hard gate; PII redaction; <code>docs/ADR-03-LLM-RESIDENCY.md</code></td>
+</tr>
+</tbody>
+</table>
 <ul>
 <li>Resolve internal organizational assistant versus public support-bot scope.</li>
 <li>Implement SSO and 2FA.</li>
@@ -2025,9 +2072,56 @@ td,th{border-color:#d6e0ec}
 <li>Restrict CORS and protect API endpoints.</li>
 <li>Establish private model and data policies.</li>
 </ul>
-<p><strong>Deliverable:</strong> Secure enterprise application foundation.</p>
+<p><strong>Deliverable:</strong> Secure enterprise application foundation — <em>achieved for pilot</em>; production Postgres cutover + IdP mandatory-2FA confirmation remain operational steps.</p>
 <h3>Phase 2 — Knowledge management and RAG</h3>
-<p><strong>Critical</strong></p>
+<p><strong>Critical</strong> · <span class="status implemented">Implementation complete (pilot)</span></p>
+<p>Phase 2 delivers a governed knowledge path: file ingest → review/approve → hybrid retrieval with ACL and citation gates. Remaining stretch items (durable pgvector, full scanned-PDF page OCR pipeline) are optional after Postgres cutover.</p>
+<table>
+<thead>
+<tr>
+<th>Work item</th>
+<th>Status</th>
+<th>Evidence / notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PDF / Word / text ingestion</td>
+<td><span class="status implemented">Done</span></td>
+<td>Multipart <code>/api/knowledge/upload</code> + <code>src/lib/ingest/extract.ts</code> (pdf-parse, mammoth); originals under <code>data/runtime/knowledge-files/</code></td>
+</tr>
+<tr>
+<td>Persian OCR</td>
+<td><span class="status partial">Done for images</span></td>
+<td>tesseract.js <code>fas</code>+<code>eng</code> on PNG/JPEG; scanned PDFs flagged <code>needs_ocr</code> for manual/OCR page upload + Governance text edit</td>
+</tr>
+<tr>
+<td>Document metadata and versioning</td>
+<td><span class="status implemented">Done (MVP)</span></td>
+<td>Number/issuer/dates on create; immutable <code>versionHistory</code> snapshots on publish; bump on republish</td>
+</tr>
+<tr>
+<td>Knowledge review and approval</td>
+<td><span class="status implemented">Done</span></td>
+<td>Lifecycle draft→…→published; Governance UI; text edit before approve; actor on transitions</td>
+</tr>
+<tr>
+<td>Embeddings and hybrid retrieval</td>
+<td><span class="status implemented">Done (interim)</span></td>
+<td><code>RAG_MODE=hybrid</code>, local n-gram + optional Ollama embeds, RRF — <code>src/lib/rag.ts</code>, <code>embeddings.ts</code></td>
+</tr>
+<tr>
+<td>Document permissions / source filtering</td>
+<td><span class="status implemented">Done</span></td>
+<td>Category ACL default-deny (<code>openByDefault: false</code>); uncategorized docs hidden under ACL; publish requires categories</td>
+</tr>
+<tr>
+<td>Citation verification and revocation</td>
+<td><span class="status implemented">Done</span></td>
+<td>Claim gate + grounded citation filter on chat path; revoke/deprecate + cache TTL; <code>npm run drill:revocation</code></td>
+</tr>
+</tbody>
+</table>
 <ul>
 <li>Implement PDF, scanned PDF and Word ingestion.</li>
 <li>Add Persian OCR.</li>
@@ -2037,7 +2131,7 @@ td,th{border-color:#d6e0ec}
 <li>Add document permissions and source-level filtering.</li>
 <li>Implement citation verification and document revocation.</li>
 </ul>
-<p><strong>Deliverable:</strong> Governed enterprise knowledge platform.</p>
+<p><strong>Deliverable:</strong> Governed enterprise knowledge platform — <em>achieved for pilot</em>. Next: Phase 3 bounded agentic architecture (orchestrator already partial).</p>
 <h3>Phase 3 — Bounded agentic architecture</h3>
 <p><strong>High priority</strong></p>
 <ul>

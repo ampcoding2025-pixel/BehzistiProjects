@@ -1,10 +1,20 @@
-# P1 — Knowledge lifecycle, citations, evaluation
+# P1 / Phase 2 — Knowledge lifecycle, file ingest, citations, evaluation
+
+## File ingest (Phase 2)
+`POST /api/knowledge/upload` accepts JSON text **or** `multipart/form-data` with `file`:
+- `.txt` / `.docx` / `.pdf` (text layer via pdf-parse)
+- `.png` / `.jpg` → Persian+English OCR (tesseract.js)
+- Scanned PDFs with almost no text → `extractionStatus=needs_ocr` (edit text in Governance before publish)
+
+Originals: `data/runtime/knowledge-files/`
 
 ## Lifecycle
 Each `KnowledgeDoc` has `governance.status`:
 `draft → in_review → approved → published → deprecated|revoked`
 
 - **Answers retrieve only `published`** (+ currently effective dates).
+- **Publish requires** non-empty `categoryIds` and extracted/manual text.
+- Publish appends an immutable row to `versionHistory`.
 - Didban historical answers are `published` but `validity=available_unvalidated` (down-ranked, low confidence).
 - Runtime overrides: `POST /api/knowledge/lifecycle` `{ docId, status }`  
   File: `data/runtime/knowledge-lifecycle.json`  
@@ -13,6 +23,7 @@ Each `KnowledgeDoc` has `governance.status`:
 ## Citations
 Chat responses include structured `sources[]`:
 id, title, source, score, documentNumber, issuer, version, date, status, validity, excerpt.
+After claim verification, only **grounded** citation IDs are returned (aligned with orchestrator).
 
 ## Abstention
 `buildAnswer` abstains (confidence=0, empty citations, handoff suggested) when:
@@ -21,6 +32,8 @@ id, title, source, score, documentNumber, issuer, version, date, status, validit
 
 ## Category ACL
 `retrieve(query, { appId, categoryIds })` filters by app scope and optional category allowlist.
+Phase 2 default: `ACL_OPEN_BY_DEFAULT=false` (deny when no user/app mapping).
+`undefined` allowlist = unrestricted; `[]` = deny-all; uncategorized docs are hidden under an allowlist.
 
 ## Hybrid RAG (P1-05)
 Default `RAG_MODE=hybrid`:

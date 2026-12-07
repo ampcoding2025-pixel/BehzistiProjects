@@ -14,9 +14,9 @@ These must be done before real users or organizational data.
 | ID | Task | Why | Done when |
 |---|---|---|---|
 | P0-01 | **Resolve product scope (ADR-01)** — internal manager assistant vs public support widget vs separate products | Architecture, identity, and acceptance depend on this | **Done (interim):** `docs/ADR-01-PRODUCT-SCOPE.md` — dual surface; business sign-off still needed |
-| P0-02 | **Approve hosting + LLM provider / data residency (ADR-03)** | Prevents unauthorized cloud processing of org/PII data | **Done (interim):** `docs/ADR-03-LLM-RESIDENCY.md` — lexical default + local Ollama; cloud needs owner sign-off |
+| P0-02 | **Approve hosting + LLM provider / data residency (ADR-03)** | Prevents unauthorized cloud processing of org/PII data | **Done:** `ALLOW_CLOUD_LLM=false` gate + ADR-03; cloud needs owner sign-off to flip |
 | P0-03 | **Implement SSO + mandatory 2FA** | RFP / DRAFT identity requirement | **Done (interim):** SSO + mock; 2FA at IdP — `docs/ADR-02-SSO-2FA.md` |
-| P0-04 | **Enforce AuthZ on every API** (chat, handoff, routing, knowledge, settings, traces) | Roles exist but APIs accept client-supplied IDs; CORS `*` | **Done:** `npm run test:authz` 11/11 → 401; `docs/P0-AUTHZ-CORS.md` |
+| P0-04 | **Enforce AuthZ on every API** (chat, handoff, routing, knowledge, settings, traces) | Roles exist but APIs accept client-supplied IDs; CORS `*` | **Done:** providers/ollama/DB connections + chat `accessKey`; `npm run test:authz`; `docs/P0-AUTHZ-CORS.md` |
 | P0-05 | **Lock CORS to approved origins** | Widget-friendly `*` is unsafe for protected data | **Done:** allowlist only; evil Origin rejected in `test:authz` |
 | P0-06 | **Privacy / PII review** for sessions, traces, Didban excerpts, provider payloads | Names may remain in historical answers; traces store questions | **Done (interim):** redaction + trace fingerprints; Didban already redacts; full DLP still open |
 | P0-07 | **Replace local JSON with durable DB** (sessions, users, audit events) | `sessions.json` / traces are not enterprise storage | **Done (interim):** `STORAGE_BACKEND=json\|postgres`, schema + `npm run db:migrate`, ADR-04 |
@@ -32,12 +32,12 @@ These must be done before real users or organizational data.
 
 | ID | Task | Why | Done when |
 |---|---|---|---|
-| P1-01 | **Knowledge lifecycle** — upload → review → approve → publish → version → deactivate | RFP authoritative knowledge | **Done (interim):** upload API + `/governance` UI (`draft→…→published`); folder corpus + runtime uploads |
+| P1-01 | **Knowledge lifecycle** — upload → review → approve → publish → version → deactivate | RFP authoritative knowledge | **Done:** file+text upload, Governance UI, `versionHistory` on publish; `docs/P1-KNOWLEDGE.md` |
 | P1-02 | **Revocation ≤ 5 minutes** | RFP pp. 9–10 | **Done (interim):** overrides + TTL + `npm run drill:revocation` |
-| P1-03 | **Source metadata schema** (owner, number, issuer, version, dates, validity, page/section) | Citations incomplete today | **Done (schema):** `KnowledgeGovernance` on docs; page/section still optional |
-| P1-04 | **Permission-aware retrieval** (category / workspace / service ACL before model context) | App-ID ≠ user authorization | **Done (interim):** user/app category ACL (`/api/knowledge/acl`) applied in chat retrieve |
+| P1-03 | **Source metadata schema** (owner, number, issuer, version, dates, validity, page/section) | Citations incomplete today | **Done (MVP):** metadata on create + version history; page/section still optional |
+| P1-04 | **Permission-aware retrieval** (category / workspace / service ACL before model context) | App-ID ≠ user authorization | **Done:** ACL default-deny (`ACL_OPEN_BY_DEFAULT=false`); publish requires categories |
 | P1-05 | **Hybrid RAG** — keep lexical baseline; add Persian-capable embeddings + rerank | Lexical-only recall gaps | **Done (interim):** hybrid RRF + local n-gram embeds; optional Ollama embeds; `RAG_MODE` / `EMBEDDING_PROVIDER` |
-| P1-06 | **Structured citations + claim verification** | Model source numbers not validated | **Done (interim):** structured `sources[]` + claim gate before user sees answer |
+| P1-06 | **Structured citations + claim verification** | Model source numbers not validated | **Done:** structured `sources[]` + claim gate + grounded citation filter on chat path |
 | P1-07 | **Abstention / conflict / stale handling** | RFP grounded answers | **Done (interim):** abstain on weak match; basic numeric conflict signal in `detectEvidenceConflicts` |
 | P1-08 | **Calibrate confidence vs match score** | Lexical score ≠ correctness | **Done (interim):** raw match confidence + historical validity cap + claim/conflict gates |
 | P1-09 | **Persian golden-set evaluation gate** | No release gate today | **Done:** `data/eval/golden-set.json` + `POST /api/eval/rag` / `npm run eval:rag` (8/8) |

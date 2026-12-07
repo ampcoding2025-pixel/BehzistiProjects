@@ -9,6 +9,12 @@ import {
 import { completeSsoLogin } from "@/lib/sso/provider";
 import { resolveBrowserOrigin } from "@/lib/sso/origin";
 import { writeAudit } from "@/lib/audit/log";
+import { findAgentForUser } from "@/lib/operator-authz";
+import { getRoutingStore } from "@/lib/routing";
+import {
+  approveSsoUser,
+  upsertSsoDirectoryUser,
+} from "@/lib/sso/directory";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -70,6 +76,23 @@ export async function GET(req: Request) {
       accessTokenExpiresAt: result.accessTokenExpiresAt,
     });
 
+    let directory = await upsertSsoDirectoryUser(result.user);
+
+    // Existing LiveAgent (pre-provisioned admin/operator) → treat as approved.
+    const routing = await getRoutingStore();
+    const existingAgent = findAgentForUser(result.user, routing.agents);
+    if (
+      existingAgent &&
+      directory.approvalStatus !== "approved" &&
+      directory.approvalStatus !== "rejected"
+    ) {
+      directory = await approveSsoUser(directory.key, {
+        role: existingAgent.role,
+        departmentId: existingAgent.departmentId,
+        by: "system:existing-agent",
+      });
+    }
+
     await writeAudit({
       action: "auth.login",
       actorId: result.user.id,
@@ -77,14 +100,24 @@ export async function GET(req: Request) {
       resourceType: "auth_session",
       resourceId: session.sessionId,
       outcome: "ok",
-      meta: { mode: result.mode },
+      meta: {
+        mode: result.mode,
+        approvalStatus: directory.approvalStatus,
+      },
     }).catch(() => undefined);
 
-    const destPath = cfg.postLoginPath?.startsWith("/") ? cfg.postLoginPath : "/";
+    let destPath = cfg.postLoginPath?.startsWith("/") ? cfg.postLoginPath : "/overview";
+    if (directory.approvalStatus === "pending_onboarding") {
+      destPath = "/onboarding";
+    } else if (directory.approvalStatus === "pending_approval") {
+      destPath = "/pending-approval";
+    } else if (directory.approvalStatus === "rejected") {
+      destPath = "/pending-approval?rejected=1";
+    }
+
     const dest = new URL(destPath, origin);
     dest.searchParams.set("sso", result.mode === "mock" ? "mock" : "ok");
 
-    // Prefer relative redirect when same host path is enough
     const relative = `${dest.pathname}${dest.search}`;
     return redirectRelative(relative, [
       buildAuthCookie(session.sessionId),

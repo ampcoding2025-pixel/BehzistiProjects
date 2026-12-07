@@ -55,7 +55,7 @@ export function LoginClient({ idpLogoutUrl }: Props) {
 
           <p className="mg-login__org">سازمان بهزیستی کشور</p>
           <h1 id="mg-login-title" className="mg-login__title">
-            دستیار هوش مدیریتی
+            دستیار هوش سازمانی
           </h1>
           <p className="mg-login__hint">ورود با حساب سازمانی</p>
 

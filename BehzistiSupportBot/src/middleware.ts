@@ -8,6 +8,9 @@ const PUBLIC_PATHS = new Set([
   "/MockSSO",
 ]);
 
+/** Authenticated but pre-approval pages (cookie still required). */
+const ONBOARD_PATHS = new Set(["/onboarding", "/pending-approval"]);
+
 function authRequired(): boolean {
   const required = (process.env.AUTH_REQUIRED || "true").trim().toLowerCase();
   return !(required === "0" || required === "false" || required === "no");
@@ -42,9 +45,20 @@ export async function middleware(req: NextRequest) {
     // Already signed in → skip login gate and enter the app.
     if (loggedIn && (pathname === "/login" || pathname === "/MockSSO")) {
       const dest = req.nextUrl.clone();
+      // AccessGate + /api/me send unapproved users to onboarding/pending.
       dest.pathname = "/overview";
       dest.search = "";
       return NextResponse.redirect(dest);
+    }
+    return NextResponse.next();
+  }
+
+  if (ONBOARD_PATHS.has(pathname)) {
+    if (!loggedIn) {
+      const login = req.nextUrl.clone();
+      login.pathname = "/login";
+      login.search = "";
+      return NextResponse.redirect(login);
     }
     return NextResponse.next();
   }

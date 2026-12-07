@@ -15,6 +15,14 @@ const PROTECTED = [
   { method: "GET", path: "/api/tools" },
   { method: "GET", path: "/api/stats" },
   { method: "GET", path: "/api/feedback" },
+  { method: "GET", path: "/api/ai/providers" },
+  { method: "GET", path: "/api/ollama" },
+  { method: "GET", path: "/api/database-connections" },
+  {
+    method: "GET",
+    path: "/api/chat?sessionId=00000000-0000-0000-0000-000000000001",
+    expectStatuses: [403, 404],
+  },
   {
     method: "POST",
     path: "/api/handoff",
@@ -29,6 +37,11 @@ const PROTECTED = [
     method: "POST",
     path: "/api/calc",
     body: { op: "sum", values: [1, 2] },
+  },
+  {
+    method: "POST",
+    path: "/api/ai/providers",
+    body: { provider: "ollama" },
   },
 ];
 
@@ -63,7 +76,8 @@ async function main() {
   const results = [];
   for (const entry of PROTECTED) {
     const r = await hit(entry);
-    const pass = r.status === 401;
+    const expected = entry.expectStatuses || [401];
+    const pass = expected.includes(r.status);
     results.push({
       id: `${entry.method} ${entry.path}`,
       pass,

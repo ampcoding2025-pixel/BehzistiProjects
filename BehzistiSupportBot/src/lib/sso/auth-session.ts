@@ -108,6 +108,14 @@ export async function destroyAuthSession(sessionId: string): Promise<void> {
   await saveStore(store);
 }
 
+/** Active SSO sessions for admin authorization UI (newest first). */
+export async function listAuthSessions(): Promise<AuthSessionRecord[]> {
+  const store = await ensureStore();
+  return Object.values(store.sessions).sort((a, b) =>
+    (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt),
+  );
+}
+
 export function authCookieName(): string {
   return COOKIE_NAME;
 }

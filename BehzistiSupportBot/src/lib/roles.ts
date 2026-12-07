@@ -9,6 +9,10 @@ export const ACCESS_PERMISSIONS = [
   "manageTeam",
   "manageDepartment",
   "manageSettings",
+  "knowledgeReview",
+  "knowledgeApprove",
+  "knowledgePublish",
+  "manageUsers",
 ] as const;
 
 export const AGENT_ROLES: AgentRole[] = ["admin", "supervisor", "agent", "viewer"];
@@ -36,6 +40,10 @@ export const ACCESS_LABELS_FA: Record<keyof MemberAccess, string> = {
   manageTeam: "مدیریت تیم",
   manageDepartment: "مدیریت اداره",
   manageSettings: "تنظیمات توزیع",
+  knowledgeReview: "بازبینی دانش",
+  knowledgeApprove: "تأیید دانش",
+  knowledgePublish: "انتشار دانش",
+  manageUsers: "مدیریت کاربران/نقش‌ها",
 };
 
 export const ACCESS_LABELS_EN: Record<keyof MemberAccess, string> = {
@@ -47,6 +55,10 @@ export const ACCESS_LABELS_EN: Record<keyof MemberAccess, string> = {
   manageTeam: "Manage team",
   manageDepartment: "Manage department",
   manageSettings: "Distribution settings",
+  knowledgeReview: "Knowledge review",
+  knowledgeApprove: "Knowledge approve",
+  knowledgePublish: "Knowledge publish",
+  manageUsers: "Manage users/roles",
 };
 
 export function accessForRole(role: AgentRole): MemberAccess {
@@ -61,6 +73,10 @@ export function accessForRole(role: AgentRole): MemberAccess {
         manageTeam: true,
         manageDepartment: true,
         manageSettings: true,
+        knowledgeReview: true,
+        knowledgeApprove: true,
+        knowledgePublish: true,
+        manageUsers: true,
       };
     case "supervisor":
       return {
@@ -72,6 +88,10 @@ export function accessForRole(role: AgentRole): MemberAccess {
         manageTeam: true,
         manageDepartment: false,
         manageSettings: false,
+        knowledgeReview: true,
+        knowledgeApprove: true,
+        knowledgePublish: true,
+        manageUsers: false,
       };
     case "agent":
       return {
@@ -80,9 +100,13 @@ export function accessForRole(role: AgentRole): MemberAccess {
         assignConversation: false,
         replyConversation: true,
         closeConversation: true,
-        manageTeam: false,
+        manageTeam: true,
         manageDepartment: false,
         manageSettings: false,
+        knowledgeReview: true,
+        knowledgeApprove: false,
+        knowledgePublish: false,
+        manageUsers: false,
       };
     case "viewer":
     default:
@@ -95,12 +119,19 @@ export function accessForRole(role: AgentRole): MemberAccess {
         manageTeam: false,
         manageDepartment: false,
         manageSettings: false,
+        knowledgeReview: false,
+        knowledgeApprove: false,
+        knowledgePublish: false,
+        manageUsers: false,
       };
   }
 }
 
-export function normalizeAccess(input?: Partial<MemberAccess> | null): MemberAccess {
-  const base = accessForRole("agent");
+export function normalizeAccess(
+  input?: Partial<MemberAccess> | null,
+  role: AgentRole = "agent",
+): MemberAccess {
+  const base = accessForRole(role);
   if (!input) return base;
   for (const key of ACCESS_PERMISSIONS) {
     if (typeof input[key] === "boolean") {

@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import { LocaleProvider } from "@/lib/i18n/locale";
+import { AccessGate } from "@/components/AccessGate";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "دستیار هوش مدیریتی | سازمان بهزیستی کشور",
+  title: "دستیار هوش سازمانی | سازمان بهزیستی کشور",
   description:
-    "دستیار هوش مدیریتی سازمان بهزیستی کشور — دانش سازمانی، بخشنامه‌ها، قوانین و پشتیبانی تصمیم با احراز هویت سازمانی",
+    "دستیار هوش سازمانی سازمان بهزیستی کشور — دانش سازمانی، بخشنامه‌ها، قوانین و پشتیبانی تصمیم با احراز هویت سازمانی",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
@@ -21,7 +22,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       </head>
       <body>
         <LocaleProvider>
-          <div className="app-shell app-shell--agent">{children}</div>
+          <AccessGate>
+            <div className="app-shell app-shell--agent">{children}</div>
+          </AccessGate>
         </LocaleProvider>
       </body>
     </html>

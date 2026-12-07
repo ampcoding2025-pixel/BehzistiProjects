@@ -1,11 +1,14 @@
 import type {
   AccessPermission,
+  AgentRole,
   BusinessHours,
   ChatSession,
   LiveAgent,
   MemberAccess,
 } from "./types";
 import type { AuthSessionRecord, AuthUser } from "./sso/types";
+import { getRoutingStore, upsertAgent } from "./routing";
+import { accessForRole } from "./roles";
 
 export type OperatorContext = {
   user: AuthUser | null;
@@ -26,6 +29,7 @@ export function findAgentForUser(
   if (!user) return null;
   const email = norm(user.email);
   const personal = norm(user.personalCode);
+  const national = norm(user.nationalCode);
   const id = norm(user.id);
   const userName = norm(user.userName);
 
@@ -33,6 +37,8 @@ export function findAgentForUser(
   return (
     active.find((a) => email && norm(a.email) === email) ||
     active.find((a) => personal && norm(a.id) === personal) ||
+    active.find((a) => national && norm(a.id) === national) ||
+    active.find((a) => userName && norm(a.id) === userName) ||
     active.find((a) => id && norm(a.id) === id) ||
     active.find((a) => userName && norm(a.email?.split("@")[0]) === userName) ||
     null
@@ -51,6 +57,44 @@ export function buildOperatorContext(
     bypassed: auth.bypassed,
     access: agent?.access ?? null,
   };
+}
+
+/**
+ * Ensure SSO principal has a LiveAgent row so RBAC permissions apply.
+ * Default role is viewer until an admin assigns a stronger role.
+ */
+export async function ensureAgentForSsoUser(
+  user: AuthUser,
+  opts?: { defaultRole?: AgentRole },
+): Promise<LiveAgent> {
+  const store = await getRoutingStore();
+  const existing = findAgentForUser(user, store.agents);
+  if (existing) return existing;
+
+  const dept =
+    store.departments.find((d) => !d.id.startsWith("tmp")) || store.departments[0];
+  const team =
+    store.teams.find((t) => t.departmentId === dept?.id) || store.teams[0];
+  if (!dept || !team) {
+    throw new Error("NO_DEPARTMENT_OR_TEAM");
+  }
+
+  const agentId =
+    (user.personalCode || user.userName || user.nationalCode || user.id || "").trim() ||
+    `sso-${user.id}`;
+  const role = opts?.defaultRole || "viewer";
+  const next = await upsertAgent({
+    id: agentId,
+    name: user.displayName || agentId,
+    departmentId: dept.id,
+    teamId: team.id,
+    email: user.email || `${agentId}@behzisti.local`,
+    online: true,
+    role,
+    access: accessForRole(role),
+    deleted: false,
+  });
+  return findAgentForUser(user, next.agents) || next.agents.find((a) => a.id === agentId)!;
 }
 
 export function hasPermission(

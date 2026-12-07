@@ -1,9 +1,9 @@
+"use client";
+
 import { Suspense } from "react";
 import { AppShell } from "@/components/AppShell";
 import { ShebaDeviationsReportPanel } from "@/components/ShebaDeviationsReportPanel";
 import { LoadingBlock } from "@/components/LoadingSpinner";
-
-export const dynamic = "force-dynamic";
 
 export default function ReportsPage() {
   return (

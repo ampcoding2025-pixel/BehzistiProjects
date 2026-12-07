@@ -40,17 +40,27 @@ const NAV_GROUPS: NavGroup[] = [
         label: "برگشتی مستمری",
         hint: "ثبت مبالغ منفی پس از برگشتی",
       },
+      {
+        href: "/sayah/csv",
+        label: "تطبیق سیاح CSV",
+        hint: "مغایرت شبا از فایل بارگذاری‌شده",
+      },
     ],
   },
   {
     id: "reports",
     label: "گزارش‌ها",
-    hint: "مغایرت شبا",
+    hint: "مغایرت شبا و مراکز",
     children: [
       {
         href: "/reports",
         label: "گزارش گیری",
-        hint: "جدول افراد و فیلتر ستون‌ها",
+        hint: "مغایرت شبا",
+      },
+      {
+        href: "/reports/center-changes",
+        label: "تغییرات مراکز",
+        hint: "افزوده، حذف‌شده و ویرایش‌شده",
       },
     ],
   },
@@ -96,6 +106,8 @@ function groupActive(group: NavGroup, pathname: string) {
 function childActive(href: string, pathname: string) {
   if (href === "/") return pathname === "/";
   if (href === "/request/new") return pathname === "/request/new";
+  // Exact match for /reports so sibling /reports/center-changes stays independent.
+  if (href === "/reports") return pathname === "/reports";
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
@@ -275,6 +287,8 @@ function SideNav() {
       pathname === "/" ||
       pathname.startsWith("/request") ||
       pathname.startsWith("/transactions") ||
+      pathname.startsWith("/mostamari") ||
+      pathname.startsWith("/sayah") ||
       pathname.startsWith("/reports");
     if (onSettings && !canSeeSettingsNav) {
       router.replace("/");

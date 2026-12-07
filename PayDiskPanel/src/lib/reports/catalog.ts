@@ -166,6 +166,17 @@ export const REPORTS: ReportDef[] = [
       { key: "limit", label: "حداکثر ردیف", type: "number", placeholder: "50" },
     ],
   },
+  {
+    id: "center-changes",
+    group: "quality",
+    title: "تغییرات مراکز (افزودن / حذف / ویرایش)",
+    description:
+      "مقایسه dbo.Center با تصویر پایه در دیتابیس برنامه PayDiskPanel؛ فیلدهای تغییرکرده هایلایت می‌شوند",
+    managerWhy:
+      "ردیابی تغییرات مستر مراکز (شبا، حساب، عنوان، …) بدون نوشتن در دیتابیس تولید.",
+    severity: "warn",
+    params: [],
+  },
 ];
 
 export function getReport(id: string) {

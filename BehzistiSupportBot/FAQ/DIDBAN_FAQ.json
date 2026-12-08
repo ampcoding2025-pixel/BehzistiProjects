@@ -1,0 +1,87 @@
+{
+  "title": "Didban — request workflow & tracking",
+  "description": "FAQs from the real Didban model (Cookie / CookieFlow / CookieStatus) for the Behzisti support assistant.",
+  "language": "en",
+  "faq": [
+    {
+      "id": "didban-wf-001",
+      "category": "Didban workflow",
+      "question": "What is the Didban request tracking workflow?",
+      "answer": "Each request is a Cookie. Steps are stored in CookieFlow: intake → distribution → processing → referral if needed → completion / final approval. A case stays open while CookieFinishTime is null. In chat, send the case number to see passed, current, and remaining steps.",
+      "tags": ["workflow", "didban", "CookieFlow"],
+      "appIds": ["behzisti-portal", "aiticket-web", "*"]
+    },
+    {
+      "id": "didban-wf-002",
+      "category": "Didban workflow",
+      "question": "How can I see Didban request status and steps in chat?",
+      "answer": "Ask e.g. “What is my request status?” or “Which step is it on?”. If you omit the CookieId, the assistant asks for it, then loads the live Didban path and shows done / current / remaining steps. The tickets skill must be enabled.",
+      "tags": ["status", "steps", "chat"],
+      "appIds": ["behzisti-portal", "*"]
+    },
+    {
+      "id": "didban-wf-003",
+      "category": "Didban workflow",
+      "question": "What is a Didban tracking number / CookieId?",
+      "answer": "It is the numeric Cookie primary key (e.g. 12345678). Historical knowledge may show c-123456. Send the number directly in chat. Without it, live status for that case cannot be loaded.",
+      "tags": ["CookieId", "tracking"],
+      "appIds": ["behzisti-portal", "*"]
+    },
+    {
+      "id": "didban-wf-004",
+      "category": "Didban workflow",
+      "question": "What do passed and remaining steps mean?",
+      "answer": "done = finished, current = active step, remaining = upcoming, skipped = skipped. The path comes from the case’s CookieFlow (and peer path when needed).",
+      "tags": ["done", "current", "remaining"],
+      "appIds": ["behzisti-portal", "*"]
+    },
+    {
+      "id": "didban-wf-005",
+      "category": "Statuses",
+      "question": "What are common Didban case statuses?",
+      "answer": "Examples: processing (37), final approval (38), not distributable (12), special follow-up redistribution (40), referred (31), done (15), completion confirmed (19). The current step name appears on the progress chart.",
+      "tags": ["CookieStatus"],
+      "appIds": ["behzisti-portal", "*"]
+    },
+    {
+      "id": "didban-wf-006",
+      "category": "Classification",
+      "question": "What is the difference between complaint and guidance in Didban?",
+      "answer": "SubjectClass: 1 complaint, 3 guidance, 4 report, 5 suggestion. Guidance is most common; complaints follow a stricter path and affect management reporting.",
+      "tags": ["SubjectClass"],
+      "appIds": ["behzisti-portal", "*"]
+    },
+    {
+      "id": "didban-wf-007",
+      "category": "System",
+      "question": "What is the difference between open and closed Didban cases?",
+      "answer": "Open when CookieFinishTime is null; closed when finish time is set. Time-closed may differ from status-closed — check current CookieStatus / chart step.",
+      "tags": ["open", "closed"],
+      "appIds": ["behzisti-portal", "*"]
+    },
+    {
+      "id": "didban-wf-008",
+      "category": "Topics",
+      "question": "How is nursing-care support for severe disability tracked?",
+      "answer": "Frequent Didban cases show expert review, waiting lists, or activation after budget. Delays are usually budget-related. Send the CookieId in chat for the real workflow steps.",
+      "tags": ["nursing care", "disability"],
+      "appIds": ["behzisti-portal", "*"]
+    },
+    {
+      "id": "didban-wf-011",
+      "category": "Knowledge",
+      "question": "Are old Didban answers definitive law?",
+      "answer": "No. Historical Didban answers are unvalidated RAG candidates. Use live Cookie tracking for case status and verify circulars with an officer.",
+      "tags": ["validity", "RAG"],
+      "appIds": ["behzisti-portal", "*"]
+    },
+    {
+      "id": "didban-wf-014",
+      "category": "Didban workflow",
+      "question": "How does ICF commission workflow differ from Didban workflow?",
+      "answer": "ICF is the medical commission path (county → province → national). Didban is the messaging/complaint handling path (CookieFlow). Disability-related cases may show both.",
+      "tags": ["ICF", "Didban"],
+      "appIds": ["behzisti-portal", "*"]
+    }
+  ]
+}

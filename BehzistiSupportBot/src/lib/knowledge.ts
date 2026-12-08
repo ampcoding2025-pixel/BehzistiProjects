@@ -1,5 +1,9 @@
 import { readdir, readFile } from "fs/promises";
 import path from "path";
+import {
+  loadCuratedFaqItems,
+  type FaqLocale,
+} from "./curated-faq";
 import { loadEnabledDatabaseDocs } from "./didban-sources";
 import {
   applyLifecycleOverrides,
@@ -16,6 +20,8 @@ const ROOT = path.join(process.cwd(), "data", "knowledge");
 export type LoadKnowledgeOptions = {
   /** When set, uploads are filtered by share/hierarchy ACL. Absent → no uploads in corpus. */
   uploadVisibility?: UploadVisibilityPrincipal | null;
+  /** Curated FAQ locale — default Persian (`fa` → FAQ/ICF_FAQ_FA.json). */
+  locale?: FaqLocale | string;
 };
 
 type FaqItem = {
@@ -70,9 +76,13 @@ type LawItem = {
 };
 
 /** Base corpus only (faq / circular / law / DB) — never include ACL-scoped uploads. */
-let baseCache: KnowledgeDoc[] | null = null;
-let baseCacheAt = 0;
+const baseCacheByLocale = new Map<string, { docs: KnowledgeDoc[]; at: number }>();
 const CACHE_TTL_MS = Number(process.env.KNOWLEDGE_CACHE_TTL_MS || 60_000) || 60_000;
+
+function normalizeKnowledgeLocale(raw?: string | null): FaqLocale {
+  const v = (raw || "fa").trim().toLowerCase();
+  return v === "en" || v === "english" ? "en" : "fa";
+}
 
 async function readJson<T>(filePath: string): Promise<T> {
   const raw = await readFile(filePath, "utf8");
@@ -86,15 +96,34 @@ async function loadJsonFolder<T>(folder: string): Promise<T[]> {
   return chunks.flat();
 }
 
-async function loadBaseKnowledge(): Promise<KnowledgeDoc[]> {
+async function loadBaseKnowledge(locale: FaqLocale = "fa"): Promise<KnowledgeDoc[]> {
   const now = Date.now();
-  if (baseCache && now - baseCacheAt < CACHE_TTL_MS) return baseCache;
+  const cached = baseCacheByLocale.get(locale);
+  if (cached && now - cached.at < CACHE_TTL_MS) return cached.docs;
 
-  const [faqs, circulars, laws] = await Promise.all([
-    loadJsonFolder<FaqItem>("faq"),
+  const [curatedFaqs, circulars, laws] = await Promise.all([
+    loadCuratedFaqItems(locale),
     loadJsonFolder<CircularItem>("circulars"),
     loadJsonFolder<LawItem>("laws"),
   ]);
+
+  // Never load legacy `data/knowledge/faq/*` — FAQ corpus is FAQ/*.json (+ uploads/Didban).
+  // Default locale fa → FAQ/ICF_FAQ_FA.json (not EN ICF_FAQ.json).
+  const faqs: FaqItem[] = curatedFaqs.map((f) => ({
+    id: f.id,
+    title: f.title,
+    category: f.category,
+    tags: f.tags,
+    appIds: f.appIds,
+    categoryIds: f.categoryIds,
+    question: f.question,
+    answer: f.answer,
+    status: f.status,
+    version: f.version,
+    owner: f.owner,
+    effectiveFrom: f.effectiveFrom,
+    effectiveTo: f.effectiveTo,
+  }));
 
   const docs: KnowledgeDoc[] = [
     ...faqs.map((item) => ({
@@ -114,7 +143,7 @@ async function loadBaseKnowledge(): Promise<KnowledgeDoc[]> {
         effectiveTo: item.effectiveTo,
         validity: "authoritative",
       }),
-      meta: { category: item.category ?? "" },
+      meta: { category: item.category ?? "", locale },
     })),
     ...circulars.map((item) => ({
       id: item.id,
@@ -167,8 +196,7 @@ async function loadBaseKnowledge(): Promise<KnowledgeDoc[]> {
   ];
 
   const withOverrides = await applyLifecycleOverrides(docs);
-  baseCache = withOverrides;
-  baseCacheAt = now;
+  baseCacheByLocale.set(locale, { docs: withOverrides, at: now });
   return withOverrides;
 }
 
@@ -180,15 +208,15 @@ async function loadBaseKnowledge(): Promise<KnowledgeDoc[]> {
 export async function loadKnowledge(
   opts?: LoadKnowledgeOptions,
 ): Promise<KnowledgeDoc[]> {
-  const base = await loadBaseKnowledge();
+  const locale = normalizeKnowledgeLocale(opts?.locale);
+  const base = await loadBaseKnowledge(locale);
   const uploads = await loadUploadedDocsForRag(opts?.uploadVisibility ?? null);
   if (!uploads.length) return base;
   return applyLifecycleOverrides([...base, ...uploads]);
 }
 
 export function invalidateKnowledgeCache() {
-  baseCache = null;
-  baseCacheAt = 0;
+  baseCacheByLocale.clear();
   void import("./embeddings")
     .then((m) => m.invalidateEmbeddingCache())
     .catch(() => undefined);

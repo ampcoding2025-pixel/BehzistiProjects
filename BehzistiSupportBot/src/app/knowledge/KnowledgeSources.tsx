@@ -284,7 +284,7 @@ export function KnowledgeSources() {
           addedBy: d.meta?.author || d.meta?.addedBy || "",
           meta:
             d.source === "faq"
-              ? d.meta?.category || "Internal FAQ · data/knowledge/faq"
+              ? d.meta?.category || "Internal FAQ · FAQ/"
               : d.source === "circular"
                 ? [d.meta?.number, d.meta?.date].filter(Boolean).join(" · ") ||
                   "Circular · data/knowledge/circulars"

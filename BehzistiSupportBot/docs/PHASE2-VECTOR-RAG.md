@@ -1,10 +1,14 @@
 # Phase 2 — Vector DB + RAG-share enforcement
 
-**Status:** RAG-share ACL = **done in code** · Vector DB / pgvector = **next sprint** (not “done in the PDF”)
+**Status:** RAG-share ACL = **done** · Traditional chunked RAG = **done (in-process)** · Vector DB / pgvector = **next sprint**
+
+## Test switch — bypass upload ACL on RAG
+
+`RAG_ENFORCE_UPLOAD_ACL=false` (current default for pilot testing) loads **all** uploads into RAG and skips category ACL on retrieve. Set to `true` before production demos that must prove share isolation. Trace shows `uploadAcl: acl-bypassed-test`.
 
 ## Done this slice — RAG-share enforcement
 
-Chat / orchestrator / `knowledge_lookup` no longer merge **all** published uploads into the retrieval corpus.
+When `RAG_ENFORCE_UPLOAD_ACL=true`, chat / orchestrator / `knowledge_lookup` no longer merge **all** published uploads into the retrieval corpus.
 
 | Caller | Uploads in RAG |
 |---|---|
@@ -19,6 +23,25 @@ Entry points:
 - Wired from `POST /api/chat`
 
 File-list ACL (`listUploadsVisibleTo`) and RAG ACL now share the same principal rules.
+
+## Done this slice — traditional chunked RAG
+
+Retrieve path is now:
+
+1. **ACL filter** (upload visibility + category + published-only)
+2. **Chunk** published upload text (`src/lib/text-chunking.ts`) — paragraph/sentence pack with overlap
+3. **Score** lexical / hybrid RRF on each chunk (not the whole file)
+4. Return top-k passages (`RetrievedChunk.chunkText`) for answer + LLM context
+
+Env (optional):
+
+| Var | Default | Purpose |
+|---|---|---|
+| `RAG_CHUNK_CHARS` | `900` | Soft max characters per chunk |
+| `RAG_CHUNK_OVERLAP` | `120` | Overlap into next chunk |
+| `RAG_CHUNK_UPLOADS_ONLY` | `true` | Chunk uploads always; keep short static FAQ/circular whole |
+
+No durable vector index yet — embeddings stay in-process (local n-gram / Ollama).
 
 ## Next sprint — Vector DB (pgvector)
 

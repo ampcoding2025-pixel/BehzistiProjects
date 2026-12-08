@@ -36,7 +36,8 @@ export async function GET(req: Request) {
 
   // Always reload folder contents so new JSON files appear after Refresh.
   invalidateKnowledgeCache();
-  const docs = await loadKnowledge();
+  const locale = (searchParams.get("locale") || "fa").trim() || "fa";
+  const docs = await loadKnowledge({ locale });
   const scoped = docs.filter((d) => {
     if (corpus === "didban" && !d.id.startsWith("didban-faq-")) return false;
     if (!appId) return true;
@@ -71,6 +72,14 @@ export async function GET(req: Request) {
       const [questionLine, ...rest] = d.text.split("\n");
       const question = questionLine?.trim() || d.title;
       const answerPreview = rest.join("\n").trim().slice(0, 160);
+      const corpus =
+        d.id.startsWith("didban-") || d.meta?.corpus === "didban"
+          ? "didban"
+          : d.id.startsWith("ICF") ||
+              d.id.startsWith("icf-") ||
+              d.meta?.corpus === "icf"
+            ? "icf"
+            : "general";
       return {
         id: d.id,
         title: d.title,
@@ -78,7 +87,14 @@ export async function GET(req: Request) {
         answerPreview,
         tags: d.tags,
         category: d.meta?.category || "",
-        corpus: d.id.startsWith("didban-") ? "didban" : "general",
+        corpus,
+        sourceTag: corpus,
+        sourceLabel:
+          corpus === "didban"
+            ? "دیده‌بان"
+            : corpus === "icf"
+              ? "ICF"
+              : "دانشنامه",
       };
     });
 

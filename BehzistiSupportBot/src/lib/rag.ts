@@ -10,6 +10,8 @@ import {
   embedText,
   getEmbeddingProvider,
 } from "./embeddings";
+import { enforceUploadAclForRag } from "./knowledge-uploads";
+import { chunkUploadsOnly, getChunkOptions, splitIntoChunks } from "./text-chunking";
 import type { AnswerCitation, KnowledgeDoc, RetrievedChunk } from "./types";
 
 const STOP = new Set([
@@ -79,6 +81,16 @@ export type RetrieveOptions = {
    * excluded from the retrieval corpus (static FAQ/circular/law still apply).
    */
   uploadVisibility?: import("@/lib/knowledge-uploads").UploadVisibilityPrincipal | null;
+  /** Curated FAQ locale (default fa → ICF_FAQ_FA.json). */
+  locale?: string;
+};
+
+/** Internal retrieval unit = one traditional text chunk over an ACL-filtered doc. */
+type ChunkUnit = {
+  unitId: string;
+  doc: KnowledgeDoc;
+  chunkIndex: number;
+  chunkText: string;
 };
 
 export function getRagMode(override?: RagMode): RagMode {
@@ -87,31 +99,76 @@ export function getRagMode(override?: RagMode): RagMode {
   return raw === "lexical" ? "lexical" : "hybrid";
 }
 
-function scoreLexical(doc: KnowledgeDoc, qTokens: string[]): number {
-  const hay = normalize(`${doc.title} ${doc.text} ${doc.tags.join(" ")}`);
+function isUploadDoc(doc: KnowledgeDoc): boolean {
+  return doc.meta?.origin === "upload";
+}
+
+/**
+ * Expand ACL-filtered docs into traditional RAG chunks.
+ * Uploads are always chunked; static corpus stays whole unless long / env overrides.
+ */
+export function expandDocsToChunkUnits(docs: KnowledgeDoc[]): ChunkUnit[] {
+  const { maxChars } = getChunkOptions();
+  const uploadsOnly = chunkUploadsOnly();
+  const units: ChunkUnit[] = [];
+
+  for (const doc of docs) {
+    const shouldChunk =
+      isUploadDoc(doc) || !uploadsOnly || (doc.text?.length ?? 0) > maxChars * 2;
+    const pieces = shouldChunk
+      ? splitIntoChunks(doc.text || "")
+      : doc.text?.trim()
+        ? [doc.text.trim()]
+        : [];
+
+    if (!pieces.length) continue;
+
+    pieces.forEach((chunkText, chunkIndex) => {
+      units.push({
+        unitId: `${doc.id}#c${chunkIndex}`,
+        doc,
+        chunkIndex,
+        chunkText,
+      });
+    });
+  }
+
+  return units;
+}
+
+function scoreLexicalUnit(unit: ChunkUnit, qTokens: string[]): number {
+  const hay = normalize(
+    `${unit.doc.title} ${unit.chunkText} ${unit.doc.tags.join(" ")}`,
+  );
   let score = 0;
   for (const token of qTokens) {
     if (hay.includes(token)) score += 1;
-    if (normalize(doc.title).includes(token)) score += 0.5;
-    if (doc.tags.some((t) => normalize(t).includes(token))) score += 0.35;
+    if (normalize(unit.doc.title).includes(token)) score += 0.5;
+    if (unit.doc.tags.some((t) => normalize(t).includes(token))) score += 0.35;
   }
-  if (doc.governance.validity === "available_unvalidated") score *= 0.55;
+  if (unit.doc.governance.validity === "available_unvalidated") score *= 0.55;
   return score / Math.sqrt(qTokens.length);
 }
 
 function rrfMerge(
-  lexical: Array<{ doc: KnowledgeDoc; score: number }>,
-  semantic: Array<{ doc: KnowledgeDoc; score: number }>,
+  lexical: Array<{ unit: ChunkUnit; score: number }>,
+  semantic: Array<{ unit: ChunkUnit; score: number }>,
   k = 60,
-): Array<{ doc: KnowledgeDoc; score: number }> {
+): Array<{ unit: ChunkUnit; score: number }> {
   const byId = new Map<
     string,
-    { doc: KnowledgeDoc; lexRank: number; semRank: number; lex: number; sem: number }
+    {
+      unit: ChunkUnit;
+      lexRank: number;
+      semRank: number;
+      lex: number;
+      sem: number;
+    }
   >();
 
   lexical.forEach((row, i) => {
-    byId.set(row.doc.id, {
-      doc: row.doc,
+    byId.set(row.unit.unitId, {
+      unit: row.unit,
       lexRank: i + 1,
       semRank: 9999,
       lex: row.score,
@@ -119,15 +176,14 @@ function rrfMerge(
     });
   });
   semantic.forEach((row, i) => {
-    const prev = byId.get(row.doc.id);
+    const prev = byId.get(row.unit.unitId);
     if (prev) {
       prev.semRank = i + 1;
       prev.sem = row.score;
     } else {
-      // Semantic-only candidates need strong cosine; otherwise ignore (avoids off-topic bleed)
       if (row.score < 0.42) return;
-      byId.set(row.doc.id, {
-        doc: row.doc,
+      byId.set(row.unit.unitId, {
+        unit: row.unit,
         lexRank: 9999,
         semRank: i + 1,
         lex: 0,
@@ -138,75 +194,169 @@ function rrfMerge(
 
   return [...byId.values()]
     .map((row) => {
-      // Require lexical evidence unless semantic is very strong
       if (row.lex < 0.35 && row.sem < 0.5) {
-        return { doc: row.doc, score: 0 };
+        return { unit: row.unit, score: 0 };
       }
       const rrf = 1 / (k + row.lexRank) + 1 / (k + row.semRank);
-      // Lexical stays primary; semantic is a mild boost (keeps abstention calibration)
       const score = row.lex * 0.85 + row.sem * 0.55 + rrf * 8;
-      return { doc: row.doc, score };
+      return { unit: row.unit, score };
     })
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score);
 }
 
-/** Light title/token overlap re-rank on a candidate list. */
 function rerank(
   query: string,
-  rows: Array<{ doc: KnowledgeDoc; score: number }>,
-): Array<{ doc: KnowledgeDoc; score: number }> {
+  rows: Array<{ unit: ChunkUnit; score: number }>,
+): Array<{ unit: ChunkUnit; score: number }> {
   const qTokens = tokenize(query);
   return rows
     .map((row) => {
       let boost = 0;
-      const title = normalize(row.doc.title);
+      const title = normalize(row.unit.doc.title);
+      const body = normalize(row.unit.chunkText);
       for (const t of qTokens) {
         if (title.includes(t)) boost += 0.18;
+        if (body.includes(t)) boost += 0.04;
       }
-      return { doc: row.doc, score: row.score + boost };
+      return { unit: row.unit, score: row.score + boost };
     })
     .sort((a, b) => b.score - a.score);
 }
 
 async function retrieveLexicalRows(
-  docs: KnowledgeDoc[],
+  units: ChunkUnit[],
   query: string,
-): Promise<Array<{ doc: KnowledgeDoc; score: number }>> {
+): Promise<Array<{ unit: ChunkUnit; score: number }>> {
   const qTokens = tokenize(query);
   if (!qTokens.length) return [];
-  return docs
-    .map((doc) => ({ doc, score: scoreLexical(doc, qTokens) }))
+  return units
+    .map((unit) => ({ unit, score: scoreLexicalUnit(unit, qTokens) }))
     .filter((x) => x.score > 0.2)
     .sort((a, b) => b.score - a.score);
 }
 
 async function retrieveSemanticRows(
-  docs: KnowledgeDoc[],
+  units: ChunkUnit[],
   query: string,
-): Promise<Array<{ doc: KnowledgeDoc; score: number }>> {
+): Promise<Array<{ unit: ChunkUnit; score: number }>> {
   const provider = getEmbeddingProvider();
   const q = await embedText(query, provider);
   const docVecs = await embedDocuments(
-    docs.map((d) => ({
-      id: d.id,
-      text: `${d.title}\n${d.tags.join(" ")}\n${d.text}`.slice(0, 4000),
+    units.map((u) => ({
+      id: u.unitId,
+      text: `${u.doc.title}\n${u.doc.tags.join(" ")}\n${u.chunkText}`.slice(0, 4000),
     })),
     provider,
   );
   const byId = new Map(docVecs.map((d) => [d.id, d.vector]));
-  return docs
-    .map((doc) => {
-      const v = byId.get(doc.id);
+  return units
+    .map((unit) => {
+      const v = byId.get(unit.unitId);
       let score = v ? cosine(q.vector, v) : 0;
-      if (doc.governance.validity === "available_unvalidated") score *= 0.55;
-      return { doc, score };
+      if (unit.doc.governance.validity === "available_unvalidated") score *= 0.55;
+      return { unit, score };
     })
     .filter((x) => x.score > 0.22)
     .sort((a, b) => b.score - a.score);
 }
 
-/** Hybrid (default) or lexical retrieval — embeddings optional via EMBEDDING_PROVIDER. */
+function toRetrieved(unit: ChunkUnit, score: number): RetrievedChunk {
+  return {
+    doc: unit.doc,
+    score,
+    chunkIndex: unit.chunkIndex,
+    chunkText: unit.chunkText,
+  };
+}
+
+/** Passage used for LLM context / answer body. */
+export function chunkPassage(chunk: RetrievedChunk): string {
+  return (chunk.chunkText || chunk.doc.text || "").trim();
+}
+
+/** Normalize for echo / similarity checks. */
+export function normalizeForCompare(text: string): string {
+  return text
+    .replace(/[ي]/g, "ی")
+    .replace(/[ك]/g, "ک")
+    .replace(/[*_`#>-]/g, " ")
+    .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+    .replace(/[^\u0600-\u06FFa-zA-Z0-9\s]/g, " ")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * True when the model (or lexical body) essentially repeated the user question.
+ * Common failure: FAQ evidence contains the question line, so claim-gate lets an echo through.
+ */
+export function isEchoOfQuestion(answer: string, question: string): boolean {
+  const a = normalizeForCompare(answer);
+  const q = normalizeForCompare(question);
+  if (!a || !q || q.length < 8) return false;
+  if (a === q) return true;
+  // Strip common wrappers then compare
+  const stripped = a
+    .replace(/^(بر اساس دانش سازمانی منتشرشده|توجه این پاسخ از داده تاریخی[^\n]*)\s*/g, "")
+    .replace(/\s*منابع[\s\S]*$/g, "")
+    .trim();
+  if (stripped === q) return true;
+  if (stripped.startsWith(q) && stripped.length <= q.length + 24) return true;
+  // High overlap of short answers that mostly restate the question
+  if (a.length <= q.length * 1.35 && a.includes(q) && a.length < 220) return true;
+  return false;
+}
+
+/** Prefer answer lines after سؤال/question headings; never return the bare question. */
+export function extractAnswerBody(passage: string, question?: string): string {
+  const raw = (passage || "").trim();
+  if (!raw) return "";
+  const lines = raw
+    .split(/\n+/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const answerIdx = lines.findIndex((l) =>
+    /^(پاسخ|جواب|answer|response)\s*[:：]/i.test(l),
+  );
+  if (answerIdx >= 0) {
+    const fromLabel = lines
+      .slice(answerIdx)
+      .join("\n")
+      .replace(/^(پاسخ|جواب|answer|response)\s*[:：]\s*/i, "")
+      .trim();
+    if (fromLabel) return fromLabel;
+  }
+
+  // Drop leading "سؤال: ..." line(s)
+  let start = 0;
+  while (
+    start < lines.length &&
+    /^(سؤال|سوال|پرسش|question)\s*[:：]/i.test(lines[start])
+  ) {
+    start += 1;
+  }
+  if (start > 0 && start < lines.length) {
+    return lines.slice(start).join("\n").trim();
+  }
+
+  if (lines.length >= 2) {
+    const rest = lines.slice(1).join("\n").trim();
+    if (question && isEchoOfQuestion(rest, question) && !isEchoOfQuestion(raw, question)) {
+      return raw;
+    }
+    if (rest) return rest;
+  }
+
+  return raw;
+}
+
+/**
+ * Hybrid (default) or lexical retrieval over traditional chunks.
+ * Order: load ACL-filtered corpus → chunk → score → topK passages.
+ */
 export async function retrieve(
   query: string,
   topKOrOpts: number | RetrieveOptions = 3,
@@ -219,33 +369,48 @@ export async function retrieve(
 
   const topK = opts.topK ?? 3;
   const mode = getRagMode(opts.mode);
+  const aclOn = enforceUploadAclForRag();
   const docs = (
-    await loadKnowledge({ uploadVisibility: opts.uploadVisibility ?? null })
+    await loadKnowledge({
+      // When ACL test-bypass is on, still pass principal (ignored by loader).
+      uploadVisibility: opts.uploadVisibility ?? null,
+      locale: opts.locale || "fa",
+    })
   ).filter((d) => {
     if (!matchesApp(d.appIds, opts.appId)) return false;
-    if (!matchesCategories(d, opts.categoryIds)) return false;
+    // Skip category ACL while testing RAG answers without access rules.
+    if (aclOn && !matchesCategories(d, opts.categoryIds)) return false;
     if (opts.answersOnly !== false && !isRetrievableForAnswers(d)) return false;
     return true;
   });
 
-  const lexical = await retrieveLexicalRows(docs, query);
+  const units = expandDocsToChunkUnits(docs);
+  if (!units.length) return [];
+
+  const lexical = await retrieveLexicalRows(units, query);
   if (mode === "lexical") {
-    return lexical.filter((x) => x.score > 0.35).slice(0, topK);
+    return lexical
+      .filter((x) => x.score > 0.35)
+      .slice(0, topK)
+      .map((x) => toRetrieved(x.unit, x.score));
   }
 
-  const semantic = await retrieveSemanticRows(docs, query);
-  const pool = rrfMerge(lexical.slice(0, 24), semantic.slice(0, 24));
+  const semantic = await retrieveSemanticRows(units, query);
+  const pool = rrfMerge(lexical.slice(0, 48), semantic.slice(0, 48));
   const ranked = rerank(query, pool);
-  const lexScore = new Map(lexical.map((r) => [r.doc.id, r.score]));
+  const lexScore = new Map(lexical.map((r) => [r.unit.unitId, r.score]));
 
-  // Hybrid decides *order*; expose lexical score for abstention/confidence calibration
   return ranked
-    .filter((x) => (lexScore.get(x.doc.id) ?? 0) > 0.35 || x.score > 0.9)
+    .filter(
+      (x) => (lexScore.get(x.unit.unitId) ?? 0) > 0.35 || x.score > 0.9,
+    )
     .slice(0, topK)
-    .map((x) => ({
-      doc: x.doc,
-      score: lexScore.get(x.doc.id) ?? Math.min(x.score, 0.9),
-    }));
+    .map((x) =>
+      toRetrieved(
+        x.unit,
+        lexScore.get(x.unit.unitId) ?? Math.min(x.score, 0.9),
+      ),
+    );
 }
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -284,7 +449,6 @@ export function buildAnswer(
   const historicalOnly = chunks[0].doc.governance.validity === "available_unvalidated";
   const rawConfidence = Math.max(0, Math.min(1, best / 2.2));
 
-  // Weak hits (off-topic / wrong-app bleed via "*") → abstain
   if (rawConfidence < ABSTAIN_RAW_CONFIDENCE) {
     return {
       content: ABSTAIN_CONTENT,
@@ -298,6 +462,29 @@ export function buildAnswer(
   const citations = chunks.map(toCitation);
   const confidence = Math.min(historicalOnly ? 0.4 : 1, rawConfidence);
   const handoffSuggested = historicalOnly || confidence < ABSTAIN_RAW_CONFIDENCE;
+  const passage = chunkPassage(chunks[0]);
+  let body = extractAnswerBody(passage, query);
+
+  // Never ship the question back as the answer
+  if (!body || isEchoOfQuestion(body, query)) {
+    // Try other chunks for a real answer body
+    for (const c of chunks.slice(1)) {
+      const alt = extractAnswerBody(chunkPassage(c), query);
+      if (alt && !isEchoOfQuestion(alt, query)) {
+        body = alt;
+        break;
+      }
+    }
+  }
+  if (!body || isEchoOfQuestion(body, query)) {
+    return {
+      content: ABSTAIN_CONTENT,
+      confidence: 0,
+      handoffSuggested: true,
+      citations: [],
+      abstained: true,
+    };
+  }
 
   const lines: string[] = [];
   if (historicalOnly) {
@@ -308,7 +495,7 @@ export function buildAnswer(
   }
   lines.push("بر اساس دانش سازمانی منتشرشده:");
   lines.push("");
-  lines.push(chunks[0].doc.text.split("\n").slice(1).join("\n").trim() || chunks[0].doc.text);
+  lines.push(body);
   lines.push("");
   lines.push("منابع:");
   for (const c of citations) {
@@ -332,7 +519,6 @@ export function buildAnswer(
     );
   }
 
-  void query;
   return {
     content: lines.join("\n"),
     confidence,

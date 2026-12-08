@@ -8,6 +8,7 @@ export type KnowledgeLookupArgs = {
   categoryIds?: string[];
   topK?: number;
   uploadVisibility?: UploadVisibilityPrincipal | null;
+  locale?: string;
 };
 
 export type KnowledgeLookupResult = {
@@ -36,6 +37,7 @@ export async function knowledgeLookup(
     categoryIds: args.categoryIds,
     answersOnly: true,
     uploadVisibility: args.uploadVisibility ?? null,
+    locale: args.locale || "fa",
   });
 
   return {

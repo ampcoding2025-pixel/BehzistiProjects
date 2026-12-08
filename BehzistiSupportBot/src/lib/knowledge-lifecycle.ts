@@ -121,7 +121,8 @@ export function matchesCategories(
 
 export function toCitation(chunk: RetrievedChunk): AnswerCitation {
   const g = chunk.doc.governance;
-  const excerpt = chunk.doc.text.replace(/\s+/g, " ").trim().slice(0, 180);
+  const passage = (chunk.chunkText || chunk.doc.text || "").replace(/\s+/g, " ").trim();
+  const excerpt = passage.slice(0, 180);
   return {
     id: chunk.doc.id,
     title: chunk.doc.title,

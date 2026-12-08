@@ -118,7 +118,17 @@ export async function loadUploadedDocs(): Promise<KnowledgeDoc[]> {
 }
 
 /**
+ * When false, RAG includes every upload (ignore share/owner principal).
+ * Temporary test switch — set `RAG_ENFORCE_UPLOAD_ACL=true` to restore ACL.
+ */
+export function enforceUploadAclForRag(): boolean {
+  const raw = (process.env.RAG_ENFORCE_UPLOAD_ACL || "false").trim().toLowerCase();
+  return raw === "true" || raw === "1" || raw === "yes";
+}
+
+/**
  * RAG-safe upload corpus:
+ * - RAG_ENFORCE_UPLOAD_ACL=false → every upload (test mode)
  * - seeAllUploads → every upload
  * - principal → owner / share / hierarchy ACL (same as file list API)
  * - no principal → empty (anonymous chat never sees private uploads)
@@ -126,6 +136,9 @@ export async function loadUploadedDocs(): Promise<KnowledgeDoc[]> {
 export async function loadUploadedDocsForRag(
   principal?: UploadVisibilityPrincipal | null,
 ): Promise<KnowledgeDoc[]> {
+  if (!enforceUploadAclForRag()) {
+    return loadUploadedDocs();
+  }
   if (!principal?.userKey && !principal?.seeAllUploads) {
     return [];
   }

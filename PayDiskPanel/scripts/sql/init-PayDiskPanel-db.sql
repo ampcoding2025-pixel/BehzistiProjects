@@ -160,15 +160,53 @@ IF OBJECT_ID(N'dbo.CenterSnapshot', N'U') IS NULL
 BEGIN
   CREATE TABLE dbo.CenterSnapshot (
     Id bigint IDENTITY(1,1) NOT NULL CONSTRAINT PK_CenterSnapshot PRIMARY KEY,
+    Version int NOT NULL CONSTRAINT DF_CenterSnapshot_Version DEFAULT (1),
     TakenAt datetime2 NOT NULL CONSTRAINT DF_CenterSnapshot_TakenAt DEFAULT (SYSUTCDATETIME()),
     SourceHost nvarchar(100) NOT NULL,
     SourceDatabase nvarchar(100) NOT NULL,
     SourceTarget nvarchar(30) NULL,
     TakenBy nvarchar(100) NULL,
-    RowCount int NOT NULL,
+    [RowCount] int NOT NULL,
     Note nvarchar(400) NULL
   );
   CREATE INDEX IX_CenterSnapshot_TakenAt ON dbo.CenterSnapshot (TakenAt DESC);
+  CREATE UNIQUE INDEX UX_CenterSnapshot_Version ON dbo.CenterSnapshot (Version);
+END
+GO
+
+/* v4 — version numbers on existing center snapshots */
+IF OBJECT_ID(N'dbo.CenterSnapshot', N'U') IS NOT NULL
+  AND COL_LENGTH(N'dbo.CenterSnapshot', N'Version') IS NULL
+BEGIN
+  ALTER TABLE dbo.CenterSnapshot ADD Version int NULL;
+END
+GO
+
+IF OBJECT_ID(N'dbo.CenterSnapshot', N'U') IS NOT NULL
+  AND COL_LENGTH(N'dbo.CenterSnapshot', N'Version') IS NOT NULL
+BEGIN
+  ;WITH numbered AS (
+    SELECT Id, ROW_NUMBER() OVER (ORDER BY TakenAt ASC, Id ASC) AS V
+    FROM dbo.CenterSnapshot
+  )
+  UPDATE s SET Version = n.V
+  FROM dbo.CenterSnapshot AS s
+  INNER JOIN numbered AS n ON n.Id = s.Id
+  WHERE s.Version IS NULL;
+
+  IF EXISTS (
+    SELECT 1 FROM sys.columns
+    WHERE object_id = OBJECT_ID(N'dbo.CenterSnapshot')
+      AND name = N'Version' AND is_nullable = 1
+  )
+    ALTER TABLE dbo.CenterSnapshot ALTER COLUMN Version int NOT NULL;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM sys.indexes
+    WHERE name = N'UX_CenterSnapshot_Version'
+      AND object_id = OBJECT_ID(N'dbo.CenterSnapshot')
+  )
+    CREATE UNIQUE INDEX UX_CenterSnapshot_Version ON dbo.CenterSnapshot (Version);
 END
 GO
 
@@ -186,7 +224,7 @@ END
 GO
 
 MERGE dbo.AppSchemaVersion AS t
-USING (SELECT 1 AS Id, 3 AS Version, N'v3: center snapshots + login audit' AS Note) AS s
+USING (SELECT 1 AS Id, 4 AS Version, N'v4: center snapshot version control' AS Note) AS s
   ON t.Id = s.Id
 WHEN MATCHED THEN
   UPDATE SET Version = s.Version, AppliedAt = SYSUTCDATETIME(), Note = s.Note

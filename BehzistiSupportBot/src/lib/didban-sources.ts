@@ -7,12 +7,10 @@ import { defaultGovernance } from "./knowledge-lifecycle";
 
 const RUNTIME_DIR = path.join(process.cwd(), "data", "runtime");
 const CONNECTIONS_FILE = path.join(RUNTIME_DIR, "database-connections.json");
+/** Offline Didban seed — not under legacy `data/knowledge/faq/`. */
 const LOCAL_SEED_FILE = path.join(
-  process.cwd(),
-  "data",
-  "knowledge",
-  "faq",
-  "didban-frequent-faq.json",
+  RUNTIME_DIR,
+  "didban-frequent-faq-seed.json",
 );
 const PAGE_SIZE = 100;
 const MAX_PAGES = 10_000;

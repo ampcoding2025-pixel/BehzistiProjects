@@ -209,10 +209,13 @@ export type Messages = {
     chooseScenarioDesc: string;
     suggested: string;
     knowledgeGaps: string;
+    icfFaq: string;
     noSuggestedTitle: string;
     noSuggestedDesc: string;
     noGapsTitle: string;
     noGapsDesc: string;
+    noIcfTitle: string;
+    noIcfDesc: string;
     loadingSuggestions: string;
     welcome: string;
     agentName: string;
@@ -220,6 +223,8 @@ export type Messages = {
     send: string;
     resetChat: string;
     typing: string;
+    searching: string;
+    thinking: string;
     details: string;
     collapseDetails: string;
     noResponseTitle: string;
@@ -231,6 +236,15 @@ export type Messages = {
     howItWorks: string;
     totalDuration: string;
     openFullTrace: string;
+    expectedAnswer: string;
+    modelAnswer: string;
+    qualityGap: string;
+    overlapScore: string;
+    missingTerms: string;
+    gapStrong: string;
+    gapPartial: string;
+    gapWeak: string;
+    askIcfHint: string;
   };
   profile: {
     name: string;
@@ -285,6 +299,16 @@ export type Messages = {
     defaultSkills: string;
     setupRequired: string;
     enableSkill: string;
+    deleteSkill: string;
+    saveSkill: string;
+    cancel: string;
+    loading: string;
+    emptyCustom: string;
+    createModalTitle: string;
+    titleLabel: string;
+    descLabel: string;
+    triggersLabel: string;
+    replyLabel: string;
     welcomeTitle: string;
     welcomeDesc: string;
     collectTitle: string;
@@ -295,6 +319,8 @@ export type Messages = {
     transferDesc: string;
     recommendTitle: string;
     recommendDesc: string;
+    workflowTitle: string;
+    workflowDesc: string;
   };
   settingsPage: {
     title: string;
@@ -518,7 +544,7 @@ export const messages: Record<Locale, Messages> = {
       websiteSoon: "Coming soon — public or internal docs page",
       circularHint: "data/knowledge/circulars/*.json",
       lawHint: "data/knowledge/laws/*.json",
-      faqHint: "data/knowledge/faq/*.json",
+      faqHint: "FAQ/*.json",
       refreshSources: "Refresh sources",
       refreshHint: "Reload folder after adding JSON files",
       close: "Close",
@@ -586,13 +612,17 @@ export const messages: Record<Locale, Messages> = {
       chooseScenarioDesc:
         "Start with a suggested question, view and improve knowledge gaps, or write your own message.",
       suggested: "Suggested",
-      knowledgeGaps: "Knowledge gaps",
+      knowledgeGaps: "Quality gaps",
+      icfFaq: "FAQ",
       noSuggestedTitle: "No suggested questions",
       noSuggestedDesc:
         "We couldn't suggest questions based on your assistant's knowledge. Write your own message to test it.",
-      noGapsTitle: "No knowledge gaps yet",
+      noGapsTitle: "No quality gaps yet",
       noGapsDesc:
-        "When the assistant can't answer confidently, gaps will show up here so you can improve your sources.",
+        "Ask a FAQ from FAQ/ (or uploads). After each answer we compare the expected answer with what the model said.",
+      noIcfTitle: "No FAQ found (FAQ/ or uploads)",
+      noIcfDesc:
+        "Publish PDF/Excel/text uploads in Knowledge (with extracted text), then refresh Playground.",
       loadingSuggestions: "Loading suggestions…",
       welcome:
         "Good evening! Welcome to our preview chat—we're glad you're here. How can I help you today?",
@@ -600,7 +630,9 @@ export const messages: Record<Locale, Messages> = {
       writeMessage: "Write a message…",
       send: "Send message",
       resetChat: "Reset chat",
-      typing: "Behzisti Smart Assistant is typing…",
+      typing: "Typing…",
+      searching: "Searching knowledge…",
+      thinking: "Thinking…",
       details: "Details",
       collapseDetails: "Collapse details panel",
       noResponseTitle: "No response to analyze yet",
@@ -612,6 +644,16 @@ export const messages: Record<Locale, Messages> = {
       howItWorks: "How it worked",
       totalDuration: "Total",
       openFullTrace: "Open full How it works",
+      expectedAnswer: "Expected answer",
+      modelAnswer: "Model answer",
+      qualityGap: "Quality gap",
+      overlapScore: "Overlap",
+      missingTerms: "Missing expected terms",
+      gapStrong: "Strong match",
+      gapPartial: "Partial match",
+      gapWeak: "Weak match",
+      askIcfHint:
+        "Click a FAQ from FAQ/*.json (or mined uploads) to ask the chat and assess answer quality.",
     },
     profile: {
       name: "Name",
@@ -667,6 +709,16 @@ export const messages: Record<Locale, Messages> = {
       defaultSkills: "Default skills",
       setupRequired: "Setup required",
       enableSkill: "Enable skill",
+      deleteSkill: "Remove skill",
+      saveSkill: "Save",
+      cancel: "Cancel",
+      loading: "Loading skills…",
+      emptyCustom: "No custom skills yet.",
+      createModalTitle: "New custom skill",
+      titleLabel: "Title",
+      descLabel: "Description",
+      triggersLabel: "Trigger keywords (comma-separated)",
+      replyLabel: "Reply when triggered",
       welcomeTitle: "Send welcome message",
       welcomeDesc: "Send a predefined or context-based welcome message when a chat starts.",
       collectTitle: "Collect client details",
@@ -675,8 +727,11 @@ export const messages: Record<Locale, Messages> = {
       ticketsDesc: "Read, create, and update tickets when a chat needs follow-up.",
       transferTitle: "Transfer to human",
       transferDesc: "Transfer chats to a teammate on request or if the assistant can't help.",
-      recommendTitle: "Recommend products",
-      recommendDesc: "Suggest products from your catalog based on client needs.",
+      recommendTitle: "Suggest services",
+      recommendDesc: "Suggest related services based on client needs.",
+      workflowTitle: "Workflow & process chart",
+      workflowDesc:
+        "Show workflow charts and Start forms for process questions (e.g. ICF commissions).",
     },
     settingsPage: {
       title: "Settings",
@@ -903,7 +958,7 @@ export const messages: Record<Locale, Messages> = {
       websiteSoon: "به‌زودی — صفحه مستندات عمومی یا داخلی",
       circularHint: "data/knowledge/circulars/*.json",
       lawHint: "data/knowledge/laws/*.json",
-      faqHint: "data/knowledge/faq/*.json",
+      faqHint: "FAQ/*.json",
       refreshSources: "بازخوانی منابع",
       refreshHint: "پس از افزودن فایل JSON پوشه را دوباره بارگذاری کنید",
       close: "بستن",
@@ -971,13 +1026,17 @@ export const messages: Record<Locale, Messages> = {
       chooseScenarioDesc:
         "با یک سؤال پیشنهادی شروع کنید، شکاف‌های دانش را ببینید، یا پیام خودتان را بنویسید.",
       suggested: "پیشنهادی",
-      knowledgeGaps: "شکاف‌های دانش",
+      knowledgeGaps: "شکاف کیفیت",
+      icfFaq: "پرسش‌متداول",
       noSuggestedTitle: "سؤال پیشنهادی نیست",
       noSuggestedDesc:
         "بر اساس دانش فعلی دستیار، سؤالی پیشنهاد نشد. برای آزمایش، پیام خودتان را بنویسید.",
-      noGapsTitle: "هنوز شکاف دانشی ثبت نشده",
+      noGapsTitle: "هنوز شکاف کیفیتی ثبت نشده",
       noGapsDesc:
-        "وقتی دستیار با اطمینان پاسخ ندهد، شکاف‌ها اینجا نمایش داده می‌شوند تا منابع را بهبود دهید.",
+        "یک پرسش از پوشه FAQ (یا فایل‌های بارگذاری‌شده) بپرسید. بعد از پاسخ، پاسخ موردانتظار با پاسخ مدل مقایسه می‌شود.",
+      noIcfTitle: "پرسش‌متداولی یافت نشد (پوشه FAQ یا فایل‌ها)",
+      noIcfDesc:
+        "فایل‌های PDF/Excel/متن را در دانش منتشر کنید (با متن استخراج‌شده)، سپس پیش‌نمایش را تازه‌سازی کنید.",
       loadingSuggestions: "در حال بارگذاری پیشنهادها…",
       welcome:
         "عصر بخیر! خوش آمدید به چت پیش‌نمایش ما، خیلی خوشحالیم که اینجا هستید. چطور می‌توانم امروز به شما کمک کنم؟",
@@ -985,7 +1044,9 @@ export const messages: Record<Locale, Messages> = {
       writeMessage: "پیام بنویسید…",
       send: "ارسال پیام",
       resetChat: "بازنشانی گفتگو",
-      typing: "دستیار هوشمند بهزیستی در حال نوشتن است…",
+      typing: "در حال نوشتن…",
+      searching: "در حال جستجو در دانش…",
+      thinking: "در حال فکر کردن…",
       details: "جزئیات",
       collapseDetails: "بستن پنل جزئیات",
       noResponseTitle: "هنوز پاسخی برای تحلیل نیست",
@@ -998,6 +1059,16 @@ export const messages: Record<Locale, Messages> = {
       howItWorks: "چگونه کار کرد",
       totalDuration: "مجموع",
       openFullTrace: "مشاهده کامل «چگونه کار می‌کند»",
+      expectedAnswer: "پاسخ مورد انتظار",
+      modelAnswer: "پاسخ مدل",
+      qualityGap: "شکاف کیفیت",
+      overlapScore: "هم‌پوشانی",
+      missingTerms: "عبارات مورد انتظارِ غایب",
+      gapStrong: "تطبیق قوی",
+      gapPartial: "تطبیق ناقص",
+      gapWeak: "تطبیق ضعیف",
+      askIcfHint:
+        "یک پرسش از FAQ/*.json (یا فایل‌های بارگذاری‌شده) را بزنید تا در چت پرسیده شود و کیفیت پاسخ سنجیده شود.",
     },
     profile: {
       name: "نام",
@@ -1053,6 +1124,16 @@ export const messages: Record<Locale, Messages> = {
       defaultSkills: "مهارت‌های پیش‌فرض",
       setupRequired: "نیاز به راه‌اندازی",
       enableSkill: "فعال‌سازی مهارت",
+      deleteSkill: "حذف مهارت",
+      saveSkill: "ذخیره",
+      cancel: "انصراف",
+      loading: "در حال بارگذاری مهارت‌ها…",
+      emptyCustom: "هنوز مهارت سفارشی ندارید.",
+      createModalTitle: "مهارت سفارشی جدید",
+      titleLabel: "عنوان",
+      descLabel: "توضیح",
+      triggersLabel: "کلیدواژه‌های فعال‌سازی (با ویرگول)",
+      replyLabel: "پاسخ هنگام فعال شدن",
       welcomeTitle: "ارسال پیام خوش‌آمدگویی",
       welcomeDesc: "در شروع گفتگو یک پیام خوش‌آمدگویی از پیش‌تعریف‌شده یا بر اساس زمینه ارسال کند.",
       collectTitle: "جمع‌آوری اطلاعات مراجعین",
@@ -1063,6 +1144,9 @@ export const messages: Record<Locale, Messages> = {
       transferDesc: "درخواست مراجعین یا ناتوانی دستیار در پاسخ، گفتگو را به کارشناس منتقل کند.",
       recommendTitle: "پیشنهاد خدمات",
       recommendDesc: "بر اساس نیاز مراجعین، خدمات یا موارد مرتبط را پیشنهاد دهد.",
+      workflowTitle: "گردش‌کار و نمودار فرآیند",
+      workflowDesc:
+        "در پرسش‌های مربوط به فرآیند (مثل کمیسیون ICF) نمودار گردش‌کار و فرم شروع را نمایش دهد.",
     },
     settingsPage: {
       title: "تنظیمات",

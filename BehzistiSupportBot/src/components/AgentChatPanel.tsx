@@ -9,13 +9,31 @@ import {
   type ReactNode,
 } from "react";
 import { useLocale } from "@/lib/i18n/locale";
+import type { WorkflowChart as WorkflowChartData } from "@/lib/workflows";
+import type { RequestProgress } from "@/lib/didban/cookie-workflow";
+import { WorkflowChart } from "@/components/WorkflowChart";
+import { RequestProgressChart } from "@/components/RequestProgressChart";
+import {
+  CollectVisitorForm,
+  type VisitorInfo,
+} from "@/components/CollectVisitorForm";
 import "@/app/knowledge/launch-guide.css";
 import "@/app/knowledge/profile.css";
+import "@/components/workflow-chart.css";
 
 export type AgentChatMessage = {
   id: string;
   role: "user" | "assistant";
   content: string;
+  workflow?: WorkflowChartData | null;
+  requestProgress?: RequestProgress | null;
+};
+
+export type CollectFormConfig = {
+  enabled: boolean;
+  completed: boolean;
+  visitor?: Partial<VisitorInfo>;
+  onSubmit: (info: VisitorInfo) => void;
 };
 
 type SpeechRecognitionLike = {
@@ -63,6 +81,8 @@ type Props = {
   variant?: "overlay" | "panel";
   showMic?: boolean;
   showHeader?: boolean;
+  /** Inline visitor form (collect skill) — not separate chat turns */
+  collectForm?: CollectFormConfig | null;
 };
 
 export function AgentChatPanel({
@@ -88,6 +108,7 @@ export function AgentChatPanel({
   variant = "panel",
   showMic = true,
   showHeader = true,
+  collectForm = null,
 }: Props) {
   const { locale, dir: localeDir, t } = useLocale();
   const dir = dirProp ?? localeDir;
@@ -102,6 +123,10 @@ export function AgentChatPanel({
     sendLabelProp ?? t.launchGuide.sendMessage ?? (fa ? "ارسال پیام" : "Send message");
   const typingLabel =
     typingLabelProp ?? t.playground.typing ?? (fa ? "در حال نوشتن…" : "Typing…");
+  const searchingLabel =
+    t.playground.searching ?? (fa ? "در حال جستجو در دانش…" : "Searching knowledge…");
+  const thinkingLabel =
+    t.playground.thinking ?? (fa ? "در حال فکر کردن…" : "Thinking…");
   const readLabel = readLabelProp ?? (fa ? "خوانده شد" : "Read");
   const micLabel = micLabelProp ?? (fa ? "ورودی صوتی" : "Voice input");
   const micStopLabel = micStopLabelProp ?? (fa ? "توقف ضبط" : "Stop recording");
@@ -110,11 +135,28 @@ export function AgentChatPanel({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const [listening, setListening] = useState(false);
+  const [statusPhase, setStatusPhase] = useState<
+    "searching" | "thinking" | "typing"
+  >("searching");
 
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, busy]);
+  }, [messages, busy, statusPhase]);
+
+  useEffect(() => {
+    if (!busy) {
+      setStatusPhase("searching");
+      return;
+    }
+    setStatusPhase("searching");
+    const t1 = window.setTimeout(() => setStatusPhase("thinking"), 900);
+    const t2 = window.setTimeout(() => setStatusPhase("typing"), 2200);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [busy]);
 
   useEffect(() => {
     return () => {
@@ -274,9 +316,19 @@ export function AgentChatPanel({
                             role="gridcell"
                             className="lg-widget__bubble"
                             tabIndex={0}
-                            dir="auto"
+                            dir={dir}
+                            lang={locale}
                           >
                             {m.content}
+                            {m.requestProgress ? (
+                              <RequestProgressChart
+                                progress={m.requestProgress}
+                                dir={dir}
+                              />
+                            ) : null}
+                            {m.workflow ? (
+                              <WorkflowChart workflow={m.workflow} dir={dir} />
+                            ) : null}
                           </div>
                         </div>
                       </div>
@@ -298,20 +350,58 @@ export function AgentChatPanel({
                             role="gridcell"
                             className="lg-widget__bubble lg-widget__bubble--visitor"
                             tabIndex={0}
-                            dir="auto"
+                            dir={dir}
+                            lang={locale}
                           >
                             {m.content}
                           </div>
-                          <div className="lg-widget__read">{readLabel}</div>
+                          <div
+                            className="lg-widget__read"
+                            dir={dir}
+                            lang={locale}
+                          >
+                            {readLabel}
+                          </div>
                         </div>
                       </div>
                     </div>
                   </div>
                 ),
               )}
-              {busy && typingLabel ? (
-                <div className="lg-widget__typing" aria-live="polite">
-                  {typingLabel}
+              {busy ? (
+                <div
+                  data-testid="message-group-status"
+                  className="lg-widget__message-group lg-widget__status-group"
+                  aria-live="polite"
+                >
+                  <div className="lg-widget__msg-avatar-col">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      alt={title}
+                      draggable={false}
+                      className="lg-widget__msg-avatar"
+                      src={logoSrc}
+                    />
+                  </div>
+                  <div className="lg-widget__msg-col">
+                    <div
+                      className={`lg-widget__status lg-widget__status--${statusPhase}`}
+                      data-testid="assistant-status"
+                    >
+                      <span className="lg-widget__status-label">
+                        {statusPhase === "searching"
+                          ? searchingLabel
+                          : statusPhase === "thinking"
+                            ? thinkingLabel
+                            : typingLabel}
+                      </span>
+                      <span className="lg-widget__status-dots" aria-hidden="true">
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                    </div>
+                  </div>
                 </div>
               ) : null}
             </div>
@@ -343,6 +433,15 @@ export function AgentChatPanel({
             <p className="lg-widget__error" role="alert">
               {error}
             </p>
+          ) : null}
+
+          {collectForm?.enabled ? (
+            <CollectVisitorForm
+              dir={dir}
+              completed={collectForm.completed}
+              initial={collectForm.visitor}
+              onSubmit={collectForm.onSubmit}
+            />
           ) : null}
 
           <div className="lg-widget__composer-wrap">

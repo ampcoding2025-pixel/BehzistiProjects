@@ -45,6 +45,8 @@ function toPanelMessages(messages: WidgetMessage[]): AgentChatMessage[] {
       id: m.id,
       role: m.role === "user" ? "user" : "assistant",
       content: m.content,
+      workflow: m.workflow,
+      requestProgress: m.requestProgress,
     }));
 }
 
@@ -71,7 +73,7 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
   const resolvedSubtitle =
     subtitle ||
     (fa ? "سازمان بهزیستی کشور" : "State Welfare Organization");
-  const welcome =
+  const fallbackWelcome =
     fa
       ? "سلام! من دستیار دانش سازمانی هستم. سؤال خود را بپرسید یا یکی از پرسش‌های متداول زیر را انتخاب کنید."
       : "Hello! I’m the organizational knowledge assistant. Ask a question or pick a FAQ below.";
@@ -96,17 +98,62 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
   const [handoffSuggested, setHandoffSuggested] = useState(false);
   const [faqs, setFaqs] = useState<FaqItem[]>(FALLBACK_FAQS);
   const [error, setError] = useState<string | null>(null);
+  const [transferEnabled, setTransferEnabled] = useState(true);
+  const [collectEnabled, setCollectEnabled] = useState(false);
+  const [visitor, setVisitor] = useState<{ name: string; contact: string } | null>(
+    null,
+  );
 
   useEffect(() => {
-    setMessages([
-      {
-        id: "welcome",
-        role: "assistant",
-        content: welcome,
-        createdAt: "0",
-      },
-    ]);
-  }, [welcome]);
+    let cancelled = false;
+    (async () => {
+      const seed: WidgetMessage[] = [];
+      try {
+        const base = apiBaseUrl.replace(/\/$/, "");
+        const res = await fetch(`${base}/api/skills?active=1&locale=${fa ? "fa" : "en"}`, {
+          cache: "no-store",
+          headers,
+        });
+        const data = (await res.json()) as {
+          enabledKeys?: string[];
+          skills?: Array<{
+            key: string;
+            config?: {
+              messageFa?: string;
+              messageEn?: string;
+            };
+          }>;
+        };
+        const enabled = new Set(data.enabledKeys || []);
+        setTransferEnabled(enabled.has("transfer"));
+        setCollectEnabled(enabled.has("collect"));
+        if (enabled.has("welcome")) {
+          const welcomeSkill = data.skills?.find((s) => s.key === "welcome");
+          seed.push({
+            id: "welcome",
+            role: "assistant",
+            content:
+              (fa
+                ? welcomeSkill?.config?.messageFa
+                : welcomeSkill?.config?.messageEn) || fallbackWelcome,
+            createdAt: "0",
+          });
+        }
+      } catch {
+        seed.push({
+          id: "welcome",
+          role: "assistant",
+          content: fallbackWelcome,
+          createdAt: "0",
+        });
+      }
+      if (!cancelled) setMessages(seed);
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- headers identity may change each render
+  }, [apiBaseUrl, fa, fallbackWelcome]);
 
   const showFaqPanel = showFaqs && status === "bot" && messages.length <= 3 && !busy;
 
@@ -161,7 +208,8 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
       const data = await client.sendMessage({
         sessionId,
         message: trimmed,
-        userLabel,
+        userLabel: visitor?.name || userLabel,
+        visitor: visitor || undefined,
       });
       setSessionId(data.sessionId);
       setStatus(data.status);
@@ -212,9 +260,8 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
     ["--bzw-primary-soft" as string]: `${primaryColor}40`,
   };
 
-  const quickChips = showFaqPanel
-    ? faqs.slice(0, 8).map((f) => f.question)
-    : undefined;
+  // FAQ chips with source tags are rendered in footer; avoid duplicate quickReplies
+  const quickChips = undefined;
 
   return (
     <div className={`bzw-root ${className ?? ""}`} style={styleVars} data-app-id={appId}>
@@ -245,26 +292,62 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
             busy={busy}
             error={error}
             quickReplies={quickChips}
+            collectForm={
+              collectEnabled
+                ? {
+                    enabled: true,
+                    completed: Boolean(visitor),
+                    visitor: visitor || undefined,
+                    onSubmit: (info) => setVisitor(info),
+                  }
+                : null
+            }
             footer={
-              sessionId &&
-              (handoffSuggested || status === "bot") &&
-              status !== "with_agent" ? (
-                <div className="bzw-handoff bzw-handoff--in-panel">
-                  <span>
-                    {fa
-                      ? "پاسخ موردنظرتان را دریافت نکردید؟"
-                      : "Didn’t get the answer you needed?"}
-                  </span>
-                  <button
-                    type="button"
-                    className="bzw-btn ghost"
-                    disabled={busy}
-                    onClick={() => void requestHandoff()}
-                  >
-                    {fa ? "گفتگو با پشتیبانی" : "Talk to support"}
-                  </button>
-                </div>
-              ) : null
+              <>
+                {showFaqPanel ? (
+                  <ul className="bzw-faq-tags" aria-label={fa ? "منابع FAQ" : "FAQ sources"}>
+                    {faqs.slice(0, 8).map((f) => (
+                      <li key={f.id}>
+                        <button
+                          type="button"
+                          className="bzw-faq-tag"
+                          disabled={busy}
+                          onClick={() => void send(f.question)}
+                        >
+                          {f.sourceLabel ? (
+                            <span
+                              className={`bzw-faq-tag__src bzw-faq-tag__src--${f.sourceTag || "faq"}`}
+                            >
+                              {f.sourceLabel}
+                            </span>
+                          ) : null}
+                          <span>{f.title || f.question}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {transferEnabled &&
+                sessionId &&
+                (handoffSuggested || status === "bot") &&
+                status !== "with_agent" ? (
+                  <div className="bzw-handoff bzw-handoff--in-panel">
+                    <span>
+                      {fa
+                        ? "پاسخ موردنظرتان را دریافت نکردید؟"
+                        : "Didn’t get the answer you needed?"}
+                    </span>
+                    <button
+                      type="button"
+                      className="bzw-btn ghost"
+                      disabled={busy}
+                      onClick={() => void requestHandoff()}
+                    >
+                      {fa ? "گفتگو با پشتیبانی" : "Talk to support"}
+                    </button>
+                  </div>
+                ) : null}
+              </>
             }
           />
         </section>

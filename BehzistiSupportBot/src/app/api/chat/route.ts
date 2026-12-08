@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { invalidateKnowledgeCache } from "@/lib/knowledge";
-import { buildAnswer, retrieve, wantsHuman } from "@/lib/rag";
+import {
+  buildAnswer,
+  isEchoOfQuestion,
+  retrieve,
+  wantsHuman,
+} from "@/lib/rag";
 import { generateWithOllama, getOllamaConfig } from "@/lib/ollama";
 import {
   generateWithOpenAiCompatible,
@@ -17,6 +22,7 @@ import {
   appendMessage,
   createSession,
   getSession,
+  patchSession,
   setSessionStatus,
 } from "@/lib/store";
 import type { ChatApiResponse } from "@/lib/types";
@@ -31,9 +37,42 @@ import {
 import { resolveCategoryIds } from "@/lib/category-acl";
 import { applyClaimGate, verifyClaimsAgainstEvidence } from "@/lib/claim-verify";
 import { executeTool } from "@/lib/tools/gateway";
+import { enforceUploadAclForRag } from "@/lib/knowledge-uploads";
 import { resolveUploadVisibility } from "@/lib/upload-visibility";
+import { LOCALE_STORAGE_KEY } from "@/lib/i18n/messages";
+import { matchWorkflow } from "@/lib/workflows";
+import {
+  applyCustomSkills,
+  applyRecommendSkill,
+  applyTicketsSkill,
+  loadChatSkills,
+} from "@/lib/skills/runtime";
+import {
+  detectRequestStatusIntent,
+  extractCookieId,
+} from "@/lib/intent/request-status";
+import {
+  fetchDidbanCookieWorkflow,
+  formatRequestProgressAnswer,
+} from "@/lib/didban/cookie-workflow";
 
 export const runtime = "nodejs";
+
+function resolveRequestLocale(
+  req: Request,
+  bodyLocale?: string,
+): "fa" | "en" {
+  const fromBody = (bodyLocale || "").trim().toLowerCase();
+  if (fromBody === "en" || fromBody === "fa") return fromBody;
+  const cookie = req.headers.get("cookie") || "";
+  const m = cookie.match(
+    new RegExp(
+      `(?:^|;\\s*)${LOCALE_STORAGE_KEY.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}=(fa|en)`,
+    ),
+  );
+  if (m?.[1] === "en" || m?.[1] === "fa") return m[1];
+  return "fa";
+}
 
 export async function OPTIONS(req: Request) {
   return corsPreflight(req);
@@ -49,6 +88,9 @@ export async function POST(req: Request) {
       message?: string;
       userLabel?: string;
       appId?: string;
+      locale?: string;
+      /** From inline collect form (not chat turns) */
+      visitor?: { name?: string; contact?: string };
     };
 
     const appId =
@@ -126,8 +168,15 @@ export async function POST(req: Request) {
       );
     }
 
+    const chatSkills = await loadChatSkills();
+    const transferEnabled = !!chatSkills.enabled.transfer;
+    const workflowEnabled = !!chatSkills.enabled.workflow;
+    const collectEnabled = !!chatSkills.enabled.collect;
+    const ticketsEnabled = !!chatSkills.enabled.tickets;
+    const recommendEnabled = !!chatSkills.enabled.recommend;
+
     trace.beginStep();
-    if (wantsHuman(text)) {
+    if (transferEnabled && wantsHuman(text)) {
       if (!session) {
         session = await createSession(body.userLabel, appId);
       }
@@ -145,6 +194,7 @@ export async function POST(req: Request) {
         labelFa: "تشخیص درخواست کارشناس",
         status: "ok",
         detail: "Explicit live-agent request detected — queued",
+        meta: { skill: "transfer" },
       });
       const response: ChatApiResponse & { trace: unknown } = {
         sessionId: session.id,
@@ -172,7 +222,10 @@ export async function POST(req: Request) {
       label: "Human handoff intent",
       labelFa: "تشخیص درخواست کارشناس",
       status: "ok",
-      detail: "No explicit live-agent request",
+      detail: transferEnabled
+        ? "No explicit live-agent request"
+        : "Transfer skill disabled — handoff skipped",
+      meta: { transferEnabled },
     });
 
     const selectedProvider = await getAiProvider();
@@ -255,6 +308,7 @@ export async function POST(req: Request) {
       session = await createSession(body.userLabel, appId);
     }
     await appendMessage(session.id, { role: "user", content: text });
+    session = (await getSession(session.id)) || session;
 
     const scopeAppId = session.appId || appId;
     const authSession = await getOptionalAuth(req);
@@ -263,6 +317,181 @@ export async function POST(req: Request) {
       appId: scopeAppId,
     });
     const uploadVisibility = await resolveUploadVisibility(authSession);
+    const locale = resolveRequestLocale(req, body.locale);
+
+    // Collect skill: visitor comes from inline form (never eats the user's question)
+    if (collectEnabled && body.visitor?.name) {
+      const name = String(body.visitor.name).trim();
+      const contact = String(body.visitor.contact || "").trim();
+      if (name.length >= 2) {
+        await patchSession(session.id, {
+          userLabel: name,
+          skillState: {
+            ...(session.skillState || {}),
+            collectStep: "done",
+            visitorName: name,
+            visitorContact: contact || undefined,
+          },
+        });
+        session = (await getSession(session.id)) || session;
+        trace.beginStep();
+        trace.addStep({
+          id: "skill-collect",
+          label: "Collect client details",
+          labelFa: "جمع‌آوری اطلاعات مراجع",
+          status: "ok",
+          detail: "Visitor form submitted",
+          meta: { skill: "collect", hasContact: Boolean(contact) },
+        });
+      }
+    }
+
+    // Request-status intent → Didban cookie workflow (passed / remaining steps)
+    const statusIntent = detectRequestStatusIntent(text);
+    let awaitingCookie = Boolean(session.skillState?.awaitingCookieId);
+    const cookieFromText =
+      statusIntent.cookieId ||
+      (awaitingCookie ? extractCookieId(text) : null) ||
+      null;
+
+    // If we were waiting for a number but user asked something else, resume normal chat
+    if (
+      awaitingCookie &&
+      !cookieFromText &&
+      !statusIntent.isStatusIntent &&
+      text.trim().length > 48
+    ) {
+      awaitingCookie = false;
+      await patchSession(session.id, {
+        skillState: {
+          ...(session.skillState || {}),
+          awaitingCookieId: false,
+        },
+      });
+    }
+
+    if (ticketsEnabled && (statusIntent.isStatusIntent || awaitingCookie)) {
+      trace.beginStep();
+      if (!cookieFromText) {
+        await patchSession(session.id, {
+          skillState: {
+            ...(session.skillState || {}),
+            awaitingCookieId: true,
+          },
+        });
+        const ask =
+          locale === "en"
+            ? "Sure — I can check your request progress. Please send the tracking / Cookie number (e.g. 12345678)."
+            : "حتماً — وضعیت و مراحل درخواست را بررسی می‌کنم. لطفاً شماره پیگیری / شماره پرونده را ارسال کنید (مثلاً ۱۲۳۴۵۶۷۸).";
+        const msg = await appendMessage(session.id, {
+          role: "assistant",
+          content: ask,
+          confidence: 1,
+        });
+        trace.addStep({
+          id: "intent-request-status",
+          label: "Request status intent",
+          labelFa: "تشخیص پیگیری درخواست",
+          status: "ok",
+          detail: "Asked for CookieId",
+          meta: { confidence: statusIntent.confidence },
+        });
+        const askTrace = trace.build({
+          sessionId: session.id,
+          appId: scopeAppId,
+          question: text,
+          provider: "didban-status",
+          confidence: 1,
+          handoffSuggested: false,
+          status: session.status,
+        });
+        await saveAgentTrace(askTrace).catch(() => undefined);
+        return withCors(
+          NextResponse.json({
+            sessionId: session.id,
+            accessKey: session.accessKey,
+            message: msg.messages[msg.messages.length - 1],
+            status: session.status,
+            handoffSuggested: false,
+            skillsApplied: ["tickets", "request-status"],
+            trace: askTrace,
+          }),
+        );
+      }
+
+      const lookup = await fetchDidbanCookieWorkflow(cookieFromText);
+      const progress = lookup.progress;
+      await patchSession(session.id, {
+        skillState: {
+          ...(session.skillState || {}),
+          awaitingCookieId: false,
+          lastCookieId: cookieFromText,
+          ticketId: String(cookieFromText),
+          ticketStatus: progress.isOpen ? "open" : "closed",
+        },
+      });
+
+      // Optionally attach related ICF commission workflow when subject hints disability/commission
+      const subjectBlob = `${progress.subject} ${progress.subjectClassName} ${text}`;
+      const relatedWorkflow =
+        workflowEnabled &&
+        /معلول|کمیسیون|icf|توانبخش/i.test(subjectBlob)
+          ? matchWorkflow({
+              question: "گردش‌کار کمیسیون‌های پزشکی ICF",
+              locale,
+              faqIds: ["ICF-WF-001"],
+            })
+          : null;
+
+      const content = formatRequestProgressAnswer(progress, locale);
+      const msg = await appendMessage(session.id, {
+        role: "assistant",
+        content,
+        confidence: lookup.ok ? 0.95 : 0.55,
+        requestProgress: progress,
+        ...(relatedWorkflow ? { workflow: relatedWorkflow } : {}),
+      });
+      trace.addStep({
+        id: "intent-request-status",
+        label: "Request status intent",
+        labelFa: "تشخیص پیگیری درخواست",
+        status: lookup.ok ? "ok" : "warn",
+        detail: lookup.ok
+          ? `Didban cookie ${cookieFromText} · passed=${progress.passed} remaining=${progress.remaining}`
+          : `Didban fallback demo · ${lookup.error}`,
+        meta: {
+          cookieId: cookieFromText,
+          source: progress.source,
+          isOpen: progress.isOpen,
+          passed: progress.passed,
+          remaining: progress.remaining,
+        },
+      });
+      const statusTrace = trace.build({
+        sessionId: session.id,
+        appId: scopeAppId,
+        question: text,
+        provider: "didban-status",
+        confidence: lookup.ok ? 0.95 : 0.55,
+        handoffSuggested: false,
+        status: session.status,
+      });
+      await saveAgentTrace(statusTrace).catch(() => undefined);
+      return withCors(
+        NextResponse.json({
+          sessionId: session.id,
+          accessKey: session.accessKey,
+          message: msg.messages[msg.messages.length - 1],
+          status: session.status,
+          handoffSuggested: false,
+          requestProgress: progress,
+          workflow: relatedWorkflow,
+          skillsApplied: ["tickets", "request-status"],
+          trace: statusTrace,
+        }),
+      );
+    }
+
     invalidateKnowledgeCache();
     trace.beginStep();
     const toolLookup = await executeTool({
@@ -275,6 +504,7 @@ export async function POST(req: Request) {
         ...(categoryIds ? { categoryIds } : {}),
         topK: 3,
         uploadVisibility,
+        locale,
       },
     });
     const chunks = await retrieve(text, {
@@ -283,7 +513,15 @@ export async function POST(req: Request) {
       categoryIds,
       answersOnly: true,
       uploadVisibility,
+      locale,
     });
+    const workflow = workflowEnabled
+      ? matchWorkflow({
+          question: text,
+          locale,
+          faqIds: chunks.map((c) => c.doc.id),
+        })
+      : null;
     trace.addStep({
       id: "retrieve",
       label: "Knowledge retrieval",
@@ -295,12 +533,16 @@ export async function POST(req: Request) {
       meta: {
         chunkCount: chunks.length,
         topScore: chunks[0] ? Number(chunks[0].score.toFixed(3)) : null,
+        faqLocale: locale,
+        workflowId: workflow?.id || null,
         categoryAcl: (categoryIds ?? ["*"]).join(","),
-        uploadAcl: uploadVisibility
-          ? uploadVisibility.seeAllUploads
-            ? "admin-all"
-            : `user:${uploadVisibility.userKey}`
-          : "uploads-excluded",
+        uploadAcl: !enforceUploadAclForRag()
+          ? "acl-bypassed-test"
+          : uploadVisibility
+            ? uploadVisibility.seeAllUploads
+              ? "admin-all"
+              : `user:${uploadVisibility.userKey}`
+            : "uploads-excluded",
         toolOk: toolLookup.ok,
       },
     });
@@ -490,49 +732,170 @@ export async function POST(req: Request) {
     }
 
     trace.beginStep();
+    // Reject model echoes of the user question (FAQ evidence often contains the Q line)
+    const echoed = isEchoOfQuestion(content, text);
+    if (echoed) {
+      if (!built.abstained && !isEchoOfQuestion(built.content, text)) {
+        content = built.content;
+        confidence = built.confidence;
+        handoffSuggested = built.handoffSuggested;
+        citations = built.citations;
+        provider = "lexical";
+      } else {
+        content =
+          locale === "en"
+            ? "I could not produce a reliable answer distinct from your question. I can connect you to a live agent."
+            : "پاسخ معتبری جدا از متن سؤال تولید نشد. می‌توانم شما را به کارشناس زنده وصل کنم.";
+        confidence = 0;
+        handoffSuggested = true;
+        citations = [];
+      }
+      trace.addStep({
+        id: "echo-guard",
+        label: "Echo guard",
+        labelFa: "جلوگیری از تکرار سؤال",
+        status: "warn",
+        detail: "Model/draft repeated the user question — fell back",
+      });
+    }
+
     const verification = verifyClaimsAgainstEvidence(content, chunks, citations);
     const gated = applyClaimGate(content, verification);
-    content = gated.content;
     if (gated.blocked) {
-      confidence = 0;
-      citations = [];
-    } else if (verification.groundedCitationIds?.length) {
-      // Align with orchestrator: only return evidence-backed citations
-      const grounded = new Set(verification.groundedCitationIds);
-      citations = citations.filter((c) => grounded.has(c.id));
+      // Prefer grounded lexical FAQ answer over a hard block that leaves users empty-handed
+      if (!built.abstained && !isEchoOfQuestion(built.content, text)) {
+        content = built.content;
+        confidence = Math.max(built.confidence, 0.35);
+        handoffSuggested = built.handoffSuggested || true;
+        citations = built.citations;
+        provider = "lexical";
+      } else {
+        content = gated.content;
+        confidence = 0;
+        citations = [];
+        handoffSuggested = true;
+      }
+    } else {
+      content = gated.content;
+      if (verification.groundedCitationIds?.length) {
+        const grounded = new Set(verification.groundedCitationIds);
+        citations = citations.filter((c) => grounded.has(c.id));
+      }
+      if (gated.handoffSuggested) handoffSuggested = true;
     }
-    if (gated.handoffSuggested) handoffSuggested = true;
+    // Final echo check after gate/fallback
+    if (isEchoOfQuestion(content, text)) {
+      content =
+        locale === "en"
+          ? "I could not produce a reliable answer distinct from your question. I can connect you to a live agent."
+          : "پاسخ معتبری جدا از متن سؤال تولید نشد. می‌توانم شما را به کارشناس زنده وصل کنم.";
+      confidence = 0;
+      handoffSuggested = true;
+      citations = [];
+    }
     trace.addStep({
       id: "verify-claims",
       label: "Claim verification",
       labelFa: "راستی‌آزمایی ادعاها",
-      status: verification.ok ? "ok" : "warn",
+      status: verification.ok && !echoed ? "ok" : "warn",
       detail: gated.blocked
-        ? "Unsupported claims blocked"
-        : `supported=${verification.supportedCount} unsupported=${verification.unsupportedCount}`,
+        ? "Unsupported claims blocked — lexical fallback attempted"
+        : echoed
+          ? "Echo rejected"
+          : `supported=${verification.supportedCount} unsupported=${verification.unsupportedCount}`,
       meta: {
         ok: verification.ok,
         blocked: gated.blocked,
+        echoed,
         grounded: verification.groundedCitationIds.join(","),
       },
     });
 
+    const skillsApplied: string[] = [];
+    if (workflow) skillsApplied.push("workflow");
+
+    // Tickets / recommend / custom skills enrich the answer
+    let skillState = session.skillState;
+    if (ticketsEnabled) {
+      const ticketsSkill = chatSkills.byKey.get("tickets");
+      if (ticketsSkill) {
+        const ticket = applyTicketsSkill({
+          skill: ticketsSkill,
+          locale,
+          text,
+          state: skillState,
+        });
+        if (ticket) {
+          content = `${content}\n\n${ticket.note}`;
+          skillState = ticket.state;
+          skillsApplied.push("tickets");
+        }
+      }
+    }
+    if (recommendEnabled) {
+      const recommendSkill = chatSkills.byKey.get("recommend");
+      if (recommendSkill) {
+        const tip = applyRecommendSkill({
+          skill: recommendSkill,
+          locale,
+          text,
+        });
+        if (tip) {
+          content = `${content}\n\n${tip}`;
+          skillsApplied.push("recommend");
+        }
+      }
+    }
+    const customNotes = applyCustomSkills({
+      customs: chatSkills.customs,
+      locale,
+      text,
+    });
+    for (const note of customNotes) {
+      content = `${content}\n\n${note}`;
+      skillsApplied.push("custom");
+    }
+    if (skillState !== session.skillState) {
+      await patchSession(session.id, { skillState });
+    }
+
+    // Transfer skill gates auto-queue and handoff suggestion
+    const transferSkill = chatSkills.byKey.get("transfer");
+    const autoOnLow =
+      transferSkill?.config.autoOnLowConfidence !== false;
+    if (!transferEnabled) {
+      handoffSuggested = false;
+    } else if (handoffSuggested) {
+      skillsApplied.push("transfer");
+    }
+
     trace.beginStep();
-    if (confidence === 0) {
+    if (transferEnabled && autoOnLow && confidence === 0) {
       await setSessionStatus(session.id, "waiting_agent");
+      if (!skillsApplied.includes("transfer")) skillsApplied.push("transfer");
+    } else if (!transferEnabled && confidence === 0) {
+      // Stay with bot when transfer skill is off
+      handoffSuggested = false;
     }
     trace.addStep({
       id: "handoff-decide",
       label: "Handoff decision",
       labelFa: "تصمیم ارجاع",
-      status: handoffSuggested || confidence === 0 ? "warn" : "ok",
-      detail:
-        confidence === 0
+      status: handoffSuggested || (transferEnabled && confidence === 0) ? "warn" : "ok",
+      detail: !transferEnabled
+        ? "Transfer skill disabled"
+        : confidence === 0
           ? "Queued for live agent (confidence=0)"
           : handoffSuggested
             ? "Handoff suggested to user"
             : "Stay with bot",
-      meta: { confidence, handoffSuggested, queued: confidence === 0 },
+      meta: {
+        confidence,
+        handoffSuggested,
+        transferEnabled,
+        queued: transferEnabled && autoOnLow && confidence === 0,
+        skillsApplied: skillsApplied.join(","),
+      },
     });
 
     trace.beginStep();
@@ -542,6 +905,7 @@ export async function POST(req: Request) {
       content,
       confidence,
       sources: citations,
+      ...(workflow ? { workflow } : {}),
     });
     trace.addStep({
       id: "persist",
@@ -565,22 +929,37 @@ export async function POST(req: Request) {
     });
     await saveAgentTrace(builtTrace).catch(() => undefined);
 
+    const lastMessage = {
+      ...assistant.messages[assistant.messages.length - 1],
+      ...(workflow ? { workflow } : {}),
+    };
+    if (workflow && !/گردش‌کار|workflow|نمودار|چارت|مراحل/i.test(content)) {
+      lastMessage.content = `${content}\n\n${
+        locale === "en"
+          ? "Workflow chart from the ICF guide is shown below."
+          : "نمودار گردش‌کار بر اساس راهنمای ICF در ادامه آمده است."
+      }`;
+    }
     const response = {
       sessionId: session.id,
       accessKey: session.accessKey,
-      message: assistant.messages[assistant.messages.length - 1],
+      message: lastMessage,
       status: fresh!.status,
       handoffSuggested,
       provider,
       ollamaModel: ollamaModel ?? null,
       openaiModel: openaiModel ?? null,
       copilotModel: copilotModel ?? null,
+      workflow: workflow ?? null,
+      skillsApplied,
       trace: builtTrace,
     } satisfies ChatApiResponse & {
       provider: "ollama" | "openai" | "copilot" | "lexical";
       ollamaModel: string | null;
       openaiModel: string | null;
       copilotModel: string | null;
+      workflow: typeof workflow;
+      skillsApplied: string[];
       trace: typeof builtTrace;
     };
     return withCors(NextResponse.json(response));

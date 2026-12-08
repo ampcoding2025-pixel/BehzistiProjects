@@ -484,7 +484,7 @@
   background: var(--surface-primary-hover);
 }
 
-/* Visitor messages inside shared lg-widget */
+/* Visitor messages inside shared lg-widget (logical props = RTL/LTR safe) */
 .lg-widget__message-group + .lg-widget__message-group {
   margin-top: 12px;
 }
@@ -497,21 +497,28 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
+  flex: 0 1 auto;
+  max-width: min(92%, 420px);
 }
 
 .lg-widget__bubble--visitor {
   background: #328dff;
   border-color: transparent;
   color: #fff;
-  margin-left: auto;
+  margin-inline-start: auto;
+  border-start-end-radius: 4px;
 }
 
 .lg-widget__read {
   margin-top: 4px;
   font-size: 0.75rem;
-  color: var(--content-basic-secondary);
-  text-align: right;
-  padding-right: 4px;
+  line-height: 1.4;
+  color: var(--content-basic-secondary, #62626d);
+  text-align: end;
+  padding-inline-end: 4px;
+  width: 100%;
+  direction: inherit;
+  font-family: inherit;
 }
 
 .lg-widget__send--ready {

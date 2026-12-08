@@ -37,12 +37,15 @@ Phase 2 default: `ACL_OPEN_BY_DEFAULT=false` (deny when no user/app mapping).
 
 ## Hybrid RAG (P1-05)
 Default `RAG_MODE=hybrid`:
-1. Lexical token match (baseline)
-2. Persian-friendly local hashed n-gram embeddings (`EMBEDDING_PROVIDER=local`)
-3. Optional `EMBEDDING_PROVIDER=ollama` + `OLLAMA_EMBED_MODEL`
-4. Reciprocal-rank fusion + light title re-rank
+1. ACL-filter corpus (upload shares + category + published-only)
+2. Traditional chunking of uploads (`RAG_CHUNK_CHARS`, overlap) — see `src/lib/text-chunking.ts`
+3. Lexical token match on each chunk (baseline)
+4. Persian-friendly local hashed n-gram embeddings (`EMBEDDING_PROVIDER=local`)
+5. Optional `EMBEDDING_PROVIDER=ollama` + `OLLAMA_EMBED_MODEL`
+6. Reciprocal-rank fusion + light title re-rank → top-k `chunkText` passages
 
 Set `RAG_MODE=lexical` to disable semantic channel.
+Set `RAG_CHUNK_UPLOADS_ONLY=false` to chunk long static circulars/laws as well.
 
 ## Golden-set eval
 - Cases: `data/eval/golden-set.json`

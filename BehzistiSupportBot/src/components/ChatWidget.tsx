@@ -46,8 +46,9 @@ export function ChatWidget() {
   const [departmentId, setDepartmentId] = useState("");
   const [teamId, setTeamId] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [transferEnabled, setTransferEnabled] = useState(true);
 
-  const welcome = fa
+  const fallbackWelcome = fa
     ? "سلام، به سامانه هوشمند پاسخگویی و پشتیبانی سازمانی خوش آمدید. سؤال خود را بنویسید."
     : "Hello — welcome to organizational support. Ask your question below.";
 
@@ -57,15 +58,49 @@ export function ChatWidget() {
   );
 
   useEffect(() => {
-    setMessages([
-      {
-        id: "welcome",
-        role: "assistant",
-        content: welcome,
-        createdAt: new Date().toISOString(),
-      },
-    ]);
-  }, [welcome]);
+    let cancelled = false;
+    (async () => {
+      const seed: ChatMessage[] = [];
+      try {
+        const res = await fetch(`/api/skills?active=1&locale=${fa ? "fa" : "en"}`, {
+          cache: "no-store",
+        });
+        const data = (await res.json()) as {
+          enabledKeys?: string[];
+          skills?: Array<{
+            key: string;
+            config?: { messageFa?: string; messageEn?: string; askNameFa?: string; askNameEn?: string };
+          }>;
+        };
+        const enabled = new Set(data.enabledKeys || []);
+        setTransferEnabled(enabled.has("transfer"));
+        if (enabled.has("welcome")) {
+          const welcomeSkill = data.skills?.find((s) => s.key === "welcome");
+          const content =
+            (fa
+              ? welcomeSkill?.config?.messageFa
+              : welcomeSkill?.config?.messageEn) || fallbackWelcome;
+          seed.push({
+            id: "welcome",
+            role: "assistant",
+            content,
+            createdAt: new Date().toISOString(),
+          });
+        }
+      } catch {
+        seed.push({
+          id: "welcome",
+          role: "assistant",
+          content: fallbackWelcome,
+          createdAt: new Date().toISOString(),
+        });
+      }
+      if (!cancelled) setMessages(seed);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [fa, fallbackWelcome]);
 
   useEffect(() => {
     void fetch("/api/routing", { cache: "no-store" })
@@ -171,7 +206,9 @@ export function ChatWidget() {
         >
           {fa ? "وضعیت" : "Status"}: {statusLabel[status]}
         </span>
-        {(handoffSuggested || status === "bot") && status !== "with_agent" && (
+        {transferEnabled &&
+          (handoffSuggested || status === "bot") &&
+          status !== "with_agent" && (
           <div className="handoff-controls">
             <select
               value={departmentId}

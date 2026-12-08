@@ -44,7 +44,12 @@ export function splitClaims(answer: string): string[] {
 
 function evidenceBlob(chunks: RetrievedChunk[]): string {
   return normalize(
-    chunks.map((c) => `${c.doc.title} ${c.doc.text} ${c.doc.tags.join(" ")}`).join("\n"),
+    chunks
+      .map((c) => {
+        const passage = c.chunkText || c.doc.text || "";
+        return `${c.doc.title} ${passage} ${c.doc.tags.join(" ")}`;
+      })
+      .join("\n"),
   );
 }
 
@@ -117,7 +122,8 @@ export function detectEvidenceConflicts(chunks: RetrievedChunk[]): {
 } {
   if (chunks.length < 2) return { conflict: false, notes: [] };
   const nums = chunks.map((c) => {
-    const m = c.doc.text.match(/\d{2,4}(?:[./-]\d{1,2}[./-]\d{2,4})?|\d+/g) || [];
+    const passage = c.chunkText || c.doc.text || "";
+    const m = passage.match(/\d{2,4}(?:[./-]\d{1,2}[./-]\d{2,4})?|\d+/g) || [];
     return new Set(m.slice(0, 8));
   });
   const notes: string[] = [];

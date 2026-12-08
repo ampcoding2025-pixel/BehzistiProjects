@@ -11,6 +11,9 @@ export type FaqItem = {
   answerPreview?: string;
   tags?: string[];
   category?: string;
+  corpus?: string;
+  sourceTag?: string;
+  sourceLabel?: string;
 };
 
 export type AiClient = {
@@ -19,6 +22,7 @@ export type AiClient = {
     accessKey?: string | null;
     message: string;
     userLabel?: string;
+    visitor?: { name: string; contact: string };
   }) => Promise<ChatSendResponse>;
   getSession: (
     sessionId: string,
@@ -45,7 +49,7 @@ export function createAiClient(config: SupportChatConfig): AiClient {
   };
 
   return {
-    async sendMessage({ sessionId, accessKey, message, userLabel }) {
+    async sendMessage({ sessionId, accessKey, message, userLabel, visitor }) {
       const res = await fetch(joinUrl(config.apiBaseUrl, "/api/chat"), {
         method: "POST",
         headers: {
@@ -56,8 +60,9 @@ export function createAiClient(config: SupportChatConfig): AiClient {
           sessionId,
           accessKey: accessKey || undefined,
           message,
-          userLabel: userLabel ?? config.userLabel,
+          userLabel: userLabel ?? visitor?.name ?? config.userLabel,
           appId: config.appId,
+          ...(visitor ? { visitor } : {}),
         }),
       });
       const data = await res.json();
@@ -104,7 +109,6 @@ export function createAiClient(config: SupportChatConfig): AiClient {
       const q = new URLSearchParams({
         appId: config.appId,
         source: "faq",
-        corpus: "didban",
         limit: String(limit),
       });
       const res = await fetch(joinUrl(config.apiBaseUrl, `/api/knowledge?${q}`), {
@@ -112,7 +116,28 @@ export function createAiClient(config: SupportChatConfig): AiClient {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "خطا در دریافت FAQ");
-      return (data.faqs ?? []) as FaqItem[];
+      return ((data.faqs ?? []) as FaqItem[]).map((f) => {
+        const corpus =
+          f.corpus ||
+          f.sourceTag ||
+          (f.id.startsWith("didban-")
+            ? "didban"
+            : f.id.startsWith("ICF") || f.id.startsWith("icf-")
+              ? "icf"
+              : "general");
+        return {
+          ...f,
+          corpus,
+          sourceTag: corpus,
+          sourceLabel:
+            f.sourceLabel ||
+            (corpus === "didban"
+              ? "دیده‌بان"
+              : corpus === "icf"
+                ? "ICF"
+                : "دانشنامه"),
+        };
+      });
     },
   };
 }

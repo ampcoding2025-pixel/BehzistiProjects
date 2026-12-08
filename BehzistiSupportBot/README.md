@@ -97,11 +97,12 @@ historical case content with a cloud model.
 
 ## افزودن دانش
 
-فایل‌های نمونه را در این مسیرها گسترش دهید:
+دانش را این‌گونه گسترش دهید:
 
-- `data/knowledge/faq/`
-- `data/knowledge/circulars/`
-- `data/knowledge/laws/`
+- `FAQ/*.json` — پرسش‌وپاسخ curated (نه `data/knowledge/faq/` قدیمی)
+- آپلود فایل در Knowledge (PDF / Excel / متن)
+- `data/knowledge/circulars/` و `data/knowledge/laws/` — بخشنامه و قانون
+- Didban: ایندکس runtime / seed در `data/runtime/`
 
 سپس سرور را یک‌بار ری‌استارت کنید (کش دانش در حافظه است).
 

@@ -42,6 +42,10 @@ export type KnowledgeDoc = {
 export type RetrievedChunk = {
   doc: KnowledgeDoc;
   score: number;
+  /** 0-based index within the parent doc after traditional chunking */
+  chunkIndex?: number;
+  /** Matched passage (preferred over full `doc.text` for answers/context) */
+  chunkText?: string;
 };
 
 /** Structured citation returned with answers (RFP-grade fields when present). */
@@ -68,6 +72,10 @@ export type ChatMessage = {
   createdAt: string;
   sources?: AnswerCitation[];
   confidence?: number;
+  /** Optional process chart (e.g. ICF commission workflow) */
+  workflow?: import("@/lib/workflows").WorkflowChart | null;
+  /** Live Didban request progress (passed / current / remaining steps) */
+  requestProgress?: import("@/lib/didban/cookie-workflow").RequestProgress | null;
 };
 
 export type SessionStatus = "bot" | "waiting_agent" | "with_agent" | "closed";
@@ -214,6 +222,8 @@ export type ChatSession = {
    * Required on GET/POST unless caller is an authenticated operator.
    */
   accessKey?: string;
+  /** Runtime state for chat skills (collect, tickets, …) */
+  skillState?: import("@/lib/skills/types").SessionSkillState;
 };
 
 export type ChatApiResponse = {

@@ -11,6 +11,7 @@ import {
   pgUpsertSession,
 } from "@/lib/db/sessions-pg";
 import { mintChatAccessKey } from "@/lib/chat-access";
+import { resolveWelcomeMessage } from "@/lib/skills/runtime";
 
 const SESSIONS_FILE = path.join(runtimeDir(), "sessions.json");
 const REDACT_MESSAGES =
@@ -36,8 +37,19 @@ async function saveStore(store: StoreShape) {
   await writeJsonAtomic(SESSIONS_FILE, store);
 }
 
-function newSession(userLabel?: string, appId?: string): ChatSession {
+async function newSession(userLabel?: string, appId?: string): Promise<ChatSession> {
   const now = new Date().toISOString();
+  const welcome = await resolveWelcomeMessage("fa");
+  const messages: ChatMessage[] = welcome
+    ? [
+        {
+          id: randomUUID(),
+          role: "assistant",
+          content: welcome,
+          createdAt: now,
+        },
+      ]
+    : [];
   return {
     id: randomUUID(),
     accessKey: mintChatAccessKey(),
@@ -46,20 +58,13 @@ function newSession(userLabel?: string, appId?: string): ChatSession {
     status: "bot",
     userLabel: userLabel || "کاربر",
     appId: appId || "default",
-    messages: [
-      {
-        id: randomUUID(),
-        role: "assistant",
-        content:
-          "سلام، به سامانه هوشمند پاسخگویی و پشتیبانی سازمانی سازمان بهزیستی کشور خوش آمدید. سؤال خود را درباره بخشنامه‌ها، قوانین، خدمات و پاسخ‌های سازمانی بپرسید. اگر پاسخ کافی نبود، شما را به کارشناس زنده وصل می‌کنم.",
-        createdAt: now,
-      },
-    ],
+    messages,
+    skillState: {},
   };
 }
 
 export async function createSession(userLabel?: string, appId?: string): Promise<ChatSession> {
-  const session = newSession(userLabel, appId);
+  const session = await newSession(userLabel, appId);
   if (getStorageBackend() === "postgres") {
     await pgUpsertSession(session);
     return session;
@@ -102,6 +107,8 @@ export async function appendMessage(
     content,
     sources: message.sources,
     confidence: message.confidence,
+    workflow: message.workflow,
+    requestProgress: message.requestProgress,
   };
   session.messages.push(full);
   session.updatedAt = full.createdAt;
@@ -169,6 +176,8 @@ export async function patchSession(
       | "teamName"
       | "assignedBy"
       | "status"
+      | "skillState"
+      | "userLabel"
     >
   >,
 ): Promise<ChatSession> {

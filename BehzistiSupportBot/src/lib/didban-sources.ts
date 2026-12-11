@@ -16,10 +16,22 @@ const PAGE_SIZE = 100;
 const MAX_PAGES = 10_000;
 let docsByConnection = new Map<string, KnowledgeDoc[]>();
 
+export type DatabaseSourceKey = "didban" | "armaghan";
+
 export type DatabaseConnection = {
   id: string;
   name: string;
   endpoint: string;
+  /** Stable catalog key for seeded org databases. */
+  sourceKey?: DatabaseSourceKey;
+  /** Always read-only against upstream SQL / knowledge APIs. */
+  accessMode?: "read";
+  /** SQL / source server host or IP (e.g. Didban 10.1.0.156), not the local API proxy. */
+  serverIp?: string;
+  /** SQL database name (e.g. DidehbanDb). */
+  databaseName?: string;
+  /** No HTTP knowledge API — listed for read-only reference only. */
+  catalogOnly?: boolean;
   enabled: boolean;
   syncedAt: string | null;
   syncedCases: number;
@@ -27,6 +39,9 @@ export type DatabaseConnection = {
 
 export type DatabaseConnectionStatus = DatabaseConnection & {
   host: string;
+  serverIp: string;
+  databaseName: string;
+  accessMode: "read";
   /** True when live API is reachable OR a local/offline index is ready to use. */
   connected: boolean;
   /** True when the AiTicket API responded to a live health check. */
@@ -37,9 +52,34 @@ export type DatabaseConnectionStatus = DatabaseConnection & {
   credentials: "managed-on-upstream";
 };
 
+/** Verified internal Didban SQL host (see AiTicket docs). Overridable via env. */
+export function getConfiguredDidbanServerIp(): string {
+  const fromEnv = String(process.env.DIDBAN_SQL_HOST || "").trim();
+  return fromEnv || "10.1.0.156";
+}
+
+export function getConfiguredDidbanDatabaseName(): string {
+  const fromEnv = String(process.env.DIDBAN_SQL_DATABASE || "").trim();
+  return fromEnv || "DidehbanDb";
+}
+
+/** Armaghan / PayDisk HQ SQL host. Overridable via env. */
+export function getConfiguredArmaghanServerIp(): string {
+  const fromEnv = String(process.env.ARMAGHAN_SQL_HOST || "").trim();
+  return fromEnv || "10.1.0.155";
+}
+
+export function getConfiguredArmaghanDatabaseName(): string {
+  const fromEnv = String(process.env.ARMAGHAN_SQL_DATABASE || "").trim();
+  return fromEnv || "DB_Mostamary";
+}
+
 export function getConfiguredDatabaseEndpoint(): string {
   return normalizeDatabaseEndpoint(process.env.DIDBAN_KNOWLEDGE_API || "http://localhost:5088");
 }
+
+const READ_ONLY_ERROR =
+  "اتصال‌های پایگاه داده فقط خواندنی هستند؛ افزودن، ویرایش یا حذف مجاز نیست.";
 
 type CasesPage = {
   items?: Array<{
@@ -191,7 +231,7 @@ export async function testDatabaseEndpoint(
   endpointInput: unknown,
   timeoutMs = 20_000,
 ): Promise<void> {
-  const endpoint = requireConfiguredEndpoint(endpointInput);
+  const endpoint = normalizeDatabaseEndpoint(endpointInput);
   const url = new URL("/api/v1/knowledge/answers/summary", endpoint);
   await requestJson(url.toString(), timeoutMs);
 }
@@ -353,23 +393,128 @@ async function loadLocalSeedDocs(): Promise<KnowledgeDoc[]> {
     });
 }
 
-/** Ensure a Didban connection exists and has a usable local index (API optional). */
+function inferSourceKey(connection: DatabaseConnection): DatabaseSourceKey | undefined {
+  if (connection.sourceKey === "didban" || connection.sourceKey === "armaghan") {
+    return connection.sourceKey;
+  }
+  if (
+    /ارمغان|armaghan|mostamary/i.test(
+      `${connection.name} ${connection.databaseName || ""} ${connection.serverIp || ""}`,
+    ) ||
+    connection.serverIp === "10.1.0.155"
+  ) {
+    return "armaghan";
+  }
+  if (
+    /دیده‌بان|didehban|didban|پایگاه دانش سازمانی/i.test(
+      `${connection.name} ${connection.databaseName || ""}`,
+    ) ||
+    connection.serverIp === "10.1.0.156" ||
+    /DidehbanDb/i.test(connection.databaseName || "")
+  ) {
+    return "didban";
+  }
+  return undefined;
+}
+
+function withCatalogDefaults(
+  connection: DatabaseConnection,
+): DatabaseConnection {
+  const sourceKey = inferSourceKey(connection);
+  if (sourceKey === "armaghan") {
+    return {
+      ...connection,
+      sourceKey: "armaghan",
+      accessMode: "read",
+      catalogOnly: true,
+      name: connection.name || "ارمغان",
+      serverIp: connection.serverIp || getConfiguredArmaghanServerIp(),
+      databaseName:
+        connection.databaseName || getConfiguredArmaghanDatabaseName(),
+      endpoint:
+        connection.endpoint ||
+        `http://${getConfiguredArmaghanServerIp()}`,
+    };
+  }
+  if (sourceKey === "didban") {
+    return {
+      ...connection,
+      sourceKey: "didban",
+      accessMode: "read",
+      catalogOnly: false,
+      name: connection.name || "پایگاه دانش سازمانی",
+      serverIp: connection.serverIp || getConfiguredDidbanServerIp(),
+      databaseName:
+        connection.databaseName || getConfiguredDidbanDatabaseName(),
+      endpoint: connection.endpoint || getConfiguredDatabaseEndpoint(),
+    };
+  }
+  return { ...connection, accessMode: "read" };
+}
+
+function catalogSeed(): DatabaseConnection[] {
+  return [
+    {
+      id: randomUUID(),
+      sourceKey: "didban",
+      accessMode: "read",
+      name: "دیده‌بان",
+      endpoint: getConfiguredDatabaseEndpoint(),
+      serverIp: getConfiguredDidbanServerIp(),
+      databaseName: getConfiguredDidbanDatabaseName(),
+      catalogOnly: false,
+      enabled: true,
+      syncedAt: null,
+      syncedCases: 0,
+    },
+    {
+      id: randomUUID(),
+      sourceKey: "armaghan",
+      accessMode: "read",
+      name: "ارمغان",
+      endpoint: `http://${getConfiguredArmaghanServerIp()}`,
+      serverIp: getConfiguredArmaghanServerIp(),
+      databaseName: getConfiguredArmaghanDatabaseName(),
+      catalogOnly: true,
+      enabled: true,
+      syncedAt: null,
+      syncedCases: 0,
+    },
+  ];
+}
+
+/** Ensure org catalog DBs exist (Didban + Armaghan); read-only, no user CRUD. */
 export async function ensureDefaultDidbanConnection(): Promise<DatabaseConnection[]> {
   let connections = await readConnections();
   if (!connections.length) {
-    const connection: DatabaseConnection = {
-      id: randomUUID(),
-      name: "دیده‌بان (AiTicket)",
-      endpoint: getConfiguredDatabaseEndpoint(),
-      enabled: false,
-      syncedAt: null,
-      syncedCases: 0,
-    };
-    await writeConnections([connection]);
-    connections = [connection];
+    connections = catalogSeed();
+    await writeConnections(connections);
   }
 
+  let touchedMeta = false;
+  connections = connections.map((connection) => {
+    const next = withCatalogDefaults(connection);
+    if (JSON.stringify(next) !== JSON.stringify(connection)) touchedMeta = true;
+    return next;
+  });
+
+  const hasDidban = connections.some((c) => inferSourceKey(c) === "didban");
+  const hasArmaghan = connections.some((c) => inferSourceKey(c) === "armaghan");
+  if (!hasDidban || !hasArmaghan) {
+    const seed = catalogSeed();
+    if (!hasDidban) {
+      connections.push(seed.find((c) => c.sourceKey === "didban")!);
+      touchedMeta = true;
+    }
+    if (!hasArmaghan) {
+      connections.push(seed.find((c) => c.sourceKey === "armaghan")!);
+      touchedMeta = true;
+    }
+  }
+  if (touchedMeta) await writeConnections(connections);
+
   for (const connection of connections) {
+    if (connection.catalogOnly || connection.sourceKey === "armaghan") continue;
     const existing = await readLocalIndex(connection.id);
     if (existing?.length) continue;
     const seed = await loadLocalSeedDocs();
@@ -395,95 +540,83 @@ export async function listDatabaseConnectionStatuses(): Promise<DatabaseConnecti
   const connections = await ensureDefaultDidbanConnection();
   return Promise.all(
     connections.map(async (connection) => {
+      const sourceKey = inferSourceKey(connection);
+      const catalogOnly =
+        Boolean(connection.catalogOnly) || sourceKey === "armaghan";
       let live = false;
       let error: string | null = null;
-      try {
-        await testDatabaseEndpoint(connection.endpoint, 5_000);
-        live = true;
-      } catch (cause) {
-        error = cause instanceof Error ? cause.message : "Could not reach the AiTicket API.";
+      if (!catalogOnly) {
+        try {
+          await testDatabaseEndpoint(connection.endpoint, 5_000);
+          live = true;
+        } catch (cause) {
+          error =
+            cause instanceof Error
+              ? cause.message
+              : "Could not reach the AiTicket API.";
+        }
       }
 
-      const cachedDocs = await readLocalIndex(connection.id);
+      const cachedDocs = catalogOnly
+        ? null
+        : await readLocalIndex(connection.id);
       const cached = Boolean(cachedDocs?.length);
-      const url = new URL(connection.endpoint);
+      let apiHost = "";
+      try {
+        apiHost = new URL(connection.endpoint).host;
+      } catch {
+        apiHost = "";
+      }
+      const serverIp =
+        connection.serverIp ||
+        (sourceKey === "armaghan"
+          ? getConfiguredArmaghanServerIp()
+          : getConfiguredDidbanServerIp());
+      const databaseName =
+        connection.databaseName ||
+        (sourceKey === "armaghan"
+          ? getConfiguredArmaghanDatabaseName()
+          : getConfiguredDidbanDatabaseName());
       return {
         ...connection,
-        host: url.host,
+        sourceKey,
+        accessMode: "read" as const,
+        catalogOnly,
+        // Prefer SQL server IP for the table; fall back to API host.
+        host: serverIp || apiHost,
+        serverIp,
+        databaseName,
         live,
         cached,
-        // Usable for chat when live OR when offline local index exists
-        connected: live || cached,
-        error: live || cached ? null : error,
+        // Catalog rows are available as read-only references; API rows need live/cache.
+        connected: catalogOnly ? true : live || cached,
+        error: catalogOnly || live || cached ? null : error,
         credentials: "managed-on-upstream",
       };
     }),
   );
 }
 
-export async function addDatabaseConnection(input: {
+export async function addDatabaseConnection(_input: {
   name: unknown;
   endpoint: unknown;
 }): Promise<DatabaseConnection> {
-  const name = typeof input.name === "string" ? input.name.trim() : "";
-  if (!name || name.length > 80) throw new Error("Connection name must be 1–80 characters.");
-  const endpoint = requireConfiguredEndpoint(input.endpoint);
-  const connections = await readConnections();
-  if (connections.some((connection) => connection.endpoint === endpoint)) {
-    throw new Error("This AiTicket API address is already in the connection list.");
-  }
-  const connection: DatabaseConnection = {
-    id: randomUUID(),
-    name,
-    endpoint,
-    enabled: false,
-    syncedAt: null,
-    syncedCases: 0,
-  };
-  await writeConnections([connection, ...connections]);
-  return connection;
+  void _input;
+  throw new Error(READ_ONLY_ERROR);
 }
 
-export async function updateDatabaseConnection(input: {
+export async function updateDatabaseConnection(_input: {
   id: string;
   name: unknown;
   endpoint: unknown;
 }): Promise<DatabaseConnection> {
-  const name = typeof input.name === "string" ? input.name.trim() : "";
-  if (!name || name.length > 80) throw new Error("Connection name must be 1–80 characters.");
-  const endpoint = requireConfiguredEndpoint(input.endpoint);
-  const connections = await readConnections();
-  const current = getConnectionOrThrow(connections, input.id);
-  if (
-    connections.some(
-      (connection) => connection.id !== current.id && connection.endpoint === endpoint,
-    )
-  ) {
-    throw new Error("This AiTicket API address is already in the connection list.");
-  }
-  const endpointChanged = endpoint !== current.endpoint;
-  const updated: DatabaseConnection = {
-    ...current,
-    name,
-    endpoint,
-    enabled: endpointChanged ? false : current.enabled,
-    syncedAt: endpointChanged ? null : current.syncedAt,
-    syncedCases: endpointChanged ? 0 : current.syncedCases,
-  };
-  await writeConnections(connections.map((item) => (item.id === current.id ? updated : item)));
-  if (endpointChanged) {
-    await rm(indexPath(current.id), { force: true });
-    docsByConnection.delete(current.id);
-  }
-  return updated;
+  void _input;
+  throw new Error(READ_ONLY_ERROR);
 }
 
-export async function removeDatabaseConnection(id: string): Promise<void> {
-  const connections = await readConnections();
-  getConnectionOrThrow(connections, id);
-  await writeConnections(connections.filter((item) => item.id !== id));
-  await rm(indexPath(id), { force: true });
-  docsByConnection.delete(id);
+export async function removeDatabaseConnection(_id: string): Promise<void> {
+  void _id;
+  throw new Error(READ_ONLY_ERROR);
 }
 
 export async function syncDatabaseConnection(id: string): Promise<DatabaseConnection> {

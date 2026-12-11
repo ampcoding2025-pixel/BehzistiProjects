@@ -1,17 +1,19 @@
 import { NextResponse } from "next/server";
 import { invalidateKnowledgeCache } from "@/lib/knowledge";
 import {
-  addDatabaseConnection,
   getConfiguredDatabaseEndpoint,
   listDatabaseConnectionStatuses,
-  removeDatabaseConnection,
   setDatabaseConnectionEnabled,
   syncDatabaseConnection,
   testDatabaseEndpoint,
-  updateDatabaseConnection,
 } from "@/lib/didban-sources";
+import { requireAuth } from "@/lib/http/authz";
 import { corsPreflight, withCors as applyCors } from "@/lib/http/cors";
-import { requireSettingsPermission } from "@/lib/http/require-settings";
+import {
+  buildOperatorContext,
+  hasPermission,
+} from "@/lib/operator-authz";
+import { getRoutingStore } from "@/lib/routing";
 
 export const runtime = "nodejs";
 export const maxDuration = 900;
@@ -21,12 +23,49 @@ export async function OPTIONS(req: Request) {
   return corsPreflight(req);
 }
 
-export async function GET(req: Request) {
+/** Any signed-in user on Knowledge can list connections; mutate needs knowledge/settings rights. */
+async function gateDatabase(
+  req: Request,
+  mode: "read" | "write",
+) {
   const withCors = (res: NextResponse) => applyCors(req, res);
-  const gate = await requireSettingsPermission(req, "manageSettings");
+  const auth = await requireAuth(req);
+  if (!auth.ok) return { ok: false as const, error: auth.error, withCors };
+
+  if (mode === "read") {
+    return { ok: true as const, withCors, auth };
+  }
+
+  const routing = await getRoutingStore();
+  const op = buildOperatorContext(auth, routing.agents);
+  const canWrite =
+    op.bypassed ||
+    hasPermission(op, "manageSettings") ||
+    hasPermission(op, "knowledgeReview") ||
+    hasPermission(op, "knowledgePublish") ||
+    op.agent?.role === "admin";
+
+  if (!canWrite) {
+    return {
+      ok: false as const,
+      withCors,
+      error: withCors(
+        NextResponse.json(
+          { error: "مجوز مدیریت اتصال پایگاه داده ندارید" },
+          { status: 403 },
+        ),
+      ),
+    };
+  }
+
+  return { ok: true as const, withCors, auth };
+}
+
+export async function GET(req: Request) {
+  const gate = await gateDatabase(req, "read");
   if (!gate.ok) return gate.error;
   try {
-    return withCors(
+    return gate.withCors(
       NextResponse.json({
         configuredEndpoint: getConfiguredDatabaseEndpoint(),
         connections: await listDatabaseConnectionStatuses(),
@@ -34,7 +73,7 @@ export async function GET(req: Request) {
     );
   } catch (error) {
     console.error("[database connections]", error);
-    return withCors(
+    return gate.withCors(
       NextResponse.json(
         {
           error:
@@ -49,9 +88,9 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const withCors = (res: NextResponse) => applyCors(req, res);
-  const gate = await requireSettingsPermission(req, "manageSettings");
+  const gate = await gateDatabase(req, "write");
   if (!gate.ok) return gate.error;
+  const withCors = gate.withCors;
 
   let body: Record<string, unknown>;
   try {
@@ -73,27 +112,20 @@ export async function POST(req: Request) {
       await testDatabaseEndpoint(body.endpoint);
       return withCors(NextResponse.json({ connected: true }));
     }
-    if (body.action === "add") {
-      const connection = await addDatabaseConnection({
-        name: body.name,
-        endpoint: body.endpoint,
-      });
-      invalidateKnowledgeCache();
-      return withCors(NextResponse.json({ connection }, { status: 201 }));
-    }
-    if (body.action === "update" && typeof body.id === "string") {
-      const connection = await updateDatabaseConnection({
-        id: body.id,
-        name: body.name,
-        endpoint: body.endpoint,
-      });
-      invalidateKnowledgeCache();
-      return withCors(NextResponse.json({ connection }));
-    }
-    if (body.action === "delete" && typeof body.id === "string") {
-      await removeDatabaseConnection(body.id);
-      invalidateKnowledgeCache();
-      return withCors(NextResponse.json({ removed: true }));
+    if (
+      body.action === "add" ||
+      body.action === "update" ||
+      body.action === "delete"
+    ) {
+      return withCors(
+        NextResponse.json(
+          {
+            error:
+              "اتصال‌های پایگاه داده فقط خواندنی هستند؛ افزودن، ویرایش یا حذف مجاز نیست.",
+          },
+          { status: 403 },
+        ),
+      );
     }
     if (body.action === "sync" && typeof body.id === "string") {
       const connection = await syncDatabaseConnection(body.id);

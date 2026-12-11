@@ -55,6 +55,17 @@ import {
   fetchDidbanCookieWorkflow,
   formatRequestProgressAnswer,
 } from "@/lib/didban/cookie-workflow";
+import { detectArmaghanCaseIntent } from "@/lib/intent/armaghan-case";
+import {
+  armaghanCaseContextBlock,
+  fetchArmaghanCaseById,
+  fetchSampleArmaghanCase,
+  formatArmaghanCaseAnswer,
+  isArmaghanSourceEnabled,
+  type ArmaghanCaseSummary,
+} from "@/lib/armaghan/cases";
+import { defaultGovernance } from "@/lib/knowledge-lifecycle";
+import type { RetrievedChunk } from "@/lib/types";
 
 export const runtime = "nodejs";
 
@@ -91,7 +102,10 @@ export async function POST(req: Request) {
       locale?: string;
       /** From inline collect form (not chat turns) */
       visitor?: { name?: string; contact?: string };
+      /** Composer model dropdown: "auto" or a concrete model id */
+      model?: string;
     };
+    const requestedModel = (body.model || "").trim();
 
     const appId =
       body.appId?.trim() ||
@@ -309,8 +323,10 @@ export async function POST(req: Request) {
     }
     await appendMessage(session.id, { role: "user", content: text });
     session = (await getSession(session.id)) || session;
+    // Non-null after createSession + reload (nested helpers need a stable binding).
+    const chatSession = session;
 
-    const scopeAppId = session.appId || appId;
+    const scopeAppId = chatSession.appId || appId;
     const authSession = await getOptionalAuth(req);
     const categoryIds = await resolveCategoryIds({
       user: authSession?.user,
@@ -343,6 +359,221 @@ export async function POST(req: Request) {
           detail: "Visitor form submitted",
           meta: { skill: "collect", hasContact: Boolean(contact) },
         });
+      }
+    }
+
+    // Armaghan: sample / lookup / follow-up on a real read-only case
+    const armaghanEnabled = await isArmaghanSourceEnabled();
+    const activeArmaghanId = chatSession.skillState?.lastArmaghanTxnId || null;
+    const armaghanIntent = detectArmaghanCaseIntent(text, {
+      hasActiveCase: Boolean(activeArmaghanId),
+    });
+    let awaitingArmaghan = Boolean(chatSession.skillState?.awaitingArmaghanTxnId);
+    const armaghanIdFromText = armaghanIntent.txnId;
+
+    if (
+      awaitingArmaghan &&
+      !armaghanIdFromText &&
+      !armaghanIntent.wantsSample &&
+      !armaghanIntent.wantsLookup &&
+      text.trim().length > 48
+    ) {
+      awaitingArmaghan = false;
+      await patchSession(chatSession.id, {
+        skillState: {
+          ...(chatSession.skillState || {}),
+          awaitingArmaghanTxnId: false,
+        },
+      });
+    }
+
+    async function replyWithArmaghanCase(
+      caseRow: ArmaghanCaseSummary,
+      detail: string,
+    ) {
+      if (caseRow.id > 0 && caseRow.source === "armaghan") {
+        await patchSession(chatSession.id, {
+          skillState: {
+            ...(chatSession.skillState || {}),
+            awaitingArmaghanTxnId: false,
+            lastArmaghanTxnId: caseRow.id,
+            lastArmaghanCaseTitle: caseRow.title,
+          },
+        });
+      }
+      const contentFa = formatArmaghanCaseAnswer(caseRow, locale);
+      const msg = await appendMessage(chatSession.id, {
+        role: "assistant",
+        content: contentFa,
+        confidence: caseRow.source === "armaghan" ? 0.95 : 0.4,
+      });
+      trace.addStep({
+        id: "intent-armaghan-case",
+        label: "Armaghan case",
+        labelFa: "پرونده ارمغان",
+        status: caseRow.source === "armaghan" ? "ok" : "warn",
+        detail,
+        meta: {
+          txnId: caseRow.id || null,
+          source: caseRow.source,
+          stage: caseRow.stage,
+        },
+      });
+      const caseTrace = trace.build({
+        sessionId: chatSession.id,
+        appId: scopeAppId,
+        question: text,
+        provider: "armaghan-case",
+        confidence: caseRow.source === "armaghan" ? 0.95 : 0.4,
+        handoffSuggested: false,
+        status: chatSession.status,
+      });
+      await saveAgentTrace(caseTrace).catch(() => undefined);
+      return withCors(
+        NextResponse.json({
+          sessionId: chatSession.id,
+          accessKey: chatSession.accessKey,
+          message: msg.messages[msg.messages.length - 1],
+          status: chatSession.status,
+          handoffSuggested: false,
+          skillsApplied: ["armaghan-case"],
+          trace: caseTrace,
+        }),
+      );
+    }
+
+    if (
+      armaghanEnabled &&
+      (armaghanIntent.wantsLookup || awaitingArmaghan) &&
+      armaghanIdFromText
+    ) {
+      trace.beginStep();
+      const found = await fetchArmaghanCaseById(armaghanIdFromText);
+      if (!found) {
+        const ask =
+          locale === "en"
+            ? `No Armaghan transaction found with id ${armaghanIdFromText}. Send another id, or ask for a sample case.`
+            : `تراکنش ارمغان با شماره ${armaghanIdFromText.toLocaleString("fa-IR")} پیدا نشد. شماره دیگری بفرستید یا بگویید «یک نمونه پرونده ارمغان».`;
+        const msg = await appendMessage(chatSession.id, {
+          role: "assistant",
+          content: ask,
+          confidence: 0.5,
+        });
+        return withCors(
+          NextResponse.json({
+            sessionId: chatSession.id,
+            accessKey: chatSession.accessKey,
+            message: msg.messages[msg.messages.length - 1],
+            status: chatSession.status,
+            handoffSuggested: false,
+            skillsApplied: ["armaghan-case"],
+          }),
+        );
+      }
+      return replyWithArmaghanCase(
+        found,
+        `Armaghan txn ${armaghanIdFromText}`,
+      );
+    }
+
+    if (armaghanEnabled && armaghanIntent.wantsSample) {
+      trace.beginStep();
+      const sample = await fetchSampleArmaghanCase();
+      return replyWithArmaghanCase(
+        sample,
+        sample.source === "armaghan"
+          ? `Sample Armaghan txn ${sample.id}`
+          : `Armaghan sample unavailable · ${sample.note || ""}`,
+      );
+    }
+
+    if (
+      armaghanEnabled &&
+      armaghanIntent.wantsLookup &&
+      !armaghanIntent.txnId &&
+      !armaghanIntent.wantsSample
+    ) {
+      await patchSession(chatSession.id, {
+        skillState: {
+          ...(chatSession.skillState || {}),
+          awaitingArmaghanTxnId: true,
+        },
+      });
+      const ask =
+        locale === "en"
+          ? "Send the Armaghan transaction id (MakeOverTransactions.Id), or ask for a sample real case."
+          : "شماره تراکنش ارمغان را بفرستید، یا بگویید «یک نمونه پرونده واقعی ارمغان بده».";
+      const msg = await appendMessage(chatSession.id, {
+        role: "assistant",
+        content: ask,
+        confidence: 1,
+      });
+      return withCors(
+        NextResponse.json({
+          sessionId: chatSession.id,
+          accessKey: chatSession.accessKey,
+          message: msg.messages[msg.messages.length - 1],
+          status: chatSession.status,
+          handoffSuggested: false,
+          skillsApplied: ["armaghan-case"],
+        }),
+      );
+    }
+
+    if (
+      armaghanEnabled &&
+      armaghanIntent.followUpAboutCase &&
+      activeArmaghanId
+    ) {
+      trace.beginStep();
+      const current = await fetchArmaghanCaseById(activeArmaghanId);
+      if (current && current.source === "armaghan") {
+        const qn = text
+          .replace(/[ي]/g, "ی")
+          .replace(/[ك]/g, "ک")
+          .toLowerCase();
+        let direct: string | null = null;
+        if (/(چند نفر|تعداد افراد|payed|beneficiar)/.test(qn)) {
+          direct =
+            locale === "en"
+              ? `Case ${current.id} has ${current.payedRows} beneficiary row(s) in PayedMakeOvers.`
+              : `پرونده ${current.id.toLocaleString("fa-IR")} شامل ${current.payedRows.toLocaleString("fa-IR")} ردیف فرد در PayedMakeOvers است.`;
+        } else if (/(مرحله|وضعیت|stage|status)/.test(qn)) {
+          direct =
+            locale === "en"
+              ? `Case ${current.id} is at stage: ${current.stageLabel}. List=${current.hasList ? "yes" : "no"}, bank=${current.hasBank ? "yes" : "no"}.`
+              : `پرونده ${current.id.toLocaleString("fa-IR")} در مرحله «${current.stageLabel}» است. لیست افراد: ${current.hasList ? "دارد" : "ندارد"} · بانک: ${current.hasBank ? "انجام شده" : "انجام نشده"}.`;
+        } else if (/(یارانه|subsidy)/.test(qn)) {
+          direct =
+            locale === "en"
+              ? `Subsidy sum for case ${current.id}: ${current.subsidySum}.`
+              : `جمع یارانه پرونده ${current.id.toLocaleString("fa-IR")}: ${current.subsidySum.toLocaleString("fa-IR")}.`;
+        }
+        if (direct) {
+          const msg = await appendMessage(chatSession.id, {
+            role: "assistant",
+            content: direct,
+            confidence: 0.95,
+          });
+          trace.addStep({
+            id: "intent-armaghan-followup",
+            label: "Armaghan follow-up",
+            labelFa: "پیگیری پرونده ارمغان",
+            status: "ok",
+            detail: `txn ${current.id}`,
+          });
+          return withCors(
+            NextResponse.json({
+              sessionId: chatSession.id,
+              accessKey: chatSession.accessKey,
+              message: msg.messages[msg.messages.length - 1],
+              status: chatSession.status,
+              handoffSuggested: false,
+              skillsApplied: ["armaghan-case"],
+            }),
+          );
+        }
+        // Fall through to RAG/LLM with case context injected below.
       }
     }
 
@@ -507,7 +738,7 @@ export async function POST(req: Request) {
         locale,
       },
     });
-    const chunks = await retrieve(text, {
+    let chunks = await retrieve(text, {
       topK: 3,
       appId: scopeAppId,
       categoryIds,
@@ -515,6 +746,43 @@ export async function POST(req: Request) {
       uploadVisibility,
       locale,
     });
+
+    // Ground follow-up answers on the active Armaghan case (read-only SQL).
+    const armaghanCtxId =
+      chatSession.skillState?.lastArmaghanTxnId || activeArmaghanId || null;
+    if (armaghanEnabled && armaghanCtxId) {
+      const liveCase = await fetchArmaghanCaseById(armaghanCtxId);
+      if (liveCase && liveCase.source === "armaghan") {
+        const armaghanChunk: RetrievedChunk = {
+          score: 1,
+          chunkIndex: 0,
+          chunkText: armaghanCaseContextBlock(liveCase),
+          doc: {
+            id: `armaghan-case-${liveCase.id}`,
+            source: "faq",
+            title: `ارمغان · ${liveCase.title}`,
+            text: armaghanCaseContextBlock(liveCase),
+            tags: ["armaghan", "read-only", "case"],
+            appIds: ["*"],
+            categoryIds: ["armaghan"],
+            governance: {
+              ...defaultGovernance(),
+              status: "published",
+              issuer: "ارمغان / DB_Mostamary",
+              validity: "available_unvalidated",
+              documentNumber: String(liveCase.id),
+            },
+            meta: {
+              corpus: "armaghan",
+              serverIp: "10.1.0.155",
+              databaseName: "DB_Mostamary",
+            },
+          },
+        };
+        chunks = [armaghanChunk, ...chunks];
+      }
+    }
+
     const workflow = workflowEnabled
       ? matchWorkflow({
           question: text,
@@ -573,6 +841,7 @@ export async function POST(req: Request) {
         question: text,
         chunks,
         appId: scopeAppId,
+        model: requestedModel || undefined,
       });
       if (llm.content) {
         content = llm.content;
@@ -615,6 +884,7 @@ export async function POST(req: Request) {
         chunks,
         appId: scopeAppId,
         config: openaiCfg,
+        model: requestedModel || undefined,
       });
       if (llm.used && llm.content) {
         content = llm.content;
@@ -662,6 +932,7 @@ export async function POST(req: Request) {
           chunks,
           appId: scopeAppId,
           config: ollamaCfg,
+          model: requestedModel || undefined,
         });
         if (llm.usedOllama && llm.content) {
           content = llm.content;
@@ -696,6 +967,7 @@ export async function POST(req: Request) {
           chunks: [],
           appId: scopeAppId,
           config: ollamaCfg,
+          model: requestedModel || undefined,
         });
         if (llm.usedOllama && llm.content) {
           content = llm.content;

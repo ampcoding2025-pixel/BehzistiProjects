@@ -100,6 +100,7 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
   const [error, setError] = useState<string | null>(null);
   const [transferEnabled, setTransferEnabled] = useState(true);
   const [collectEnabled, setCollectEnabled] = useState(false);
+  const [selectedModel, setSelectedModel] = useState("auto");
   const [visitor, setVisitor] = useState<{ name: string; contact: string } | null>(
     null,
   );
@@ -110,23 +111,29 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
       const seed: WidgetMessage[] = [];
       try {
         const base = apiBaseUrl.replace(/\/$/, "");
-        const res = await fetch(`${base}/api/skills?active=1&locale=${fa ? "fa" : "en"}`, {
+        const res = await fetch(`${base}/api/skills?locale=${fa ? "fa" : "en"}`, {
           cache: "no-store",
           headers,
         });
         const data = (await res.json()) as {
           enabledKeys?: string[];
           skills?: Array<{
+            id?: string;
             key: string;
+            enabled?: boolean;
             config?: {
               messageFa?: string;
               messageEn?: string;
             };
           }>;
         };
-        const enabled = new Set(data.enabledKeys || []);
+        const enabled = new Set(
+          data.enabledKeys ||
+            (data.skills || []).filter((s) => s.enabled).map((s) => s.key),
+        );
         setTransferEnabled(enabled.has("transfer"));
-        setCollectEnabled(enabled.has("collect"));
+        const collect = data.skills?.find((s) => s.key === "collect");
+        setCollectEnabled(Boolean(collect?.enabled ?? enabled.has("collect")));
         if (enabled.has("welcome")) {
           const welcomeSkill = data.skills?.find((s) => s.key === "welcome");
           seed.push({
@@ -210,6 +217,7 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
         message: trimmed,
         userLabel: visitor?.name || userLabel,
         visitor: visitor || undefined,
+        model: selectedModel,
       });
       setSessionId(data.sessionId);
       setStatus(data.status);
@@ -292,16 +300,21 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
             busy={busy}
             error={error}
             quickReplies={quickChips}
-            collectForm={
-              collectEnabled
-                ? {
-                    enabled: true,
-                    completed: Boolean(visitor),
-                    visitor: visitor || undefined,
-                    onSubmit: (info) => setVisitor(info),
-                  }
-                : null
-            }
+            selectedModel={selectedModel}
+            onModelChange={setSelectedModel}
+            collectSkillEnabled={collectEnabled}
+            onSkillToggle={(skill) => {
+              if (skill.key === "collect") {
+                setCollectEnabled(skill.enabled);
+                if (!skill.enabled) setVisitor(null);
+              }
+            }}
+            collectForm={{
+              enabled: collectEnabled,
+              completed: Boolean(visitor),
+              visitor: visitor || undefined,
+              onSubmit: (info) => setVisitor(info),
+            }}
             footer={
               <>
                 {showFaqPanel ? (

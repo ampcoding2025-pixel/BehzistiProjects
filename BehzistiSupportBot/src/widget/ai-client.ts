@@ -23,6 +23,7 @@ export type AiClient = {
     message: string;
     userLabel?: string;
     visitor?: { name: string; contact: string };
+    model?: string;
   }) => Promise<ChatSendResponse>;
   getSession: (
     sessionId: string,
@@ -49,7 +50,7 @@ export function createAiClient(config: SupportChatConfig): AiClient {
   };
 
   return {
-    async sendMessage({ sessionId, accessKey, message, userLabel, visitor }) {
+    async sendMessage({ sessionId, accessKey, message, userLabel, visitor, model }) {
       const res = await fetch(joinUrl(config.apiBaseUrl, "/api/chat"), {
         method: "POST",
         headers: {
@@ -62,6 +63,7 @@ export function createAiClient(config: SupportChatConfig): AiClient {
           message,
           userLabel: userLabel ?? visitor?.name ?? config.userLabel,
           appId: config.appId,
+          ...(model ? { model } : {}),
           ...(visitor ? { visitor } : {}),
         }),
       });

@@ -42,12 +42,12 @@ function mergeBuiltinDefaults(skills: SkillRecord[]): SkillRecord[] {
         kind: "builtin",
         removable: false,
         key: d.key,
-        // Keep user toggles/config; refresh labels from defaults if empty
-        titleFa: existing.titleFa || d.titleFa,
-        titleEn: existing.titleEn || d.titleEn,
-        descriptionFa: existing.descriptionFa || d.descriptionFa,
-        descriptionEn: existing.descriptionEn || d.descriptionEn,
-        icon: existing.icon || d.icon,
+        // Keep user toggles/config; builtin labels always follow code defaults
+        titleFa: d.titleFa,
+        titleEn: d.titleEn,
+        descriptionFa: d.descriptionFa,
+        descriptionEn: d.descriptionEn,
+        icon: d.icon || existing.icon,
         config: { ...d.config, ...existing.config },
       });
       byKey.delete(d.key);

@@ -40,11 +40,21 @@ type SpeechRecognitionLike = {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
+  onresult:
+    | ((event: {
+        resultIndex: number;
+        results: ArrayLike<{
+          isFinal?: boolean;
+          0?: { transcript: string };
+          length: number;
+        }>;
+      }) => void)
+    | null;
+  onerror: ((event?: { error?: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
+  abort?: () => void;
 };
 
 function getSpeechRecognition(): (new () => SpeechRecognitionLike) | null {
@@ -65,7 +75,7 @@ type Props = {
   messages: AgentChatMessage[];
   input: string;
   onInputChange: (value: string) => void;
-  onSend: (text: string) => void;
+  onSend: (text: string, meta?: { model?: string }) => void;
   busy?: boolean;
   placeholder?: string;
   sendLabel?: string;
@@ -83,7 +93,54 @@ type Props = {
   showHeader?: boolean;
   /** Inline visitor form (collect skill) — not separate chat turns */
   collectForm?: CollectFormConfig | null;
+  /** Show model / attach / skills tools in composer */
+  showComposerTools?: boolean;
+  selectedModel?: string;
+  onModelChange?: (model: string) => void;
+  modelOptions?: string[];
+  /** Fired when any skill is toggled from the + menu */
+  onSkillToggle?: (skill: { id: string; key: string; enabled: boolean }) => void;
+  /** @deprecated use onSkillToggle */
+  onCollectToggle?: (enabled: boolean) => void;
+  collectSkillEnabled?: boolean;
+  onAttachFiles?: (files: File[]) => void;
 };
+
+type SkillListItem = {
+  id: string;
+  key: string;
+  enabled: boolean;
+  title: string;
+};
+
+type ComposerIconPrefs = {
+  attach: boolean;
+  model: boolean;
+  mic: boolean;
+};
+
+const ICON_PREFS_KEY = "behzisti-chat-composer-icons";
+const DEFAULT_ICON_PREFS: ComposerIconPrefs = {
+  attach: true,
+  model: true,
+  mic: true,
+};
+
+function loadIconPrefs(): ComposerIconPrefs {
+  if (typeof window === "undefined") return DEFAULT_ICON_PREFS;
+  try {
+    const raw = window.localStorage.getItem(ICON_PREFS_KEY);
+    if (!raw) return DEFAULT_ICON_PREFS;
+    const parsed = JSON.parse(raw) as Partial<ComposerIconPrefs>;
+    return {
+      attach: parsed.attach !== false,
+      model: parsed.model !== false,
+      mic: parsed.mic !== false,
+    };
+  } catch {
+    return DEFAULT_ICON_PREFS;
+  }
+}
 
 export function AgentChatPanel({
   dir: dirProp,
@@ -109,10 +166,24 @@ export function AgentChatPanel({
   showMic = true,
   showHeader = true,
   collectForm = null,
+  showComposerTools = true,
+  selectedModel: selectedModelProp,
+  onModelChange,
+  modelOptions,
+  onSkillToggle,
+  onCollectToggle,
+  collectSkillEnabled,
+  onAttachFiles,
 }: Props) {
   const { locale, dir: localeDir, t } = useLocale();
   const dir = dirProp ?? localeDir;
   const fa = locale === "fa";
+  const [internalModel, setInternalModel] = useState("auto");
+  const selectedModel = selectedModelProp ?? internalModel;
+  const setSelectedModel = onModelChange ?? setInternalModel;
+  const [skills, setSkills] = useState<SkillListItem[]>([]);
+  const [skillsBusyId, setSkillsBusyId] = useState<string | null>(null);
+  const [iconPrefs, setIconPrefs] = useState<ComposerIconPrefs>(DEFAULT_ICON_PREFS);
 
   const title = titleProp ?? t.nav.aiAgent;
   const subtitle =
@@ -133,16 +204,55 @@ export function AgentChatPanel({
 
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const baseBeforeVoiceRef = useRef("");
+  const finalVoiceRef = useRef("");
+  const wantListenRef = useRef(false);
   const [listening, setListening] = useState(false);
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [models, setModels] = useState<string[]>(modelOptions ?? ["auto"]);
   const [statusPhase, setStatusPhase] = useState<
     "searching" | "thinking" | "typing"
   >("searching");
 
   useEffect(() => {
+    setIconPrefs(loadIconPrefs());
+  }, []);
+
+  useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages, busy, statusPhase]);
+
+  useEffect(() => {
+    if (!showComposerTools) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(
+          `/api/skills?locale=${encodeURIComponent(locale || "fa")}`,
+          { cache: "no-store" },
+        );
+        const data = (await res.json()) as { skills?: SkillListItem[] };
+        if (!cancelled && Array.isArray(data.skills)) {
+          setSkills(
+            data.skills.map((s) => ({
+              id: s.id,
+              key: s.key,
+              enabled: !!s.enabled,
+              title: s.title,
+            })),
+          );
+        }
+      } catch {
+        /* ignore */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [locale, showComposerTools]);
 
   useEffect(() => {
     if (!busy) {
@@ -160,15 +270,55 @@ export function AgentChatPanel({
 
   useEffect(() => {
     return () => {
-      recognitionRef.current?.stop();
+      wantListenRef.current = false;
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        /* ignore */
+      }
       recognitionRef.current = null;
     };
   }, []);
 
+  useEffect(() => {
+    if (modelOptions?.length) {
+      setModels(modelOptions);
+      return;
+    }
+    if (!showComposerTools) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/ai/models", { cache: "no-store" });
+        const data = (await res.json()) as { models?: string[] };
+        if (!cancelled && Array.isArray(data.models) && data.models.length) {
+          setModels(data.models);
+        }
+      } catch {
+        /* keep auto */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [modelOptions, showComposerTools]);
+
+  useEffect(() => {
+    if (!plusOpen) return;
+    function onDoc(e: MouseEvent) {
+      const t = e.target as HTMLElement | null;
+      if (t?.closest?.("[data-plus-menu]")) return;
+      setPlusOpen(false);
+    }
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, [plusOpen]);
+
   function submit(text: string) {
     const trimmed = text.trim();
     if (!trimmed || busy) return;
-    onSend(trimmed);
+    if (listening) stopVoice();
+    onSend(trimmed, { model: selectedModel });
   }
 
   function onSubmit(e: FormEvent) {
@@ -183,41 +333,80 @@ export function AgentChatPanel({
     }
   }
 
+  function applyVoiceText(finalPart: string, interimPart: string) {
+    const base = baseBeforeVoiceRef.current;
+    const joined = [base, finalPart, interimPart]
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join(" ");
+    onInputChange(joined);
+  }
+
+  function stopVoice() {
+    wantListenRef.current = false;
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      /* ignore */
+    }
+    recognitionRef.current = null;
+    setListening(false);
+  }
+
   function toggleVoice() {
     const Ctor = getSpeechRecognition();
     if (!Ctor) {
       onInputChange(
         input ||
           (fa
-            ? "مرورگر شما از ورودی صوتی پشتیبانی نمی‌کند."
-            : "Voice input is not supported in this browser."),
+            ? "مرورگر شما از ورودی صوتی پشتیبانی نمی‌کند. در Chrome یا Edge امتحان کنید."
+            : "Voice input is not supported in this browser. Try Chrome or Edge."),
       );
       return;
     }
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      recognitionRef.current = null;
-      setListening(false);
+    if (listening) {
+      stopVoice();
       return;
     }
+
+    baseBeforeVoiceRef.current = input.trim();
+    finalVoiceRef.current = "";
+    wantListenRef.current = true;
+
     const recognition = new Ctor();
     recognition.lang = fa ? "fa-IR" : "en-US";
-    recognition.continuous = false;
-    recognition.interimResults = false;
+    recognition.continuous = true;
+    recognition.interimResults = true;
     recognition.onresult = (event) => {
-      const transcript = Array.from(event.results)
-        .map((r) => r[0]?.transcript || "")
-        .join(" ")
-        .trim();
-      if (transcript) {
-        onInputChange(input ? `${input} ${transcript}` : transcript);
+      let interim = "";
+      let finals = finalVoiceRef.current;
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const row = event.results[i];
+        const piece = row?.[0]?.transcript || "";
+        if (row?.isFinal) {
+          finals = `${finals} ${piece}`.trim();
+        } else {
+          interim = `${interim} ${piece}`.trim();
+        }
       }
+      finalVoiceRef.current = finals;
+      applyVoiceText(finals, interim);
     };
     recognition.onerror = () => {
-      setListening(false);
-      recognitionRef.current = null;
+      if (!wantListenRef.current) {
+        setListening(false);
+        recognitionRef.current = null;
+      }
     };
     recognition.onend = () => {
+      if (wantListenRef.current) {
+        try {
+          recognition.start();
+          return;
+        } catch {
+          /* fall through */
+        }
+      }
       setListening(false);
       recognitionRef.current = null;
     };
@@ -228,8 +417,90 @@ export function AgentChatPanel({
     } catch {
       setListening(false);
       recognitionRef.current = null;
+      wantListenRef.current = false;
     }
   }
+
+  async function handleFiles(fileList: FileList | null) {
+    if (!fileList?.length) return;
+    const files = Array.from(fileList);
+    if (onAttachFiles) {
+      onAttachFiles(files);
+      return;
+    }
+    const parts: string[] = [];
+    for (const file of files.slice(0, 3)) {
+      const isText =
+        file.type.startsWith("text/") ||
+        /\.(txt|md|csv|json|log|fa|en)$/i.test(file.name);
+      if (isText && file.size < 200_000) {
+        try {
+          const text = await file.text();
+          parts.push(
+            fa
+              ? `[پیوست: ${file.name}]\n${text.trim().slice(0, 8000)}`
+              : `[Attachment: ${file.name}]\n${text.trim().slice(0, 8000)}`,
+          );
+        } catch {
+          parts.push(fa ? `[پیوست: ${file.name}]` : `[Attachment: ${file.name}]`);
+        }
+      } else {
+        parts.push(fa ? `[پیوست: ${file.name}]` : `[Attachment: ${file.name}]`);
+      }
+    }
+    const chunk = parts.join("\n\n");
+    onInputChange(input ? `${input}\n\n${chunk}` : chunk);
+  }
+
+  function setIconPref(key: keyof ComposerIconPrefs, value: boolean) {
+    setIconPrefs((prev) => {
+      const next = { ...prev, [key]: value };
+      try {
+        window.localStorage.setItem(ICON_PREFS_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }
+
+  async function toggleSkill(skill: SkillListItem, enabled: boolean) {
+    setSkillsBusyId(skill.id);
+    setSkills((prev) =>
+      prev.map((s) => (s.id === skill.id ? { ...s, enabled } : s)),
+    );
+    try {
+      const res = await fetch("/api/skills", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "toggle", id: skill.id, enabled }),
+      });
+      if (!res.ok) throw new Error("toggle failed");
+      const data = (await res.json()) as { skill?: { enabled?: boolean } };
+      const nextEnabled = Boolean(data.skill?.enabled ?? enabled);
+      setSkills((prev) =>
+        prev.map((s) =>
+          s.id === skill.id ? { ...s, enabled: nextEnabled } : s,
+        ),
+      );
+      onSkillToggle?.({ id: skill.id, key: skill.key, enabled: nextEnabled });
+      if (skill.key === "collect" && !onSkillToggle) onCollectToggle?.(nextEnabled);
+    } catch {
+      setSkills((prev) =>
+        prev.map((s) => (s.id === skill.id ? { ...s, enabled: !enabled } : s)),
+      );
+    } finally {
+      setSkillsBusyId(null);
+    }
+  }
+
+  const collectFromSkills = skills.find((s) => s.key === "collect");
+  const showCollectForm =
+    (typeof collectSkillEnabled === "boolean"
+      ? collectSkillEnabled
+      : collectFromSkills
+        ? collectFromSkills.enabled
+        : Boolean(collectForm?.enabled)) && Boolean(collectForm);
 
   return (
     <div
@@ -435,7 +706,7 @@ export function AgentChatPanel({
             </p>
           ) : null}
 
-          {collectForm?.enabled ? (
+          {showCollectForm && collectForm ? (
             <CollectVisitorForm
               dir={dir}
               completed={collectForm.completed}
@@ -445,7 +716,42 @@ export function AgentChatPanel({
           ) : null}
 
           <div className="lg-widget__composer-wrap">
+            {listening ? (
+              <span className="lg-widget__listening-hint" aria-live="polite">
+                {fa ? "در حال شنیدن… متن نوشته می‌شود" : "Listening… writing what it hears"}
+              </span>
+            ) : null}
             <form className="lg-widget__composer" onSubmit={onSubmit}>
+              {showComposerTools && iconPrefs.attach ? (
+                <button
+                  type="button"
+                  className="lg-widget__attach"
+                  aria-label={fa ? "پیوست فایل" : "Attach file"}
+                  disabled={busy}
+                  onClick={() => fileRef.current?.click()}
+                >
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+                    <path
+                      d="M21.44 11.05l-8.49 8.49a5.5 5.5 0 01-7.78-7.78l8.49-8.49a3.5 3.5 0 014.95 4.95l-8.5 8.49a1.5 1.5 0 01-2.12-2.12l7.78-7.78"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </button>
+              ) : null}
+              <input
+                ref={fileRef}
+                type="file"
+                multiple
+                hidden
+                accept=".txt,.md,.csv,.json,.log,.pdf,.png,.jpg,.jpeg,.webp"
+                onChange={(e) => {
+                  void handleFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
               <textarea
                 ref={inputRef}
                 data-testid="message-input"
@@ -464,7 +770,28 @@ export function AgentChatPanel({
                 style={{ height: "45px" }}
               />
               <div className="lg-widget__send-wrap">
-                {showMic ? (
+                {showComposerTools && iconPrefs.model ? (
+                  <label className="lg-widget__model">
+                    <span className="lg-widget__sr-only">
+                      {fa ? "مدل" : "Model"}
+                    </span>
+                    <select
+                      value={selectedModel}
+                      disabled={busy}
+                      aria-label={fa ? "انتخاب مدل" : "Select model"}
+                      onChange={(e) => setSelectedModel(e.target.value)}
+                    >
+                      {(models.includes("auto") ? models : ["auto", ...models]).map(
+                        (m) => (
+                          <option key={m} value={m}>
+                            {m === "auto" ? (fa ? "خودکار" : "Auto") : m}
+                          </option>
+                        ),
+                      )}
+                    </select>
+                  </label>
+                ) : null}
+                {showMic && iconPrefs.mic ? (
                   <button
                     type="button"
                     data-testid="voice-input"
@@ -491,6 +818,107 @@ export function AgentChatPanel({
                       />
                     </svg>
                   </button>
+                ) : null}
+                {showComposerTools ? (
+                  <div className="lg-widget__plus-wrap" data-plus-menu>
+                    <button
+                      type="button"
+                      className={`lg-widget__plus lg-widget__send${
+                        plusOpen ? " lg-widget__send--ready is-open" : ""
+                      }`}
+                      aria-label={fa ? "مهارت‌ها" : "Skills"}
+                      aria-expanded={plusOpen}
+                      disabled={busy}
+                      onClick={() => setPlusOpen((v) => !v)}
+                    >
+                      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">
+                        <path
+                          d="M12 5v14M5 12h14"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                    </button>
+                    {plusOpen ? (
+                      <div className="lg-widget__plus-menu" role="menu">
+                        <div className="lg-widget__plus-section">
+                          {fa ? "مهارت‌ها" : "Skills"}
+                        </div>
+                        {skills.length === 0 ? (
+                          <p className="lg-widget__plus-empty">
+                            {fa ? "مهارتی یافت نشد." : "No skills found."}
+                          </p>
+                        ) : (
+                          skills.map((skill) => (
+                            <label
+                              key={skill.id}
+                              className="lg-widget__skill-row"
+                              role="menuitemcheckbox"
+                              aria-checked={skill.enabled}
+                            >
+                              <span className="lg-widget__skill-title" title={skill.title}>
+                                {skill.title}
+                              </span>
+                              <span className="lg-widget__skill-switch">
+                                <input
+                                  type="checkbox"
+                                  checked={skill.enabled}
+                                  disabled={busy || skillsBusyId === skill.id}
+                                  onChange={(e) =>
+                                    void toggleSkill(skill, e.target.checked)
+                                  }
+                                />
+                                <span
+                                  className={`lg-widget__skill-track${
+                                    skill.enabled ? " is-on" : ""
+                                  }`}
+                                />
+                              </span>
+                            </label>
+                          ))
+                        )}
+                        <div className="lg-widget__plus-section">
+                          {fa ? "آیکون‌های کادر گفتگو" : "Chat box icons"}
+                        </div>
+                        {(
+                          [
+                            ["attach", fa ? "پیوست" : "Attach"],
+                            ["model", fa ? "مدل (Auto)" : "Model (Auto)"],
+                            ["mic", fa ? "میکروفون" : "Microphone"],
+                          ] as Array<[keyof ComposerIconPrefs, string]>
+                        ).map(([key, label]) => (
+                          <label
+                            key={key}
+                            className="lg-widget__skill-row"
+                            role="menuitemcheckbox"
+                            aria-checked={iconPrefs[key]}
+                          >
+                            <span className="lg-widget__skill-title">{label}</span>
+                            <span className="lg-widget__skill-switch">
+                              <input
+                                type="checkbox"
+                                checked={iconPrefs[key]}
+                                onChange={(e) => setIconPref(key, e.target.checked)}
+                              />
+                              <span
+                                className={`lg-widget__skill-track${
+                                  iconPrefs[key] ? " is-on" : ""
+                                }`}
+                              />
+                            </span>
+                          </label>
+                        ))}
+                        <a
+                          className="lg-widget__plus-item"
+                          href="/skills"
+                          onClick={() => setPlusOpen(false)}
+                        >
+                          <span>{fa ? "صفحه مهارت‌ها" : "Skills page"}</span>
+                        </a>
+                      </div>
+                    ) : null}
+                  </div>
                 ) : null}
                 <button
                   data-testid="send-message"

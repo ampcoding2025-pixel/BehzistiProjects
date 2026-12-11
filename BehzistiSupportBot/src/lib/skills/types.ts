@@ -66,4 +66,9 @@ export type SessionSkillState = {
   /** Waiting for Didban CookieId / tracking number */
   awaitingCookieId?: boolean;
   lastCookieId?: number;
+  /** Waiting for Armaghan transaction id */
+  awaitingArmaghanTxnId?: boolean;
+  /** Active Armaghan case for follow-up questions */
+  lastArmaghanTxnId?: number;
+  lastArmaghanCaseTitle?: string;
 };

@@ -47,6 +47,11 @@ export function ChatWidget() {
   const [teamId, setTeamId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [transferEnabled, setTransferEnabled] = useState(true);
+  const [collectEnabled, setCollectEnabled] = useState(false);
+  const [selectedModel, setSelectedModel] = useState("auto");
+  const [visitor, setVisitor] = useState<{ name: string; contact: string } | null>(
+    null,
+  );
 
   const fallbackWelcome = fa
     ? "سلام، به سامانه هوشمند پاسخگویی و پشتیبانی سازمانی خوش آمدید. سؤال خود را بنویسید."
@@ -62,18 +67,25 @@ export function ChatWidget() {
     (async () => {
       const seed: ChatMessage[] = [];
       try {
-        const res = await fetch(`/api/skills?active=1&locale=${fa ? "fa" : "en"}`, {
+        const res = await fetch(`/api/skills?locale=${fa ? "fa" : "en"}`, {
           cache: "no-store",
         });
         const data = (await res.json()) as {
           enabledKeys?: string[];
           skills?: Array<{
+            id?: string;
             key: string;
+            enabled?: boolean;
             config?: { messageFa?: string; messageEn?: string; askNameFa?: string; askNameEn?: string };
           }>;
         };
-        const enabled = new Set(data.enabledKeys || []);
+        const enabled = new Set(
+          data.enabledKeys ||
+            (data.skills || []).filter((s) => s.enabled).map((s) => s.key),
+        );
         setTransferEnabled(enabled.has("transfer"));
+        const collect = data.skills?.find((s) => s.key === "collect");
+        setCollectEnabled(Boolean(collect?.enabled ?? enabled.has("collect")));
         if (enabled.has("welcome")) {
           const welcomeSkill = data.skills?.find((s) => s.key === "welcome");
           const content =
@@ -150,6 +162,10 @@ export function ChatWidget() {
         body: JSON.stringify({
           message: trimmed,
           sessionId: sessionId ?? undefined,
+          model: selectedModel,
+          ...(visitor
+            ? { visitor: { name: visitor.name, contact: visitor.contact } }
+            : {}),
         }),
       });
       if (!res.ok) throw new Error("send failed");
@@ -266,6 +282,21 @@ export function ChatWidget() {
           onSend={(text) => void send(text)}
           busy={busy}
           error={error}
+          selectedModel={selectedModel}
+          onModelChange={setSelectedModel}
+          collectSkillEnabled={collectEnabled}
+          onSkillToggle={(skill) => {
+            if (skill.key === "collect") {
+              setCollectEnabled(skill.enabled);
+              if (!skill.enabled) setVisitor(null);
+            }
+          }}
+          collectForm={{
+            enabled: collectEnabled,
+            completed: Boolean(visitor),
+            visitor: visitor || undefined,
+            onSubmit: (info) => setVisitor(info),
+          }}
         />
       </div>
     </div>

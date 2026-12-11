@@ -22,6 +22,7 @@
     "@microsoft/copilot-sdk-win32-x64": "^2.0.1",
     "jose": "^6.2.19",
     "mammoth": "^1.13.1",
+    "mssql": "^12.8.4",
     "next": "15.1.0",
     "pdf-parse": "^2.4.5",
     "pg": "^8.23.1",
@@ -31,6 +32,7 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@types/mssql": "^12.3.2",
     "@types/node": "^20",
     "@types/pdf-parse": "^1.1.5",
     "@types/pg": "^8.23.1",

@@ -29,10 +29,12 @@ export const DEFAULT_SKILLS: SkillRecord[] = [
     id: "skill-collect",
     kind: "builtin",
     key: "collect",
-    titleFa: "جمع‌آوری اطلاعات مراجعین",
-    titleEn: "Collect client details",
-    descriptionFa: "در شروع گفتگو نام و اطلاعات تماس مراجعین را بپرسد.",
-    descriptionEn: "Ask for the client's name and contact info at the start of a chat.",
+    titleFa: "اطلاعات تماس مراجع",
+    titleEn: "Visitor contact details",
+    descriptionFa:
+      "فرم اطلاعات تماس مراجع را در شروع گفتگو نمایش دهد (نام و تلفن/ایمیل). از صفحه مهارت‌ها یا دکمه + در چت قابل فعال/غیرفعال‌سازی است.",
+    descriptionEn:
+      "Show the visitor contact form at chat start (name and phone/email). Toggle from Skills or the chat + menu.",
     icon: "id",
     enabled: true,
     removable: false,

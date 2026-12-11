@@ -33,94 +33,150 @@ export async function OPTIONS(req: Request) {
 
 export async function GET(req: Request) {
   const withCors = (res: NextResponse) => applyCors(req, res);
-  const auth = await requireAuth(req);
-  if (!auth.ok) return auth.error;
+  try {
+    const auth = await requireAuth(req);
+    if (!auth.ok) return auth.error;
 
-  const routing = await getRoutingStore();
-  const op = buildOperatorContext(auth, routing.agents);
-  const allowed =
-    op.bypassed ||
-    hasPermission(op, "manageUsers") ||
-    op.agent?.role === "admin";
-  if (!allowed) {
-    return withCors(
-      NextResponse.json({ error: "FORBIDDEN_MANAGE_USERS" }, { status: 403 }),
-    );
-  }
+    const routing = await getRoutingStore();
+    const op = buildOperatorContext(auth, routing.agents);
+    const allowed =
+      op.bypassed ||
+      hasPermission(op, "manageUsers") ||
+      op.agent?.role === "admin";
+    if (!allowed) {
+      return withCors(
+        NextResponse.json({ error: "FORBIDDEN_MANAGE_USERS" }, { status: 403 }),
+      );
+    }
 
-  const sessions = await listAuthSessions();
-  for (const s of sessions) {
-    await upsertSsoDirectoryUser(s.user).catch(() => undefined);
-  }
-  const directory = await listSsoDirectoryUsers();
+    // Sync missing local users only (avoid rewriting every SSO session on each load).
+    try {
+      const { listLocalUsersPublic } = await import("@/lib/local-auth/users");
+      const { getSsoDirectoryUser, ssoAclKey } = await import(
+        "@/lib/sso/directory"
+      );
+      const locals = await listLocalUsersPublic();
+      for (const local of locals) {
+        const authUser = {
+          id: local.id,
+          userName: local.username,
+          displayName: local.displayName,
+          email: `${local.username}@local.behzisti`,
+          loginMethod: "local" as const,
+          loggedInAt: new Date().toISOString(),
+        };
+        const existing = await getSsoDirectoryUser(ssoAclKey(authUser));
+        if (!existing) {
+          await upsertSsoDirectoryUser(authUser).catch(() => undefined);
+        }
+      }
+    } catch (syncErr) {
+      console.warn("[admin/users] local sync skipped", syncErr);
+    }
 
-  const users = directory.map((d) => {
-    const session = sessions.find(
-      (s) =>
-        s.user.id === d.id ||
-        s.user.userName === d.userName ||
-        s.user.personalCode === d.personalCode,
-    );
-    const agent = session
-      ? findAgentForUser(session.user, routing.agents)
-      : routing.agents.find(
-          (a) =>
-            a.id === d.key ||
-            a.id === d.userName ||
-            (a.email || "").toLowerCase() === (d.email || "").toLowerCase(),
+    const [directory, sessions] = await Promise.all([
+      listSsoDirectoryUsers(),
+      listAuthSessions().catch(() => []),
+    ]);
+
+    const users = directory.map((d) => {
+      const session = sessions.find(
+        (s) =>
+          s.user.id === d.id ||
+          s.user.userName === d.userName ||
+          s.user.personalCode === d.personalCode,
+      );
+      const agent = session
+        ? findAgentForUser(session.user, routing.agents)
+        : routing.agents.find(
+            (a) =>
+              !a.deleted &&
+              (a.id === d.key ||
+                a.id === d.userName ||
+                (a.email || "").toLowerCase() === (d.email || "").toLowerCase()),
+          );
+      const userKeys = [d.key, agent?.id, d.userName, d.personalCode].filter(
+        Boolean,
+      ) as string[];
+      let orgLevels: Array<{
+        departmentId: string;
+        departmentName: string;
+        orgNodeId: string;
+        orgNodeName: string;
+        title: string | null;
+      }> = [];
+      try {
+        orgLevels = routing.departments.flatMap((dept) =>
+          getUserOrgNodes(dept, userKeys).map((n) => ({
+            departmentId: dept.id,
+            departmentName: dept.name,
+            orgNodeId: n.id,
+            orgNodeName: n.name,
+            title: n.title || null,
+          })),
         );
-    const userKeys = [d.key, agent?.id, d.userName, d.personalCode].filter(
-      Boolean,
-    ) as string[];
-    const orgLevels = routing.departments.flatMap((dept) =>
-      getUserOrgNodes(dept, userKeys).map((n) => ({
-        departmentId: dept.id,
-        departmentName: dept.name,
-        orgNodeId: n.id,
-        orgNodeName: n.name,
-        title: n.title || null,
-      })),
-    );
-    return {
-      sessionId: session?.sessionId || null,
-      loggedInAt: d.lastLoginAt,
-      updatedAt: d.lastLoginAt,
-      approvalStatus: d.approvalStatus,
-      onboardingComplete: d.onboardingComplete,
-      departmentId: d.departmentId || d.requestedDepartmentId || null,
-      orgLevels,
-      user: {
-        id: d.id,
-        userName: d.userName,
-        personalCode: d.personalCode,
-        nationalCode: d.nationalCode,
-        displayName: d.displayName,
-        email: d.email,
-        key: d.key,
-      },
-      agent: agent
-        ? {
-            id: agent.id,
-            name: agent.name,
-            role: agent.role,
-            access: agent.access,
-            departmentId: agent.departmentId,
-            teamId: agent.teamId,
-            online: agent.online,
-          }
-        : null,
-    };
-  });
+      } catch {
+        orgLevels = [];
+      }
+      return {
+        sessionId: session?.sessionId || null,
+        loggedInAt: d.lastLoginAt,
+        updatedAt: d.lastLoginAt,
+        approvalStatus: d.approvalStatus,
+        onboardingComplete: d.onboardingComplete,
+        departmentId: d.departmentId || d.requestedDepartmentId || null,
+        requestedRole: d.requestedRole || null,
+        assignedRole: d.assignedRole || null,
+        orgLevels,
+        user: {
+          id: d.id,
+          userName: d.userName,
+          personalCode: d.personalCode,
+          nationalCode: d.nationalCode,
+          displayName: d.displayName,
+          email: d.email,
+          key: d.key,
+        },
+        agent: agent
+          ? {
+              id: agent.id,
+              name: agent.name,
+              role: agent.role,
+              departmentId: agent.departmentId,
+              teamId: agent.teamId,
+              online: agent.online,
+            }
+          : null,
+      };
+    });
 
-  return withCors(
-    NextResponse.json({
-      ok: true,
-      users,
-      agents: routing.agents.filter((a) => !a.deleted),
-      departments: routing.departments,
-      teams: routing.teams,
-    }),
-  );
+    return withCors(
+      NextResponse.json({
+        ok: true,
+        users,
+        departments: routing.departments.map((d) => ({
+          id: d.id,
+          name: d.name,
+        })),
+        teams: routing.teams.map((t) => ({
+          id: t.id,
+          name: t.name,
+          departmentId: t.departmentId,
+        })),
+      }),
+    );
+  } catch (error) {
+    console.error("[admin/users GET]", error);
+    return withCors(
+      NextResponse.json(
+        {
+          error: "ADMIN_USERS_LOAD_FAILED",
+          detail: error instanceof Error ? error.message : "unknown",
+        },
+        { status: 500 },
+      ),
+    );
+  }
 }
 
 export async function POST(req: Request) {
@@ -206,15 +262,17 @@ export async function POST(req: Request) {
     const dept =
       departmentId ||
       directory.departmentId ||
+      directory.requestedDepartmentId ||
       routing.departments[0]?.id ||
       "";
     const team =
       routing.teams.find((t) => t.departmentId === dept) || routing.teams[0];
-    if (dept && team) {
+    // Always provision a LiveAgent row so approved users get shell access + playground layout.
+    if (team) {
       await upsertAgent({
         id: directory.key,
         name: directory.displayName,
-        departmentId: dept,
+        departmentId: dept || team.departmentId,
         teamId: team.id,
         email: directory.email || `${directory.key}@behzisti.local`,
         online: true,

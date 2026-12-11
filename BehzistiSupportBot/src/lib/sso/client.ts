@@ -23,6 +23,10 @@ function basicAuthHeader(clientId: string, clientSecret: string): string {
   return `Basic ${raw}`;
 }
 
+function withTimeout(ms: number): AbortSignal {
+  return AbortSignal.timeout(ms);
+}
+
 export async function exchangeAuthorizationCode(code: string): Promise<SsoTokenResponse> {
   const cfg = getSsoConfig();
   const body = new URLSearchParams({
@@ -40,6 +44,7 @@ export async function exchangeAuthorizationCode(code: string): Promise<SsoTokenR
     },
     body,
     cache: "no-store",
+    signal: withTimeout(12_000),
   });
 
   const text = await res.text();
@@ -65,6 +70,7 @@ export async function verifyAccessToken(accessToken: string): Promise<void> {
   const cfg = getSsoConfig();
   const jwks = createRemoteJWKSet(
     new URL(`${cfg.ssoBaseUrl}/.well-known/openid-configuration/jwks`),
+    { timeoutDuration: 8_000 },
   );
   await jwtVerify(accessToken, jwks, {
     // Org SSO may use opaque or custom iss/aud; signature check is the primary gate.
@@ -77,6 +83,7 @@ export async function fetchUserInfo(accessToken: string): Promise<SsoUserInfo> {
     method: "GET",
     headers: { Authorization: `Bearer ${accessToken}` },
     cache: "no-store",
+    signal: withTimeout(10_000),
   });
   const text = await res.text();
   if (!res.ok) {

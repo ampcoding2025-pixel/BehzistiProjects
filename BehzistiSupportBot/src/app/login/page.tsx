@@ -11,11 +11,9 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <main className="mg-login" dir="rtl">
-          <div className="mg-login__shell">
-            <section className="mg-login__card">
-              <p className="mg-login__hint">…</p>
-            </section>
+        <main className="mg-login" dir="rtl" lang="fa">
+          <div className="mg-login__page">
+            <p className="mg-login__subtitle">در حال بارگذاری…</p>
           </div>
         </main>
       }

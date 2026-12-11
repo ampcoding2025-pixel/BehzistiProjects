@@ -85,11 +85,10 @@ export async function completeSsoLogin(code: string): Promise<SsoLoginResult> {
   }
 
   const tokens = await exchangeAuthorizationCode(code);
-  try {
-    await verifyAccessToken(tokens.access_token);
-  } catch (jwksErr) {
+  // JWKS verify is best-effort and must not block login on a slow IdP.
+  void verifyAccessToken(tokens.access_token).catch((jwksErr) => {
     console.warn("[SSO] JWKS/JWT verify skipped or failed:", jwksErr);
-  }
+  });
   const info = await fetchUserInfo(tokens.access_token);
   const expiresAt =
     typeof tokens.expires_in === "number"

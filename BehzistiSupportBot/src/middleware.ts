@@ -3,6 +3,7 @@ import { hasValidAuthCookie } from "@/lib/sso/cookie-edge";
 
 const PUBLIC_PATHS = new Set([
   "/login",
+  "/guide",
   "/LoginSSO",
   "/VerifySSO",
   "/MockSSO",
@@ -42,10 +43,10 @@ export async function middleware(req: NextRequest) {
   const loggedIn = await hasValidAuthCookie(req.headers.get("cookie"), sessionSecret());
 
   if (PUBLIC_PATHS.has(pathname)) {
-    // Already signed in → skip login gate and enter the app.
-    if (loggedIn && (pathname === "/login" || pathname === "/MockSSO")) {
+    // Keep public pages browsable even while signed in / pending approval.
+    // Only MockSSO jumps into the app for authenticated sessions.
+    if (loggedIn && pathname === "/MockSSO") {
       const dest = req.nextUrl.clone();
-      // AccessGate + /api/me send unapproved users to onboarding/pending.
       dest.pathname = "/overview";
       dest.search = "";
       return NextResponse.redirect(dest);

@@ -8,6 +8,8 @@ import {
 } from "@/lib/sso/directory";
 import { getRoutingStore } from "@/lib/routing";
 import { writeAudit } from "@/lib/audit/log";
+import { normalizeRole } from "@/lib/roles";
+import type { AgentRole } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,7 +27,10 @@ export async function POST(req: Request) {
     return withCors(NextResponse.json({ error: "NO_USER" }, { status: 401 }));
   }
 
-  const body = (await req.json()) as { departmentId?: string | null };
+  const body = (await req.json()) as {
+    departmentId?: string | null;
+    role?: string | null;
+  };
   await upsertSsoDirectoryUser(user);
   const routing = await getRoutingStore();
   const deptId = body.departmentId?.trim() || "";
@@ -35,8 +40,11 @@ export async function POST(req: Request) {
     );
   }
 
+  const requestedRole: AgentRole = normalizeRole(body.role || "agent");
+
   const directory = await completeSsoOnboarding(ssoAclKey(user), {
     departmentId: deptId || null,
+    requestedRole,
   });
 
   await writeAudit({
@@ -46,7 +54,10 @@ export async function POST(req: Request) {
     resourceType: "sso_user",
     resourceId: directory.key,
     outcome: "ok",
-    meta: { departmentId: directory.departmentId || null },
+    meta: {
+      departmentId: directory.departmentId || null,
+      requestedRole: directory.requestedRole || null,
+    },
   }).catch(() => undefined);
 
   return withCors(

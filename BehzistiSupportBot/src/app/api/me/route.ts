@@ -24,10 +24,23 @@ export async function GET(req: Request) {
   const withCors = (res: NextResponse) => applyCors(req, res);
   const auth = await requireAuth(req);
   if (!auth.ok) return auth.error;
+  const lite = new URL(req.url).searchParams.get("lite") === "1";
 
   const user = auth.session?.user;
   if (!user) {
     if (auth.bypassed) {
+      if (lite) {
+        return withCors(
+          NextResponse.json({
+            ok: true,
+            needsOnboarding: false,
+            needsApproval: false,
+            isApproved: true,
+            isRejected: false,
+            bypassed: true,
+          }),
+        );
+      }
       const routing = await getRoutingStore();
       return withCors(
         NextResponse.json({
@@ -87,6 +100,20 @@ export async function GET(req: Request) {
       departmentId: agent.departmentId,
       by: "system:existing-agent",
     });
+  }
+
+  if (lite) {
+    return withCors(
+      NextResponse.json({
+        ok: true,
+        needsOnboarding: directory.approvalStatus === "pending_onboarding",
+        needsApproval: directory.approvalStatus === "pending_approval",
+        isApproved:
+          directory.approvalStatus === "approved" || Boolean(auth.bypassed),
+        isRejected: directory.approvalStatus === "rejected",
+        bypassed: Boolean(auth.bypassed),
+      }),
+    );
   }
 
   const key = ssoAclKey(user);
@@ -234,7 +261,13 @@ export async function GET(req: Request) {
             teamId: agent.teamId,
           }
         : null,
-      access: op.access || (agent ? accessForRole(agent.role) : null),
+      access:
+        op.access ||
+        (agent
+          ? accessForRole(agent.role)
+          : directory.approvalStatus === "approved" && directory.assignedRole
+            ? accessForRole(directory.assignedRole)
+            : null),
       departments: routing.departments,
       teams: routing.teams,
       myDepartments,

@@ -30,6 +30,8 @@ export type SsoDirectoryUser = {
   /** Optional department chosen at onboarding / set by admin */
   departmentId?: string;
   requestedDepartmentId?: string;
+  /** Role requested by the user during onboarding (admin confirms at approval) */
+  requestedRole?: AgentRole;
   approvalStatus: SsoApprovalStatus;
   onboardingComplete: boolean;
   /** Role assigned when admin approves (also mirrored to LiveAgent) */
@@ -150,6 +152,7 @@ export async function upsertSsoDirectoryUser(
     loginCount: (prev?.loginCount || 0) + 1,
     departmentId: prev?.departmentId,
     requestedDepartmentId: prev?.requestedDepartmentId,
+    requestedRole: prev?.requestedRole,
     approvalStatus: prev?.approvalStatus || "pending_onboarding",
     onboardingComplete: prev?.onboardingComplete || false,
     assignedRole: prev?.assignedRole,
@@ -178,16 +181,18 @@ export async function upsertSsoDirectoryUser(
 
 export async function completeSsoOnboarding(
   key: string,
-  opts: { departmentId?: string | null },
+  opts: { departmentId?: string | null; requestedRole?: AgentRole | null },
 ): Promise<SsoDirectoryUser> {
   const store = await loadStore();
   const user = store.users[key] || (await getSsoDirectoryUser(key));
   if (!user) throw new Error("USER_NOT_FOUND");
   const dept = opts.departmentId?.trim() || undefined;
+  const role = opts.requestedRole || undefined;
   const next: SsoDirectoryUser = {
     ...user,
     requestedDepartmentId: dept,
     departmentId: dept || user.departmentId,
+    requestedRole: role || user.requestedRole,
     onboardingComplete: true,
     approvalStatus:
       user.approvalStatus === "approved" ? "approved" : "pending_approval",

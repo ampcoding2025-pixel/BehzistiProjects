@@ -12,18 +12,29 @@ type MePayload = {
   bypassed?: boolean;
 };
 
-const OPEN_PATHS = new Set([
+/** Auth/onboarding routes always allowed while signed in. */
+const AUTH_FLOW_PATHS = new Set([
   "/onboarding",
   "/pending-approval",
-  "/login",
   "/LoginSSO",
   "/VerifySSO",
   "/MockSSO",
 ]);
 
 /**
+ * Public marketing pages — pending users may browse these freely.
+ * Protected app routes still redirect to onboarding / pending-approval.
+ */
+const PUBLIC_BROWSE_PATHS = new Set(["/login", "/guide"]);
+
+function isOpenPath(pathname: string): boolean {
+  return AUTH_FLOW_PATHS.has(pathname) || PUBLIC_BROWSE_PATHS.has(pathname);
+}
+
+/**
  * Client gate: SSO users must finish optional department onboarding
  * and wait for admin approval before using the app.
+ * Public pages stay reachable while waiting for access.
  */
 export function AccessGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() || "/";
@@ -33,12 +44,12 @@ export function AccessGate({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     async function run() {
-      if (OPEN_PATHS.has(pathname)) {
+      if (isOpenPath(pathname)) {
         setReady(true);
         return;
       }
       try {
-        const res = await fetch("/api/me", { cache: "no-store" });
+        const res = await fetch("/api/me?lite=1", { cache: "no-store" });
         if (!res.ok) {
           if (!cancelled) setReady(true);
           return;
@@ -70,7 +81,7 @@ export function AccessGate({ children }: { children: React.ReactNode }) {
     };
   }, [pathname, router]);
 
-  if (!ready && !OPEN_PATHS.has(pathname)) {
+  if (!ready && !isOpenPath(pathname)) {
     return (
       <div className="access-gate-loading" dir="rtl">
         <p>در حال بررسی دسترسی…</p>

@@ -1,4 +1,5 @@
 import { PendingApprovalClient } from "./PendingApprovalClient";
+import "../login/login.css";
 
 export const dynamic = "force-dynamic";
 

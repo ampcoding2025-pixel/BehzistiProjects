@@ -1,4 +1,5 @@
 import { OnboardingClient } from "./OnboardingClient";
+import "../login/login.css";
 
 export const dynamic = "force-dynamic";
 

@@ -3,6 +3,7 @@ import { getSsoConfig, ssoConfigIssues } from "@/lib/sso/config";
 import {
   buildAuthCookie,
   clearStateCookie,
+  consumeOAuthState,
   createAuthSession,
   stateCookieName,
 } from "@/lib/sso/auth-session";
@@ -66,8 +67,18 @@ export async function GET(req: Request) {
     .slice(1)
     .join("=");
 
-  if (!stateCookie || stateCookie !== state) {
+  // Prefer cookie match; fall back to server-side state (cookie often dropped on IdP round-trip).
+  const cookieOk = Boolean(stateCookie && stateCookie === state);
+  const serverOk = cookieOk ? false : await consumeOAuthState(state).catch(() => false);
+  if (!cookieOk && !serverOk) {
+    console.warn("[VerifySSO] invalid_state", {
+      hasCookie: Boolean(stateCookie),
+      cookieMatch: cookieOk,
+    });
     return redirectRelative("/login?error=invalid_state");
+  }
+  if (cookieOk) {
+    void consumeOAuthState(state).catch(() => undefined);
   }
 
   try {

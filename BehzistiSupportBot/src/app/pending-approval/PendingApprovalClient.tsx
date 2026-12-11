@@ -1,82 +1,166 @@
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { GettingStarted } from "@/components/GettingStarted";
+import { ROLE_LABELS_FA } from "@/lib/roles";
+import type { AgentRole } from "@/lib/types";
+
+const GS_PAGE = {
+  publicHeader: true,
+  hideHero: true,
+} as const;
 
 function PendingInner() {
-  const router = useRouter();
   const params = useSearchParams();
   const rejectedParam = params.get("rejected") === "1";
   const [name, setName] = useState("");
   const [deptLabel, setDeptLabel] = useState<string | null>(null);
+  const [roleLabel, setRoleLabel] = useState<string | null>(null);
   const [reason, setReason] = useState<string | null>(null);
   const [rejected, setRejected] = useState(rejectedParam);
+  const [approved, setApproved] = useState(false);
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     let timer = 0;
     async function poll() {
       try {
         const res = await fetch("/api/me", { cache: "no-store" });
-        const data = await res.json();
+        const raw = await res.text();
+        if (!raw.trim()) return;
+        const data = JSON.parse(raw) as {
+          ok?: boolean;
+          bypassed?: boolean;
+          isApproved?: boolean;
+          isRejected?: boolean;
+          needsOnboarding?: boolean;
+          user?: { displayName?: string };
+          directory?: {
+            displayName?: string;
+            departmentId?: string;
+            requestedDepartmentId?: string;
+            requestedRole?: string;
+            rejectedReason?: string;
+          };
+          departments?: Array<{ id: string; name: string }>;
+        };
         if (!res.ok) return;
         setName(data.user?.displayName || data.directory?.displayName || "");
         const deptId =
           data.directory?.departmentId || data.directory?.requestedDepartmentId;
-        const dept = (data.departments || []).find(
-          (d: { id: string; name: string }) => d.id === deptId,
-        );
+        const dept = (data.departments || []).find((d) => d.id === deptId);
         setDeptLabel(dept?.name || null);
+        {
+          const rr = data.directory?.requestedRole as AgentRole | undefined;
+          setRoleLabel(rr && ROLE_LABELS_FA[rr] ? ROLE_LABELS_FA[rr] : null);
+        }
         setReason(data.directory?.rejectedReason || null);
         setRejected(Boolean(data.isRejected));
-        if (data.bypassed || data.isApproved) {
-          router.replace("/overview"); // My workspace
+        setReady(true);
+
+        if (data.needsOnboarding) {
+          window.location.replace("/onboarding");
           return;
         }
-        if (data.needsOnboarding) {
-          router.replace("/onboarding");
+        if (data.bypassed || data.isApproved) {
+          setApproved(true);
           return;
         }
       } catch {
         /* ignore transient */
+      } finally {
+        setReady(true);
       }
     }
     void poll();
     timer = window.setInterval(() => void poll(), 8000);
     return () => window.clearInterval(timer);
-  }, [router]);
+  }, []);
+
+  if (!ready) {
+    return (
+      <GettingStarted
+        {...GS_PAGE}
+        current="approval"
+        footer={
+          <p className="gs-status__hint">در حال بررسی وضعیت…</p>
+        }
+      />
+    );
+  }
+
+  if (approved) {
+    return (
+      <GettingStarted
+        {...GS_PAGE}
+        current="chat"
+        footer={
+          <div className="onboard-actions">
+            <div className="gs-status">
+              <p className="gs-status__title">
+                {name ? `${name}، دسترسی تأیید شد` : "دسترسی تأیید شد"}
+              </p>
+              <p className="gs-status__hint">
+                ابتدا اسناد مشترک (بر اساس حوزه، سطح سازمانی، نقش و تیم) را ببینید
+                یا فایل بارگذاری کنید؛ سپس گفتگو را شروع کنید.
+              </p>
+            </div>
+            <a href="/knowledge" className="mg-login__btn">
+              مشاهده و بارگذاری دانش
+            </a>
+            <a href="/playground" className="onboard-skip">
+              شروع گفتگو در پلی‌گراند
+            </a>
+          </div>
+        }
+      />
+    );
+  }
+
+  if (rejected || reason) {
+    return (
+      <GettingStarted
+        {...GS_PAGE}
+        current="approval"
+        footer={
+          <div className="onboard-actions">
+            <div className="gs-status">
+              <p className="gs-status__title">دسترسی رد شد</p>
+              <p className="gs-status__hint">
+                {name ? `${name}، ` : ""}درخواست شما رد شده است.
+                {reason ? ` دلیل: ${reason}` : ""}
+              </p>
+            </div>
+            <a className="mg-login__btn" href="/api/auth/logout">
+              خروج
+            </a>
+          </div>
+        }
+      />
+    );
+  }
 
   return (
-    <main className="mg-login" dir="rtl">
-      <div className="mg-login__shell">
-        <section className="mg-login__card" aria-labelledby="pending-title">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/behzisti-logo.png"
-            alt="سازمان بهزیستی کشور"
-            className="mg-login__logo"
-          />
-          <p className="mg-login__org">سازمان بهزیستی کشور</p>
-          <h1 id="pending-title" className="mg-login__title">
-            {rejected || reason ? "دسترسی رد شد" : "در انتظار تأیید"}
-          </h1>
-          <p className="mg-login__hint">
-            {rejected || reason
-              ? `${name ? `${name}، ` : ""}درخواست شما رد شده است.${
-                  reason ? ` دلیل: ${reason}` : ""
-                }`
-              : `${name ? `${name}، ` : ""}درخواست شما ثبت شد${
-                  deptLabel ? ` برای اداره «${deptLabel}»` : ""
-                }. پس از تأیید مدیر سیستم و تخصیص نقش می‌توانید وارد شوید.`}
-          </p>
-          <p className="pending-note">
-            این صفحه هر چند ثانیه وضعیت را بررسی می‌کند.
-          </p>
+    <GettingStarted
+      {...GS_PAGE}
+      current="approval"
+      footer={
+        <div className="onboard-actions">
+          <div className="gs-status">
+            <p className="gs-status__hint">
+              درخواست شما ثبت شد
+              {roleLabel ? ` با نقش «${roleLabel}»` : ""}
+              {deptLabel ? ` برای اداره «${deptLabel}»` : ""}. پس از
+              راستی‌آزمایی، مرحله آخر (شروع گفتگو) فعال می‌شود.
+            </p>
+          </div>
           <a className="mg-login__btn" href="/api/auth/logout">
             خروج
           </a>
-        </section>
-      </div>
-    </main>
+        </div>
+      }
+    />
   );
 }
 
@@ -84,11 +168,11 @@ export function PendingApprovalClient() {
   return (
     <Suspense
       fallback={
-        <main className="mg-login" dir="rtl">
-          <div className="mg-login__shell">
-            <p>…</p>
-          </div>
-        </main>
+        <GettingStarted
+          {...GS_PAGE}
+          current="approval"
+          footer={<p className="gs-status__hint">…</p>}
+        />
       }
     >
       <PendingInner />

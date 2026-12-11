@@ -1,5 +1,8 @@
 import { KnowledgeSources } from "@/app/knowledge/KnowledgeSources";
 import { SupportChatWidget } from "@/widget";
+import "@/app/knowledge/knowledge.css";
+import "@/app/knowledge/launch-guide.css";
+import "@/app/knowledge/playground.css";
 
 export default function AgentLayout({
   children,

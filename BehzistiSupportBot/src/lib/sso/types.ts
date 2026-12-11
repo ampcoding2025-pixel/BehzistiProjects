@@ -33,7 +33,7 @@ export type AuthUser = {
   email?: string;
   personalCode?: string;
   organizationAreaCharts?: string[];
-  loginMethod: "sso";
+  loginMethod: "sso" | "local";
   loggedInAt: string;
 };
 

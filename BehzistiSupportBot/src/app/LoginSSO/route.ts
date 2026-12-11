@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { getSsoConfig, ssoConfigIssues, proposedSsoRegistrationLinks } from "@/lib/sso/config";
 import { buildAuthorizeUrl } from "@/lib/sso/client";
-import { buildStateCookie, newOAuthState } from "@/lib/sso/auth-session";
+import {
+  buildStateCookie,
+  newOAuthState,
+  rememberOAuthState,
+} from "@/lib/sso/auth-session";
 import { resolveBrowserOrigin } from "@/lib/sso/origin";
 
 export const runtime = "nodejs";
@@ -32,6 +36,9 @@ export async function GET(req: Request) {
   }
 
   const state = newOAuthState();
+  await rememberOAuthState(state).catch((err) => {
+    console.warn("[LoginSSO] rememberOAuthState failed:", err);
+  });
   const url = new URL(req.url);
   const promptRaw = (url.searchParams.get("prompt") || "").trim().toLowerCase();
   const prompt =

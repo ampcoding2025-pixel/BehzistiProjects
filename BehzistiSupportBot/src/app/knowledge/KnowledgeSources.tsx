@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocale } from "@/lib/i18n/locale";
 import { AgentTopBar } from "@/components/AgentTopBar";
 import { Copilot } from "./Copilot";
@@ -17,7 +17,7 @@ import { DatabaseSources } from "./DatabaseSources";
 import { Departments } from "./Departments";
 import { Governance } from "./Governance";
 import { DocumentAccess } from "./DocumentAccess";
-import { CategoryAccess } from "./CategoryAccess";
+import { UserApprovals } from "./UserApprovals";
 import { canAccessNav, type PanelNavId } from "@/lib/nav-access";
 import type { KnowledgeShareTarget, MemberAccess } from "@/lib/types";
 import "./knowledge.css";
@@ -113,6 +113,7 @@ export function KnowledgeSources() {
     database: 0,
   });
   const [menuOpen, setMenuOpen] = useState<"header" | "empty" | null>(null);
+  const [docsReloadKey, setDocsReloadKey] = useState(0);
   const [ollama, setOllama] = useState<OllamaStatus>({
     ready: false,
     model: "llama3.2",
@@ -122,6 +123,13 @@ export function KnowledgeSources() {
   });
   const rootRef = useRef<HTMLDivElement>(null);
   const go = (path: string) => router.push(path);
+
+  /** Non-DB «منبع جدید» items open the knowledge upload page. */
+  function openUploadPage(kind: "website" | "file" | "article" | "faq") {
+    const source =
+      kind === "faq" ? "faq" : kind === "article" ? "law" : "circular";
+    go(`/governance?step=upload&source=${encodeURIComponent(source)}`);
+  }
   const [me, setMe] = useState<MeWorkspace | null>(null);
   const [meLoading, setMeLoading] = useState(true);
   const [access, setAccess] = useState<MemberAccess | null>(null);
@@ -247,107 +255,12 @@ export function KnowledgeSources() {
   async function loadSources(nextPage = page, nextFilter = filter) {
     setSourcesLoading(true);
     try {
-      const params = new URLSearchParams({
-        appId: "behzisti-portal",
-        page: String(nextPage),
-        pageSize: String(PAGE_SIZE),
-        source: uiSourceParam(nextFilter),
-      });
-      const [res, uploadRes] = await Promise.all([
-        fetch(`/api/knowledge?${params.toString()}`),
-        nextFilter === "database" || nextFilter === "url"
-          ? Promise.resolve(null)
-          : fetch("/api/knowledge/upload", { cache: "no-store" }),
-      ]);
-      const data = (await res.json()) as {
-        page?: number;
-        pageSize?: number;
-        total?: number;
-        totalPages?: number;
-        counts?: Partial<SourceCounts>;
-        docs?: Array<{
-          id: string;
-          source: "faq" | "circular" | "law";
-          title: string;
-          tags?: string[];
-          meta?: Record<string, string>;
-        }>;
-      };
-      const docs: KnowledgeSource[] = (data.docs ?? []).map((d) => {
-        const type = mapSourceType(d.source);
-        return {
-          id: d.id,
-          type,
-          title: d.title,
-          tags: d.tags,
-          lastUpdated: d.meta?.date || d.meta?.updatedAt || "",
-          addedBy: d.meta?.author || d.meta?.addedBy || "",
-          meta:
-            d.source === "faq"
-              ? d.meta?.category || "Internal FAQ · FAQ/"
-              : d.source === "circular"
-                ? [d.meta?.number, d.meta?.date].filter(Boolean).join(" · ") ||
-                  "Circular · data/knowledge/circulars"
-                : d.meta?.source || "Law · data/knowledge/laws",
-        };
-      });
-
-      let uploadRows: KnowledgeSource[] = [];
-      if (uploadRes?.ok) {
-        const uploadData = (await uploadRes.json()) as {
-          items?: Array<{
-            id: string;
-            title: string;
-            source?: string;
-            updatedAt?: string;
-            ownerId?: string;
-            createdBy?: string;
-            originalFileName?: string;
-            governance?: { status?: string };
-            shares?: KnowledgeShareTarget[];
-          }>;
-        };
-        uploadRows = (uploadData.items || [])
-          .filter((it) => (it.governance?.status || "") === "published")
-          .map((it) => {
-            const src = (it.source || "circular") as "faq" | "circular" | "law";
-            const type = mapSourceType(src);
-            return {
-              id: `upload:${it.id}`,
-              uploadId: it.id,
-              type,
-              title: it.title,
-              lastUpdated: (it.updatedAt || "").slice(0, 10),
-              addedBy: it.ownerId || it.createdBy || "",
-              meta: it.originalFileName || "upload",
-              shares: it.shares || [],
-            } satisfies KnowledgeSource;
-          })
-          .filter((row) => nextFilter === "all" || row.type === nextFilter);
-      }
-
-      // Uploads first so ACL columns are visible without paging past static corpus
-      const merged =
-        nextPage === 1 ? [...uploadRows, ...docs] : docs;
-      setSources(merged);
-      setPage(data.page ?? nextPage);
-      const uploadExtra = uploadRows.length;
-      setTotal((data.total ?? docs.length) + uploadExtra);
-      setTotalPages(Math.max(1, data.totalPages ?? 1));
-      setCounts((current) => ({
-        all: (data.counts?.all ?? 0) + uploadExtra,
-        url: data.counts?.url ?? 0,
-        file:
-          (data.counts?.file ?? 0) +
-          uploadRows.filter((u) => u.type === "file").length,
-        article:
-          (data.counts?.article ?? 0) +
-          uploadRows.filter((u) => u.type === "article").length,
-        faq:
-          (data.counts?.faq ?? 0) +
-          uploadRows.filter((u) => u.type === "faq").length,
-        database: current.database,
-      }));
+      // Document tables are driven by DocumentAccess; keep a light readiness probe only.
+      setSources([]);
+      setPage(nextPage);
+      setTotal(0);
+      setTotalPages(1);
+      void nextFilter;
     } catch {
       setSources([]);
       setTotal(0);
@@ -407,8 +320,28 @@ export function KnowledgeSources() {
   const setDatabaseCount = (database: number) =>
     setCounts((current) => ({ ...current, database }));
 
-  const needsSetup =
-    (!sourcesLoading && counts.all === 0) || (!ollama.loading && !ollama.ready);
+  const needsSetup = !ollama.loading && !ollama.ready;
+
+  const applyDocCounts = useCallback(
+    (next: {
+      all: number;
+      url: number;
+      file: number;
+      article: number;
+      faq: number;
+    }) => {
+      setCounts((current) => ({
+        ...current,
+        all: next.all,
+        url: next.url,
+        file: next.file,
+        article: next.article,
+        faq: next.faq,
+      }));
+      setSourcesLoading(false);
+    },
+    [],
+  );
 
   return (
     <div className="kn-app" ref={rootRef}>
@@ -611,7 +544,7 @@ export function KnowledgeSources() {
                 ) : activeNav === "governance" ? (
                   <Governance />
                 ) : activeNav === "access" ? (
-                  <CategoryAccess />
+                  <UserApprovals />
                 ) : activeNav === "departments" ? (
                   <Departments access={access} bypassed={bypassed} role={myRole} />
                 ) : activeNav === "playground" ? (
@@ -685,7 +618,7 @@ export function KnowledgeSources() {
                                           ) : null}
                                           <span className="kn-segmented__label">
                                             {f.label}
-                                            {f.id === "database" ? "" : ` (${countFor(f.id)})`}
+                                            {` (${countFor(f.id)})`}
                                           </span>
                                         </button>
                                       );
@@ -699,7 +632,6 @@ export function KnowledgeSources() {
                                     data-testid="action-menu-trigger-button"
                                   >
                                     <button
-                                      aria-disabled="false"
                                       className="kn-btn kn-btn--primary kn-btn--sm kn-btn--with-left-icon"
                                       type="button"
                                       aria-expanded={menuOpen === "header"}
@@ -726,7 +658,9 @@ export function KnowledgeSources() {
                                           />
                                         </svg>
                                       </span>
-                                      <div className="kn-btn__content">{t.knowledge.newSource}</div>
+                                      <div className="kn-btn__content">
+                                        {t.knowledge.newSource}
+                                      </div>
                                     </button>
                                     {menuOpen === "header" ? (
                                       <div className="kn-action-menu__list" role="menu">
@@ -735,6 +669,7 @@ export function KnowledgeSources() {
                                           onAddDatabase={() => {
                                             setFilter("database");
                                           }}
+                                          onPickUpload={openUploadPage}
                                         />
                                       </div>
                                     ) : null}
@@ -750,7 +685,12 @@ export function KnowledgeSources() {
                                     onConnectionsCount={setDatabaseCount}
                                   />
                                 ) : (
-                                  <DocumentAccess embedded filter={filter} />
+                                  <DocumentAccess
+                                    embedded
+                                    filter={filter}
+                                    reloadKey={docsReloadKey}
+                                    onCounts={applyDocCounts}
+                                  />
                                 )}
                               </div>
                             </div>
@@ -782,9 +722,11 @@ export function KnowledgeSources() {
 function AddSourceItems({
   onClose,
   onAddDatabase,
+  onPickUpload,
 }: {
   onClose: () => void;
   onAddDatabase: () => void;
+  onPickUpload: (kind: "website" | "file" | "article" | "faq") => void;
 }) {
   const { t, dir } = useLocale();
   const items = [
@@ -827,6 +769,7 @@ function AddSourceItems({
             onClick={() => {
               onClose();
               if (item.id === "database") onAddDatabase();
+              else onPickUpload(item.id);
             }}
           >
             <div className="kn-list-item">

@@ -220,6 +220,7 @@ export function Governance() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const stepFromUrl = searchParams.get("step");
+  const sourceFromUrl = searchParams.get("source");
   const [step, setStep] = useState<StepId>(
     stepFromUrl && STEPS.includes(stepFromUrl as StepId)
       ? (stepFromUrl as StepId)
@@ -241,7 +242,25 @@ export function Governance() {
   const [text, setText] = useState("");
   const [tags, setTags] = useState("");
   const [categories, setCategories] = useState("circular,faq");
-  const [source, setSource] = useState<"faq" | "circular" | "law">("circular");
+  const [source, setSource] = useState<"faq" | "circular" | "law">(() => {
+    if (sourceFromUrl === "faq" || sourceFromUrl === "law" || sourceFromUrl === "circular") {
+      return sourceFromUrl;
+    }
+    return "circular";
+  });
+
+  useEffect(() => {
+    if (sourceFromUrl === "faq" || sourceFromUrl === "law" || sourceFromUrl === "circular") {
+      setSource(sourceFromUrl);
+      setCategories(
+        sourceFromUrl === "faq"
+          ? "faq"
+          : sourceFromUrl === "law"
+            ? "law"
+            : "circular,faq",
+      );
+    }
+  }, [sourceFromUrl]);
   const [documentNumber, setDocumentNumber] = useState("");
   const [issuer, setIssuer] = useState("سازمان بهزیستی کشور");
   const [effectiveFrom, setEffectiveFrom] = useState("");
@@ -672,20 +691,20 @@ export function Governance() {
         res = await fetch("/api/knowledge/upload", { method: "POST", body: form });
       } else {
         res = await fetch("/api/knowledge/upload", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "create",
-            source,
-            title,
-            text,
-            tags: tags.split(/[,\s]+/).filter(Boolean),
-            categoryIds: categories.split(/[,\s]+/).filter(Boolean),
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "create",
+          source,
+          title,
+          text,
+          tags: tags.split(/[,\s]+/).filter(Boolean),
+          categoryIds: categories.split(/[,\s]+/).filter(Boolean),
             documentNumber: documentNumber || undefined,
             issuer: issuer || undefined,
             effectiveFrom: effectiveFrom || undefined,
-          }),
-        });
+        }),
+      });
       }
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "create_failed");
@@ -810,8 +829,8 @@ export function Governance() {
             {rtl
               ? "مسیر یکپارچه: بارگذاری → بررسی → تأیید → انتشار. فقط اسناد منتشرشده در پاسخ‌ها استفاده می‌شوند."
               : "Guided path: upload → review → approve → publish. Only published docs are used in answers."}
-          </p>
-        </header>
+        </p>
+      </header>
 
         <nav className="kn-gov__stepper" aria-label={rtl ? "مراحل انتشار" : "Publishing steps"}>
           <ol className="kn-gov__steps">
@@ -912,11 +931,11 @@ export function Governance() {
           </ol>
         </nav>
 
-        {error ? (
+      {error ? (
           <p className="kn-gov__alert" role="alert">
-            {error}
+          {error}
           </p>
-        ) : null}
+      ) : null}
         {info ? <p className="kn-gov__notice">{info}</p> : null}
 
         {step === "upload" ? (
@@ -969,8 +988,8 @@ export function Governance() {
               <div className="kn-gov__grid">
                 <label className="kn-gov__field">
                   <span className="kn-gov__label">{rtl ? "نوع سند" : "Type"}</span>
-                  <select
-                    value={source}
+          <select
+            value={source}
                     onChange={(e) =>
                       setSource(e.target.value as "faq" | "circular" | "law")
                     }
@@ -978,11 +997,11 @@ export function Governance() {
                     <option value="circular">{rtl ? "بخشنامه" : "Circular"}</option>
                     <option value="faq">{rtl ? "پرسش‌متداول" : "FAQ"}</option>
                     <option value="law">{rtl ? "قانون / ضابطه" : "Law"}</option>
-                  </select>
+          </select>
                 </label>
                 <label className="kn-gov__field">
                   <span className="kn-gov__label">{rtl ? "دسته‌ها" : "Categories"}</span>
-                  <input
+          <input
                     value={categories}
                     onChange={(e) => setCategories(e.target.value)}
                     placeholder="circular,faq"
@@ -1010,10 +1029,10 @@ export function Governance() {
                 </label>
                 <label className="kn-gov__field kn-gov__field--full">
                   <span className="kn-gov__label">{rtl ? "متن" : "Text"}</span>
-                  <textarea
-                    value={text}
-                    onChange={(e) => setText(e.target.value)}
-                    rows={5}
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            rows={5}
                     placeholder={
                       rtl
                         ? "اختیاری اگر فایل انتخاب شده باشد"
@@ -1023,7 +1042,7 @@ export function Governance() {
                 </label>
                 <label className="kn-gov__field">
                   <span className="kn-gov__label">{rtl ? "شماره سند" : "Number"}</span>
-                  <input
+          <input
                     value={documentNumber}
                     onChange={(e) => setDocumentNumber(e.target.value)}
                   />
@@ -1034,7 +1053,7 @@ export function Governance() {
                 </label>
                 <label className="kn-gov__field">
                   <span className="kn-gov__label">{rtl ? "اعتبار از" : "Effective from"}</span>
-                  <input
+          <input
                     type="date"
                     value={effectiveFrom}
                     onChange={(e) => setEffectiveFrom(e.target.value)}
@@ -1055,11 +1074,11 @@ export function Governance() {
                   <span className="kn-btn__content">
                     {rtl ? "ذخیره و ادامه به بررسی" : "Save & continue to review"}
                   </span>
-                </button>
+          </button>
               </div>
             </div>
-            </div>
-          </section>
+        </div>
+      </section>
         ) : null}
 
         {step === "review" || step === "approve" || step === "publish" ? (
@@ -1129,7 +1148,7 @@ export function Governance() {
                   <tbody>
                     {stepItems.map((item) => (
                       <tr
-                        key={item.id}
+                key={item.id}
                         className={activeId === item.id && modalOpen ? "is-active" : undefined}
                         onClick={() => openPreview(item.id)}
                         onKeyDown={(e) => {
@@ -1155,7 +1174,7 @@ export function Governance() {
                             className={`kn-gov__pill kn-gov__pill--${item.governance.status}`}
                           >
                             {statusLabel(item.governance.status, rtl)}
-                          </span>
+                  </span>
                         </td>
                         <td className="kn-gov__acl-cell">
                           {shareLabels(item.shares, "department")}
@@ -1270,13 +1289,13 @@ export function Governance() {
                                 />
                               </svg>
                             </button>
-                          </div>
+                </div>
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-              </div>
+                </div>
             )}
             </div>
           </section>
@@ -1326,14 +1345,14 @@ export function Governance() {
                       ? ` · v${active.governance.version}`
                       : ""}
                   </span>
-                  <button
-                    type="button"
+                    <button
+                      type="button"
                     className="kn-gov__modal-close"
                     aria-label={rtl ? "بستن" : "Close"}
                     onClick={() => setModalOpen(false)}
                   >
                     ×
-                  </button>
+                    </button>
                 </div>
               </div>
 
@@ -1494,8 +1513,8 @@ export function Governance() {
                                   disabled={step !== "review" || magicBusy}
                                   onClick={() => openBrokenFixFromPdf(box.text)}
                                 />
-                              ))}
-                            </div>
+                  ))}
+                </div>
                           ) : pdfPreview?.nativeText ? (
                             <pre className="kn-gov__excerpt kn-gov__excerpt--full kn-gov__preview-body">
                               {pdfPreview.nativeText}
@@ -1644,7 +1663,7 @@ export function Governance() {
                             ? "خطوط خراب در PDF و OCR هایلایت‌اند — کلیک کنید تا پیشنهاد را ببینید، ویرایش و ذخیره کنید (همان صفحه). ✎ پیشنهاد کل صفحه را همین‌جا می‌گذارد."
                             : "Broken lines are highlighted on the PDF and in OCR — click for a suggestion, edit, and save (same page). ✎ drops the full-page suggestion here."}
                         </p>
-                      </section>
+      </section>
                     </div>
                   </div>
                 ) : step === "review" ? (
@@ -1847,7 +1866,7 @@ export function Governance() {
                       <span className="kn-gov__label">
                         {rtl ? "پیشنهاد اصلاح" : "Suggested fix"}
                       </span>
-                      <textarea
+        <textarea
                         className="kn-gov__preview-editor"
                         rows={5}
                         value={fixModal.suggestion}
@@ -1877,7 +1896,7 @@ export function Governance() {
                       <span className="kn-btn__content">
                         {rtl ? "انصراف" : "Cancel"}
                       </span>
-                    </button>
+          </button>
                     <button
                       type="button"
                       className="kn-btn kn-btn--secondary kn-btn--sm"
@@ -1922,7 +1941,7 @@ export function Governance() {
                       </span>
                     </button>
                   </footer>
-                </div>
+        </div>
               </div>
             ) : null}
           </div>

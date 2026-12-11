@@ -19,7 +19,8 @@ import {
 } from "@/lib/operator-authz";
 import { getRoutingStore } from "@/lib/routing";
 import { extractKnowledgeFile } from "@/lib/ingest/extract";
-import { ssoAclKey } from "@/lib/sso/directory";
+import { listSsoDirectoryUsers, ssoAclKey } from "@/lib/sso/directory";
+import { withShareColumns } from "@/lib/knowledge-share-columns";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -44,12 +45,45 @@ export async function GET(req: Request) {
   if (!auth.ok) return auth.error;
   const routing = await getRoutingStore();
   const op = buildOperatorContext(auth, routing.agents);
-  if (op.bypassed || op.agent?.role === "admin") {
-    const items = await listUploads();
-    return withCors(NextResponse.json({ items }));
-  }
   const user = auth.session?.user;
   const key = user ? ssoAclKey(user) : op.agent?.id || "";
+  const viewerKeys = Array.from(
+    new Set(
+      [
+        key,
+        op.agent?.id || "",
+        op.agent?.name || "",
+        user?.id || "",
+        user?.userName || "",
+        user?.email || "",
+        user?.displayName || "",
+        user?.personalCode || "",
+        user?.nationalCode || "",
+      ]
+        .map((v) => String(v || "").trim())
+        .filter(Boolean),
+    ),
+  );
+
+  const directory = await listSsoDirectoryUsers();
+  const enrichCtx = {
+    directory,
+    agents: routing.agents,
+    teams: routing.teams,
+    departments: routing.departments,
+  };
+
+  if (op.bypassed || op.agent?.role === "admin") {
+    const items = withShareColumns(await listUploads(), enrichCtx);
+    return withCors(
+      NextResponse.json({
+        items,
+        viewerKey: key,
+        viewerKeys,
+        canSeeAll: true,
+      }),
+    );
+  }
   const teamIds = routing.teams
     .filter(
       (t) =>
@@ -64,15 +98,25 @@ export async function GET(req: Request) {
       .filter((t) => teamIds.includes(t.id))
       .flatMap((t) => [t.departmentId, ...(t.linkedDepartmentIds || [])]),
   ].filter(Boolean) as string[];
-  const items = await listUploadsVisibleTo({
-    userKey: key,
-    userKeys: [key, op.agent?.id || ""].filter(Boolean),
-    role: op.agent?.role,
-    departmentIds,
-    teamIds,
-    departments: routing.departments,
-  });
-  return withCors(NextResponse.json({ items }));
+  const items = withShareColumns(
+    await listUploadsVisibleTo({
+      userKey: key,
+      userKeys: viewerKeys,
+      role: op.agent?.role,
+      departmentIds,
+      teamIds,
+      departments: routing.departments,
+    }),
+    enrichCtx,
+  );
+  return withCors(
+    NextResponse.json({
+      items,
+      viewerKey: key,
+      viewerKeys,
+      canSeeAll: false,
+    }),
+  );
 }
 
 async function createFromJson(

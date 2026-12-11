@@ -1529,9 +1529,13 @@ textarea {
 
 .share-modal__head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 0.75rem;
+}
+
+.share-modal__head-copy {
+  min-width: 0;
 }
 
 .share-modal__head h2 {
@@ -1551,6 +1555,160 @@ textarea {
   margin: 0.35rem 0 0.9rem;
   color: #64748b;
   font-size: 0.9rem;
+}
+
+.share-modal__head-copy .share-modal__sub {
+  margin: 0.25rem 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-modal--people {
+  width: min(640px, 96vw);
+  max-height: min(90vh, 820px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.share-modal__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.share-modal__people-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  min-height: 0;
+  flex: 1;
+}
+
+.share-modal__people-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #64748b;
+}
+
+.share-modal__people-list {
+  list-style: none;
+  margin: 0;
+  padding: 0.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-height: min(42vh, 360px);
+  overflow: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.share-modal__people-empty {
+  padding: 1.1rem;
+  text-align: center;
+  color: #94a3b8;
+  font-size: 0.9rem;
+}
+
+.share-modal__person-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.55rem;
+  text-align: inherit;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  border-radius: 10px;
+  padding: 0.55rem 0.7rem;
+  cursor: pointer;
+  font: inherit;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+
+.share-modal__person-row:hover {
+  border-color: #94a3b8;
+}
+
+.share-modal__person-row.is-shared {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.share-modal__person-tick {
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 999px;
+  border: 1.5px solid #cbd5e1;
+  display: inline-grid;
+  place-items: center;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: transparent;
+  background: #fff;
+}
+
+.share-modal__person-tick.is-on {
+  border-color: #16a34a;
+  background: #16a34a;
+  color: #fff;
+}
+
+.share-modal__person-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.share-modal__person-body strong {
+  font-size: 0.92rem;
+  font-weight: 650;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-modal__person-body em {
+  font-style: normal;
+  font-size: 0.78rem;
+  color: #64748b;
+}
+
+.share-modal__person-state {
+  font-size: 0.75rem;
+  font-weight: 650;
+  color: #64748b;
+  white-space: nowrap;
+}
+
+.share-modal__person-row.is-shared .share-modal__person-state {
+  color: #15803d;
+}
+
+.share-modal--people .share-modal__selected {
+  margin-top: 0.75rem;
+}
+
+.share-modal--people .share-modal__chart-panel {
+  max-height: min(42vh, 360px);
+  overflow: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+  padding: 0.5rem;
 }
 
 .share-modal__search {

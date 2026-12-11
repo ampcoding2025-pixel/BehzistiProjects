@@ -580,6 +580,13 @@
 }
 
 .kn-gov__table-wrap--paged {
+  overflow-x: auto;
+  overflow-y: visible;
+  max-height: none;
+}
+
+.kn-gov__acl--in-sources .kn-gov__table-wrap,
+.kn-gov__acl--in-sources .kn-gov__table-wrap--paged {
   overflow-y: visible;
   max-height: none;
 }
@@ -637,6 +644,34 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.kn-gov__share-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 34px;
+  padding: 0 0.7rem;
+  border-radius: var(--radius-2);
+  border: 1px solid var(--border-basic-tertiary);
+  background: var(--surface-secondary-default);
+  color: var(--content-basic-primary);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color var(--transition-duration-fast-1) var(--transition-function-global),
+    background var(--transition-duration-fast-1) var(--transition-function-global),
+    color var(--transition-duration-fast-1) var(--transition-function-global),
+    transform var(--transition-duration-fast-1) var(--transition-function-global);
+}
+
+.kn-gov__share-btn:hover {
+  border-color: var(--action-primary-default);
+  color: var(--action-primary-default);
+  transform: translateY(-1px);
 }
 
 .kn-gov__icon-btn {
@@ -751,7 +786,8 @@
 
 .kn-gov__th-actions,
 .kn-gov__td-actions {
-  width: 96px;
+  width: 72px;
+  min-width: 72px;
   text-align: center;
   white-space: nowrap;
 }
@@ -2209,4 +2245,261 @@
   .kn-gov__step-hint {
     display: none;
   }
+}
+
+/* User approvals (grant access) */
+.ua-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: 1rem;
+  padding: 0.25rem;
+  border-radius: 0.5rem;
+  background: rgb(0 0 0 / 4%);
+  width: fit-content;
+  max-width: 100%;
+}
+
+.ua-tab {
+  border: 0;
+  border-radius: 0.35rem;
+  min-height: 2.25rem;
+  padding: 0.45rem 0.85rem;
+  background: transparent;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: rgb(0 0 0 / 55%);
+  cursor: pointer;
+}
+
+.ua-tab.is-active {
+  background: #fff;
+  color: #0d0d0d;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+}
+
+.ua-section {
+  margin-bottom: 1.5rem;
+}
+
+.ua-section__title {
+  margin: 0 0 0.75rem;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.ua-empty {
+  margin: 0;
+  color: rgb(0 0 0 / 55%);
+  font-size: 0.9rem;
+}
+
+.kn-docs-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3, 12px);
+}
+
+.kn-docs-block--shared {
+  margin-top: var(--spacing-6, 24px);
+  padding-top: var(--spacing-5, 20px);
+  border-top: 1px solid var(--border-basic-tertiary, #13131712);
+}
+
+.kn-docs-block__count {
+  font-weight: 600;
+  color: var(--content-basic-secondary, #62626d);
+  font-size: 0.9em;
+}
+
+.ua-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.ua-filter {
+  border: 1px solid var(--border-basic-secondary, #1313171f);
+  background: #fff;
+  color: var(--content-basic-secondary, #62626d);
+  border-radius: 999px;
+  padding: 0.35rem 0.75rem;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ua-filter.is-active {
+  background: #ebfafc;
+  border-color: #00bad1;
+  color: #007a8a;
+}
+
+.ua-table__user {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 10rem;
+}
+
+.ua-table__name {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--content-basic-primary, #131317);
+}
+
+.ua-table__meta {
+  font-size: 0.75rem;
+  color: var(--content-basic-secondary, #62626d);
+  line-height: 1.4;
+}
+
+.ua-table__select {
+  width: 100%;
+  min-width: 7.5rem;
+  max-width: 12rem;
+  font: inherit;
+  font-size: 0.8125rem;
+  padding: 0.4rem 0.5rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-basic-secondary, #1313171f);
+  background: #fff;
+}
+
+.ua-table .ua-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.ua-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.ua-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding: 1rem;
+  border: 1px solid rgb(0 0 0 / 8%);
+  border-radius: 0.75rem;
+  background: #fff;
+}
+
+@media (min-width: 900px) {
+  .ua-row {
+    flex-direction: row;
+    align-items: flex-end;
+    justify-content: space-between;
+  }
+}
+
+.ua-row__main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.ua-row__name {
+  font-size: 0.95rem;
+}
+
+.ua-row__meta {
+  font-size: 0.8rem;
+  color: rgb(0 0 0 / 55%);
+  word-break: break-word;
+}
+
+.ua-status {
+  display: inline-flex;
+  width: fit-content;
+  margin-top: 0.25rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: #f5f4ee;
+}
+
+.ua-status--pending_approval,
+.ua-status--pending_onboarding {
+  background: #fff4e5;
+  color: #9a3412;
+}
+
+.ua-status--approved {
+  background: #ecfdf3;
+  color: #166534;
+}
+
+.ua-status--rejected {
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.ua-row__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  align-items: flex-end;
+}
+
+.ua-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: rgb(0 0 0 / 60%);
+}
+
+.ua-field select {
+  min-height: 2.25rem;
+  min-width: 8.5rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid rgb(0 0 0 / 12%);
+  border-radius: 0.4rem;
+  font: inherit;
+  font-size: 0.85rem;
+  background: #fff;
+}
+
+.ua-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.ua-btn {
+  min-height: 2.25rem;
+  padding: 0.4rem 0.8rem;
+  border: 0;
+  border-radius: 0.4rem;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ua-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ua-btn--approve {
+  background: #0d0d0d;
+  color: #fcfcf7;
+}
+
+.ua-btn--reject {
+  background: #fef2f2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
 }

@@ -1,34 +1,22 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { DepartmentOrgNode, KnowledgeShareTarget } from "@/lib/types";
+import { ROLE_LABELS_EN, ROLE_LABELS_FA } from "@/lib/roles";
 import { OrgChart } from "@/components/OrgChart";
 
-type SearchHit = {
-  type: KnowledgeShareTarget["type"];
+type PeopleHit = {
+  type: "user";
   id: string;
   label: string;
+  role?: string;
   meta?: string;
-  departmentId?: string;
 };
 
 type DeptOption = {
   id: string;
   name: string;
   orgTree: DepartmentOrgNode[];
-};
-
-type TeamOption = { id: string; name: string; departmentId: string };
-
-type ModeId = "tree" | "list" | "user" | "role" | "team" | "department";
-
-type UnifiedHit = {
-  group: ModeId;
-  type: KnowledgeShareTarget["type"];
-  id: string;
-  label: string;
-  meta?: string;
-  departmentId?: string;
 };
 
 type Props = {
@@ -41,35 +29,42 @@ type Props = {
   rtl?: boolean;
 };
 
+type PanelId = "people" | "org";
+
+function roleLabel(role: string | undefined, rtl: boolean) {
+  if (!role) return rtl ? "بدون نقش" : "No role";
+  const key = role as keyof typeof ROLE_LABELS_FA;
+  if (rtl && ROLE_LABELS_FA[key]) return ROLE_LABELS_FA[key];
+  if (!rtl && ROLE_LABELS_EN[key]) return ROLE_LABELS_EN[key];
+  return role;
+}
+
 export function ShareUploadModal({
   open,
   uploadId,
+  uploadTitle,
   initialShares = [],
   onClose,
   onSaved,
   rtl = true,
 }: Props) {
+  const [panel, setPanel] = useState<PanelId>("people");
   const [q, setQ] = useState("");
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [apiHits, setApiHits] = useState<SearchHit[]>([]);
+  const [people, setPeople] = useState<PeopleHit[]>([]);
   const [departments, setDepartments] = useState<DeptOption[]>([]);
-  const [teams, setTeams] = useState<TeamOption[]>([]);
-  const [roles, setRoles] = useState<string[]>([]);
   const [shares, setShares] = useState<KnowledgeShareTarget[]>(initialShares);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [treeDeptId, setTreeDeptId] = useState("");
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
-  const searchWrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (open) {
-      setShares(initialShares);
-      setQ("");
-      setSearchOpen(false);
-      setError(null);
-      setFocusNodeId(null);
-    }
+    if (!open) return;
+    setShares(initialShares);
+    setQ("");
+    setError(null);
+    setPanel("people");
+    setFocusNodeId(null);
   }, [open, initialShares]);
 
   useEffect(() => {
@@ -80,8 +75,6 @@ export function ShareUploadModal({
       if (!res.ok) return;
       const depts = (data.departments || []) as DeptOption[];
       setDepartments(depts);
-      setTeams((data.teams || []) as TeamOption[]);
-      setRoles((data.roles || []) as string[]);
       const org =
         depts.find((d) => d.id === "dept-org") ||
         depts.find((d) => (d.orgTree || []).length > 0) ||
@@ -95,26 +88,31 @@ export function ShareUploadModal({
     const t = window.setTimeout(() => {
       void (async () => {
         const res = await fetch(
-          `/api/knowledge/share?q=${encodeURIComponent(q)}`,
+          `/api/knowledge/share?q=${encodeURIComponent(q)}&kind=people`,
           { cache: "no-store" },
         );
         const data = await res.json();
-        if (res.ok) setApiHits((data.results || []) as SearchHit[]);
+        if (!res.ok) return;
+        const rows = ((data.results || []) as Array<{
+          type: string;
+          id: string;
+          label: string;
+          role?: string;
+          meta?: string;
+        }>)
+          .filter((r) => r.type === "user")
+          .map((r) => ({
+            type: "user" as const,
+            id: r.id,
+            label: r.label,
+            role: r.role || r.meta,
+            meta: r.meta,
+          }));
+        setPeople(rows);
       })();
-    }, 160);
+    }, 140);
     return () => window.clearTimeout(t);
   }, [q, open]);
-
-  useEffect(() => {
-    if (!open) return;
-    function onDoc(e: MouseEvent) {
-      if (!searchWrapRef.current?.contains(e.target as Node)) {
-        setSearchOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
-  }, [open]);
 
   const activeDept = useMemo(
     () => departments.find((d) => d.id === treeDeptId) || null,
@@ -122,131 +120,37 @@ export function ShareUploadModal({
   );
 
   const selectedOrgIds = useMemo(
-    () =>
-      shares.filter((s) => s.type === "org_node").map((s) => s.id),
+    () => shares.filter((s) => s.type === "org_node").map((s) => s.id),
     [shares],
   );
 
-  const unifiedHits = useMemo((): UnifiedHit[] => {
-    const needle = q.trim().toLowerCase();
-    const out: UnifiedHit[] = [];
-
-    for (const n of activeDept?.orgTree || []) {
-      if (
-        !needle ||
-        n.name.toLowerCase().includes(needle) ||
-        (n.title || "").toLowerCase().includes(needle) ||
-        (n.kind || "").toLowerCase().includes(needle) ||
-        n.id.toLowerCase().includes(needle)
-      ) {
-        out.push({
-          group: "tree",
-          type: "org_node",
-          id: n.id,
-          label: n.name,
-          meta: [n.title, n.kind].filter(Boolean).join(" · ") || undefined,
-          departmentId: activeDept?.id,
-        });
-      }
-    }
-
-    for (const h of apiHits) {
-      if (h.type === "user") {
-        out.push({
-          group: "user",
-          type: "user",
-          id: h.id,
-          label: h.label,
-          meta: h.meta,
-        });
-      } else if (h.type === "role") {
-        out.push({
-          group: "role",
-          type: "role",
-          id: h.id,
-          label: h.label,
-          meta: h.meta,
-        });
-      } else if (h.type === "team") {
-        out.push({
-          group: "team",
-          type: "team",
-          id: h.id,
-          label: h.label,
-          meta: h.meta,
-          departmentId: h.departmentId,
-        });
-      } else if (h.type === "department") {
-        out.push({
-          group: "department",
-          type: "department",
-          id: h.id,
-          label: h.label,
-          meta: h.meta,
-        });
-      }
-    }
-
-    for (const r of roles) {
-      if (!needle || r.toLowerCase().includes(needle)) {
-        if (!out.some((x) => x.group === "role" && x.id === r)) {
-          out.push({ group: "role", type: "role", id: r, label: r });
-        }
-      }
-    }
-    for (const t of teams) {
-      if (!needle || t.name.toLowerCase().includes(needle)) {
-        if (!out.some((x) => x.group === "team" && x.id === t.id)) {
-          out.push({
-            group: "team",
-            type: "team",
-            id: t.id,
-            label: t.name,
-            departmentId: t.departmentId,
-          });
-        }
-      }
-    }
-    for (const d of departments) {
-      if (!needle || d.name.toLowerCase().includes(needle)) {
-        if (!out.some((x) => x.group === "department" && x.id === d.id)) {
-          out.push({
-            group: "department",
-            type: "department",
-            id: d.id,
-            label: d.name,
-          });
-        }
-      }
-    }
-
-    return out;
-  }, [q, activeDept, apiHits, roles, teams, departments]);
-
-  const groupedHits = useMemo(() => {
-    const order: ModeId[] = ["tree", "user", "role", "team", "department"];
-    return order
-      .map((g) => ({
-        group: g,
-        items: unifiedHits.filter((h) => h.group === g).slice(0, 12),
-      }))
-      .filter((g) => g.items.length > 0);
-  }, [unifiedHits]);
+  const sharedUserCount = useMemo(
+    () => shares.filter((s) => s.type === "user").length,
+    [shares],
+  );
 
   if (!open) return null;
 
-  function isSelected(type: KnowledgeShareTarget["type"], id: string) {
+  function isShared(type: KnowledgeShareTarget["type"], id: string) {
     return shares.some((s) => s.type === type && s.id === id);
   }
 
   function toggleShare(target: KnowledgeShareTarget) {
-    if (isSelected(target.type, target.id)) {
+    if (isShared(target.type, target.id)) {
       setShares((prev) =>
         prev.filter((s) => !(s.type === target.type && s.id === target.id)),
       );
       return;
     }
     setShares((prev) => [...prev, target]);
+  }
+
+  function togglePerson(person: PeopleHit) {
+    toggleShare({
+      type: "user",
+      id: person.id,
+      label: person.label,
+    });
   }
 
   function toggleOrgNode(node: DepartmentOrgNode) {
@@ -264,24 +168,6 @@ export function ShareUploadModal({
     setShares((prev) =>
       prev.filter((s) => !(s.type === target.type && s.id === target.id)),
     );
-  }
-
-  function focusFromSearch(hit: UnifiedHit) {
-    if (hit.type === "org_node") {
-      if (hit.departmentId && hit.departmentId !== treeDeptId) {
-        setTreeDeptId(hit.departmentId);
-      }
-      setSearchOpen(false);
-      setFocusNodeId(hit.id);
-      return;
-    }
-    toggleShare({
-      type: hit.type,
-      id: hit.id,
-      label: hit.label,
-      departmentId: hit.departmentId,
-    });
-    setSearchOpen(false);
   }
 
   async function save() {
@@ -316,21 +202,6 @@ export function ShareUploadModal({
     return t;
   };
 
-  const modeLabel = (m: ModeId) => {
-    if (rtl) {
-      if (m === "tree" || m === "list") return "ساختار سازمانی";
-      if (m === "user") return "نام کاربری";
-      if (m === "role") return "نقش";
-      if (m === "team") return "تیم";
-      if (m === "department") return "حوزه";
-    }
-    if (m === "tree" || m === "list") return "org structure";
-    if (m === "user") return "Username";
-    if (m === "role") return "Role";
-    if (m === "team") return "Team";
-    return "Dept";
-  };
-
   return (
     <div
       className="share-modal-backdrop"
@@ -340,95 +211,133 @@ export function ShareUploadModal({
       }}
     >
       <div
-        className="share-modal share-modal--xl"
+        className="share-modal share-modal--people"
         role="dialog"
         aria-modal="true"
         aria-labelledby="share-modal-title"
         dir={rtl ? "rtl" : "ltr"}
       >
         <header className="share-modal__head">
-          <h2 id="share-modal-title">
-            {rtl ? "دسترسی سند" : "Document access"}
-          </h2>
+          <div className="share-modal__head-copy">
+            <h2 id="share-modal-title">
+              {rtl ? "اشتراک‌گذاری سند" : "Share document"}
+            </h2>
+            {uploadTitle ? (
+              <p className="share-modal__sub">{uploadTitle}</p>
+            ) : null}
+          </div>
           <button type="button" className="share-modal__close" onClick={onClose}>
             ×
           </button>
         </header>
 
-        <div className="share-modal__global-search" ref={searchWrapRef}>
-          <div className="share-modal__search">
-            <input
-              value={q}
-              onChange={(e) => {
-                setQ(e.target.value);
-                setSearchOpen(true);
-              }}
-              onFocus={() => setSearchOpen(true)}
-              placeholder={rtl ? "جستجو…" : "Search…"}
-              aria-label={rtl ? "جستجو" : "Search"}
-              autoFocus
-            />
-          </div>
-          {searchOpen && (q.trim() || groupedHits.length) ? (
-            <div className="share-modal__suggest">
-              {!groupedHits.length ? (
-                <p className="share-modal__empty">
-                  {rtl ? "نتیجه‌ای نیست" : "No results"}
-                </p>
-              ) : (
-                groupedHits.map((g) => (
-                  <div key={g.group} className="share-modal__suggest-group">
-                    <div className="share-modal__suggest-label">
-                      {modeLabel(g.group)}
-                    </div>
-                    <ul>
-                      {g.items.map((hit) => {
-                        const on = isSelected(hit.type, hit.id);
-                        return (
-                          <li key={`${g.group}:${hit.type}:${hit.id}`}>
-                            <button
-                              type="button"
-                              className={`share-modal__suggest-row${on ? " is-on" : ""}`}
-                              onClick={() => focusFromSearch(hit)}
-                            >
-                              <span className="share-modal__suggest-tag">
-                                {typeLabel(hit.type)}
-                              </span>
-                              <span className="share-modal__suggest-text">
-                                {on ? "✓ " : ""}
-                                {hit.label}
-                                {hit.meta ? (
-                                  <em> · {hit.meta}</em>
-                                ) : null}
-                              </span>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                ))
-              )}
-            </div>
-          ) : null}
+        <div className="share-modal__tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={panel === "people"}
+            className={panel === "people" ? "is-active" : undefined}
+            onClick={() => setPanel("people")}
+          >
+            {rtl ? "افراد عضو" : "Joined people"}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={panel === "org"}
+            className={panel === "org" ? "is-active" : undefined}
+            onClick={() => setPanel("org")}
+          >
+            {rtl ? "سطح سازمانی" : "Org levels"}
+          </button>
         </div>
 
-        <div className="share-modal__chart-panel">
-          <OrgChart
-            nodes={activeDept?.orgTree || []}
-            selectedIds={selectedOrgIds}
-            focusId={focusNodeId}
-            rtl={rtl}
-            onToggleSelect={toggleOrgNode}
-            onFocusChange={setFocusNodeId}
-          />
-        </div>
+        {panel === "people" ? (
+          <div className="share-modal__people-panel">
+            <label className="share-modal__search">
+              <span className="share-modal__sr-only">
+                {rtl ? "جستجوی افراد" : "Search people"}
+              </span>
+              <input
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder={
+                  rtl
+                    ? "جستجو با نام، نام کاربری یا نقش…"
+                    : "Search by name, username, or role…"
+                }
+                aria-label={rtl ? "جستجوی افراد" : "Search people"}
+                autoFocus
+              />
+            </label>
+
+            <p className="share-modal__people-hint">
+              {rtl
+                ? `افراد تأییدشده سامانه · اشتراک‌گذاری‌شده: ${sharedUserCount.toLocaleString("fa-IR")}`
+                : `Approved members · shared with: ${sharedUserCount}`}
+            </p>
+
+            <ul className="share-modal__people-list" role="listbox">
+              {!people.length ? (
+                <li className="share-modal__people-empty">
+                  {rtl ? "فردی یافت نشد" : "No people found"}
+                </li>
+              ) : (
+                people.map((person) => {
+                  const on = isShared("user", person.id);
+                  return (
+                    <li key={person.id}>
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={on}
+                        className={`share-modal__person-row${on ? " is-shared" : ""}`}
+                        onClick={() => togglePerson(person)}
+                      >
+                        <span
+                          className={`share-modal__person-tick${on ? " is-on" : ""}`}
+                          aria-hidden="true"
+                        >
+                          {on ? "✓" : ""}
+                        </span>
+                        <span className="share-modal__person-body">
+                          <strong>{person.label}</strong>
+                          <em>{roleLabel(person.role, rtl)}</em>
+                        </span>
+                        <span className="share-modal__person-state">
+                          {on
+                            ? rtl
+                              ? "اشتراک‌گذاری شده"
+                              : "Shared"
+                            : rtl
+                              ? "اشتراک‌گذاری"
+                              : "Share"}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })
+              )}
+            </ul>
+          </div>
+        ) : (
+          <div className="share-modal__chart-panel">
+            <OrgChart
+              nodes={activeDept?.orgTree || []}
+              selectedIds={selectedOrgIds}
+              focusId={focusNodeId}
+              rtl={rtl}
+              onToggleSelect={toggleOrgNode}
+              onFocusChange={setFocusNodeId}
+            />
+          </div>
+        )}
 
         <div className="share-modal__selected">
           <strong>
             {rtl
-              ? `دسترسی‌های ذخیره‌شده (${shares.length})`
-              : `Saved grants (${shares.length})`}
+              ? `دسترسی‌های انتخاب‌شده (${shares.length.toLocaleString("fa-IR")})`
+              : `Selected grants (${shares.length})`}
           </strong>
           {!shares.length ? (
             <p>{rtl ? "هنوز موردی انتخاب نشده" : "Nothing selected yet"}</p>
@@ -461,7 +370,7 @@ export function ShareUploadModal({
             disabled={busy}
             onClick={() => void save()}
           >
-            {busy ? "…" : rtl ? "ذخیره دسترسی" : "Save access"}
+            {busy ? "…" : rtl ? "ذخیره اشتراک" : "Save sharing"}
           </button>
         </footer>
       </div>

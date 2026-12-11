@@ -343,7 +343,8 @@ export async function listUploadsVisibleTo(opts: {
   const deptById = new Map((opts.departments || []).map((d) => [d.id, d]));
 
   return items.filter((item) => {
-    if ((item.ownerId || item.createdBy || "").toLowerCase() === key) return true;
+    const owner = (item.ownerId || item.createdBy || "").trim().toLowerCase();
+    if (owner && userKeys.includes(owner)) return true;
     for (const s of item.shares || []) {
       const id = s.id;
       if (s.type === "user" && userKeys.includes(id.toLowerCase())) return true;

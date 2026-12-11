@@ -44,6 +44,8 @@ export async function GET(req: Request) {
 
   const url = new URL(req.url);
   const q = (url.searchParams.get("q") || "").trim().toLowerCase();
+  const kind = (url.searchParams.get("kind") || "").trim().toLowerCase();
+  const peopleOnly = kind === "people" || kind === "user";
   const routing = await getRoutingStore();
   const directory = await listSsoDirectoryUsers();
 
@@ -51,18 +53,22 @@ export async function GET(req: Request) {
     .filter((u) => u.approvalStatus === "approved")
     .filter((u) => {
       if (!q) return true;
+      const role = (u.assignedRole || "").toLowerCase();
       return (
         u.displayName.toLowerCase().includes(q) ||
         (u.userName || "").toLowerCase().includes(q) ||
         (u.personalCode || "").toLowerCase().includes(q) ||
-        (u.email || "").toLowerCase().includes(q)
+        (u.email || "").toLowerCase().includes(q) ||
+        role.includes(q) ||
+        role === q
       );
     })
-    .slice(0, 25)
+    .slice(0, peopleOnly ? 80 : 25)
     .map((u) => ({
       type: "user" as const,
       id: u.key,
       label: u.displayName,
+      role: u.assignedRole || undefined,
       meta: u.assignedRole || u.userName,
     }));
 
@@ -124,7 +130,9 @@ export async function GET(req: Request) {
   return withCors(
     NextResponse.json({
       ok: true,
-      results: [...users, ...teams, ...departments, ...orgNodes, ...roles],
+      results: peopleOnly
+        ? users
+        : [...users, ...teams, ...departments, ...orgNodes, ...roles],
       departments: routing.departments.map((d) => ({
         id: d.id,
         name: d.name,

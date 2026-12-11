@@ -23,7 +23,23 @@ export function CategoryAccess() {
   const skipNextPersist = useRef(true);
 
   const load = useCallback(async () => {
-    const data = await fetch("/api/knowledge/acl").then((r) => r.json());
+    const res = await fetch("/api/knowledge/acl", {
+      cache: "no-store",
+      credentials: "include",
+    });
+    const raw = await res.text();
+    if (!raw.trim()) {
+      throw new Error(
+        rtl ? `پاسخ خالی از سرور (${res.status})` : `Empty ACL response (${res.status})`,
+      );
+    }
+    const data = JSON.parse(raw) as {
+      users?: Record<string, string[]>;
+      apps?: Record<string, string[]>;
+      directory?: AclDirectoryUser[];
+      error?: string;
+    };
+    if (!res.ok) throw new Error(data.error || "acl_failed");
     const next: AclStoreShape = {
       openByDefault: false,
       users:
@@ -42,7 +58,7 @@ export function CategoryAccess() {
         ? (data.directory as AclDirectoryUser[])
         : [],
     );
-  }, []);
+  }, [rtl]);
 
   useEffect(() => {
     void load().catch((e) => setError(String(e)));

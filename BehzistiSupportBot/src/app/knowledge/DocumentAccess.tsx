@@ -7,12 +7,23 @@ import type { KnowledgeShareTarget } from "@/lib/types";
 import { GovPagination } from "./GovPagination";
 import "./governance.css";
 
+type ShareColumns = {
+  departments: string[];
+  orgLevels: string[];
+  roles: string[];
+  teams: string[];
+  users: string[];
+};
+
 type UploadItem = {
   id: string;
   title: string;
   source?: string;
+  ownerId?: string;
+  createdBy?: string;
   governance: { status: string };
   shares?: KnowledgeShareTarget[];
+  shareColumns?: ShareColumns;
 };
 
 type SourceFilter = "all" | "url" | "file" | "article" | "faq" | "database";
@@ -41,16 +52,26 @@ function statusLabel(status: string, rtl: boolean) {
   return (rtl ? STATUS_FA : STATUS_EN)[status] || status;
 }
 
-function shareLabels(
-  shares: KnowledgeShareTarget[] | undefined,
-  type: KnowledgeShareTarget["type"],
-) {
-  const labels = (shares || [])
-    .filter((s) => s.type === type)
-    .map((s) => s.label || s.id)
-    .filter(Boolean);
+function joinLabels(values: string[] | undefined) {
+  const labels = (values || []).map((v) => v.trim()).filter(Boolean);
   if (!labels.length) return "—";
   return labels.join("، ");
+}
+
+function columnLabels(item: UploadItem, key: keyof ShareColumns) {
+  if (item.shareColumns) return joinLabels(item.shareColumns[key]);
+  const typeMap: Record<keyof ShareColumns, KnowledgeShareTarget["type"]> = {
+    departments: "department",
+    orgLevels: "org_node",
+    roles: "role",
+    teams: "team",
+    users: "user",
+  };
+  const labels = (item.shares || [])
+    .filter((s) => s.type === typeMap[key])
+    .map((s) => s.label || s.id)
+    .filter(Boolean);
+  return joinLabels(labels);
 }
 
 /** Map upload source folder → knowledge tab id */
@@ -61,83 +82,80 @@ function uploadTabType(source?: string): Exclude<SourceFilter, "all" | "database
   return "file";
 }
 
+function normKey(value: string | undefined | null) {
+  return String(value || "")
+    .trim()
+    .toLowerCase();
+}
+
+function isOwnedByMe(item: UploadItem, viewerKeys: string[]) {
+  if (!viewerKeys.length) return false;
+  const keys = viewerKeys.map(normKey).filter(Boolean);
+  const owners = [item.ownerId, item.createdBy].map(normKey).filter(Boolean);
+  return owners.some((owner) => keys.includes(owner));
+}
+
+/** Shared-with-me: not mine, published, and actually granted via shares (admins see all uploads). */
+function isSharedWithMe(
+  item: UploadItem,
+  viewerKeys: string[],
+  canSeeAll: boolean,
+) {
+  if (isOwnedByMe(item, viewerKeys)) return false;
+  if (item.governance.status !== "published") return false;
+  if (!canSeeAll) return true;
+  return (item.shares || []).length > 0;
+}
+
+function tabTypeOf(source?: string): Exclude<SourceFilter, "all" | "database"> {
+  return uploadTabType(source);
+}
+
+type DocCounts = {
+  all: number;
+  url: number;
+  file: number;
+  article: number;
+  faq: number;
+};
+
 type Props = {
   /** When true, render as a section inside another page (no page chrome). */
   embedded?: boolean;
   /** Knowledge tab filter (all / file / article / faq / url). */
   filter?: SourceFilter;
+  /** Bump to reload rows after an in-page upload. */
+  reloadKey?: number;
+  /** Report visible document counts for tab badges. */
+  onCounts?: (counts: DocCounts) => void;
 };
 
-export function DocumentAccess({
-  embedded = false,
-  filter = "all",
-}: Props) {
-  const { dir } = useLocale();
-  const rtl = dir === "rtl";
-  const [items, setItems] = useState<UploadItem[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [shareFor, setShareFor] = useState<UploadItem | null>(null);
-  const [page, setPage] = useState(1);
-
-  const load = useCallback(async () => {
-    const up = await fetch("/api/knowledge/upload").then((r) => r.json());
-    setItems(up.items || []);
-  }, []);
-
-  useEffect(() => {
-    void load().catch((e) => setError(String(e)));
-  }, [load]);
-
-  useEffect(() => {
-    setPage(1);
-  }, [filter]);
-
-  const published = useMemo(() => {
-    const rows = items.filter((i) => i.governance.status === "published");
-    if (filter === "all" || filter === "database") return rows;
-    return rows.filter((i) => uploadTabType(i.source) === filter);
-  }, [items, filter]);
-
-  const totalPages = Math.max(1, Math.ceil(published.length / PAGE_SIZE));
+function DocsTable({
+  rows,
+  emptyText,
+  rtl,
+  page,
+  onPageChange,
+  onShare,
+  showShare = true,
+}: {
+  rows: UploadItem[];
+  emptyText: string;
+  rtl: boolean;
+  page: number;
+  onPageChange: (p: number) => void;
+  onShare: (item: UploadItem) => void;
+  showShare?: boolean;
+}) {
+  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
-  const pageItems = published.slice(
+  const pageItems = rows.slice(
     (safePage - 1) * PAGE_SIZE,
     safePage * PAGE_SIZE,
   );
 
-  useEffect(() => {
-    if (page > totalPages) setPage(totalPages);
-  }, [page, totalPages]);
-
-  const panel = (
-    <div
-      className={
-        embedded
-          ? "kn-gov__panel kn-gov__panel--step kn-gov__detail kn-gov__acl kn-gov__acl--in-sources"
-          : "kn-gov__panel kn-gov__panel--step kn-gov__detail kn-gov__acl"
-      }
-    >
-      <div className="kn-gov__section-head">
-        <div>
-          <h2 className="kn-gov__section-title">
-            {rtl
-              ? "دسترسی اسناد (حوزه · سطح · نقش · تیم · کاربر)"
-              : "Document access (dept · level · role · team · user)"}
-          </h2>
-          <p className="kn-gov__section-desc">
-            {rtl
-              ? "برای هر سند آیکون ⚙ را بزنید تا درخت حوزه را ببینید و سطح، نقش، تیم یا کاربر مجاز را تعیین کنید. RAG فقط برای کسانی که همین مشخصات را دارند این سند را برمی‌گرداند."
-              : "Click ⚙ on each document to pick the dept level, role, team, or username. RAG will only surface the doc for matching users."}
-          </p>
-        </div>
-      </div>
-
-      {error ? (
-        <p className="kn-gov__desc" style={{ color: "#b91c1c" }}>
-          {error}
-        </p>
-      ) : null}
-
+  return (
+    <>
       <div className="kn-gov__table-wrap kn-gov__table-wrap--paged">
         <table className="kn-gov__table kn-gov__table--access">
           <thead>
@@ -149,25 +167,25 @@ export function DocumentAccess({
               <th scope="col">{rtl ? "نقش" : "Role"}</th>
               <th scope="col">{rtl ? "تیم" : "Team"}</th>
               <th scope="col">{rtl ? "نام کاربری" : "Username"}</th>
-              <th scope="col" className="kn-gov__th-actions">
-                {rtl ? "تنظیم" : "Set"}
-              </th>
+              {showShare ? (
+                <th scope="col" className="kn-gov__th-actions">
+                  {rtl ? "اشتراک" : "Share"}
+                </th>
+              ) : null}
             </tr>
           </thead>
           <tbody>
-            {!published.length ? (
+            {!rows.length ? (
               <tr>
                 <td
-                  colSpan={8}
+                  colSpan={showShare ? 8 : 7}
                   style={{
                     textAlign: "center",
                     color: "#94a3b8",
                     padding: "1.5rem",
                   }}
                 >
-                  {rtl
-                    ? "هنوز سندی منتشر نشده. ابتدا از «مدیریت دانش» مراحل بارگذاری تا انتشار را کامل کنید."
-                    : "No published documents yet. Complete upload → publish in Knowledge management first."}
+                  {emptyText}
                 </td>
               </tr>
             ) : (
@@ -182,58 +200,228 @@ export function DocumentAccess({
                     </span>
                   </td>
                   <td className="kn-gov__acl-cell">
-                    {shareLabels(item.shares, "department")}
+                    {columnLabels(item, "departments")}
                   </td>
                   <td className="kn-gov__acl-cell">
-                    {shareLabels(item.shares, "org_node")}
+                    {columnLabels(item, "orgLevels")}
                   </td>
                   <td className="kn-gov__acl-cell">
-                    {shareLabels(item.shares, "role")}
+                    {columnLabels(item, "roles")}
                   </td>
                   <td className="kn-gov__acl-cell">
-                    {shareLabels(item.shares, "team")}
+                    {columnLabels(item, "teams")}
                   </td>
                   <td className="kn-gov__acl-cell">
-                    {shareLabels(item.shares, "user")}
+                    {columnLabels(item, "users")}
                   </td>
-                  <td className="kn-gov__td-actions">
-                    <div className="kn-gov__actions">
-                      <button
-                        type="button"
-                        className="kn-gov__icon-btn"
-                        title={rtl ? "تنظیم دسترسی" : "Set access"}
-                        aria-label={rtl ? "تنظیم دسترسی" : "Set access"}
-                        onClick={() => setShareFor(item)}
-                      >
-                        <svg
-                          viewBox="0 0 24 24"
-                          width="18"
-                          height="18"
-                          aria-hidden="true"
+                  {showShare ? (
+                    <td className="kn-gov__td-actions">
+                      <div className="kn-gov__actions">
+                        <button
+                          type="button"
+                          className="kn-gov__icon-btn"
+                          title={rtl ? "اشتراک‌گذاری" : "Share"}
+                          aria-label={rtl ? "اشتراک‌گذاری" : "Share"}
+                          onClick={() => onShare(item)}
                         >
-                          <path
-                            fill="currentColor"
-                            d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.1 7.1 0 0 0-1.62-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.54c-.58.23-1.12.54-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.72 8.48a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.14.24.43.34.68.22l2.39-.96c.5.4 1.04.72 1.62.94l.36 2.54c.05.24.25.42.49.42h3.8c.24 0 .44-.18.49-.42l.36-2.54c.58-.22 1.12-.54 1.62-.94l2.39.96c.25.12.54.02.68-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"
-                          />
-                        </svg>
-                      </button>
-                    </div>
-                  </td>
+                          <svg
+                            viewBox="0 0 24 24"
+                            width="18"
+                            height="18"
+                            fill="none"
+                            aria-hidden="true"
+                          >
+                            <path
+                              d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 1 1 0-2.684m0 2.684 6.632 3.316m-6.632-6 6.632-3.316m0 0a3 3 0 1 0 5.367-2.684 3 3 0 0 0-5.367 2.684zm0 9.316a3 3 0 1 0 5.368 2.684 3 3 0 0 0-5.368-2.684z"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
+                        </button>
+                      </div>
+                    </td>
+                  ) : null}
                 </tr>
               ))
             )}
           </tbody>
         </table>
       </div>
-
-      {published.length > 0 ? (
+      {rows.length > 0 ? (
         <GovPagination
           page={safePage}
           totalPages={totalPages}
           rtl={rtl}
-          onChange={setPage}
+          onChange={onPageChange}
         />
       ) : null}
+    </>
+  );
+}
+
+export function DocumentAccess({
+  embedded = false,
+  filter = "all",
+  reloadKey = 0,
+  onCounts,
+}: Props) {
+  const { dir } = useLocale();
+  const rtl = dir === "rtl";
+  const [items, setItems] = useState<UploadItem[]>([]);
+  const [viewerKeys, setViewerKeys] = useState<string[]>([]);
+  const [canSeeAll, setCanSeeAll] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [shareFor, setShareFor] = useState<UploadItem | null>(null);
+  const [minePage, setMinePage] = useState(1);
+  const [sharedPage, setSharedPage] = useState(1);
+
+  const load = useCallback(async () => {
+    const up = (await fetch("/api/knowledge/upload").then((r) => r.json())) as {
+      items?: UploadItem[];
+      viewerKey?: string;
+      viewerKeys?: string[];
+      canSeeAll?: boolean;
+    };
+    setItems(up.items || []);
+    setCanSeeAll(Boolean(up.canSeeAll));
+    const keys = [
+      ...(Array.isArray(up.viewerKeys) ? up.viewerKeys : []),
+      up.viewerKey || "",
+    ].filter(Boolean);
+    setViewerKeys(Array.from(new Set(keys)));
+  }, []);
+
+  useEffect(() => {
+    void load().catch((e) => setError(String(e)));
+  }, [load, reloadKey]);
+
+  useEffect(() => {
+    setMinePage(1);
+    setSharedPage(1);
+  }, [filter]);
+
+  const visible = useMemo(() => {
+    const mineAll = items.filter((i) => isOwnedByMe(i, viewerKeys));
+    const sharedAll = items.filter((i) =>
+      isSharedWithMe(i, viewerKeys, canSeeAll),
+    );
+    return [...mineAll, ...sharedAll.filter((s) => !mineAll.some((m) => m.id === s.id))];
+  }, [items, viewerKeys, canSeeAll]);
+
+  useEffect(() => {
+    if (!onCounts) return;
+    const counts: DocCounts = {
+      all: visible.length,
+      url: visible.filter((i) => tabTypeOf(i.source) === "url").length,
+      file: visible.filter((i) => tabTypeOf(i.source) === "file").length,
+      article: visible.filter((i) => tabTypeOf(i.source) === "article").length,
+      faq: visible.filter((i) => tabTypeOf(i.source) === "faq").length,
+    };
+    onCounts(counts);
+  }, [visible, onCounts]);
+
+  const byTab = useMemo(() => {
+    if (filter === "all" || filter === "database") return items;
+    return items.filter((i) => uploadTabType(i.source) === filter);
+  }, [items, filter]);
+
+  const mine = useMemo(
+    () => byTab.filter((i) => isOwnedByMe(i, viewerKeys)),
+    [byTab, viewerKeys],
+  );
+
+  const shared = useMemo(
+    () => byTab.filter((i) => isSharedWithMe(i, viewerKeys, canSeeAll)),
+    [byTab, viewerKeys, canSeeAll],
+  );
+
+  const panel = (
+    <div
+      className={
+        embedded
+          ? "kn-gov__panel kn-gov__panel--step kn-gov__detail kn-gov__acl kn-gov__acl--in-sources"
+          : "kn-gov__panel kn-gov__panel--step kn-gov__detail kn-gov__acl"
+      }
+    >
+      {error ? (
+        <p className="kn-gov__desc" style={{ color: "#b91c1c" }}>
+          {error}
+        </p>
+      ) : null}
+
+      <section className="kn-docs-block">
+        <div className="kn-gov__section-head">
+          <div>
+            <h2 className="kn-gov__section-title">
+              {rtl ? "اسناد من" : "My documents"}
+              <span className="kn-docs-block__count">
+                {" "}
+                (
+                {rtl
+                  ? mine.length.toLocaleString("fa-IR")
+                  : String(mine.length)}
+                )
+              </span>
+            </h2>
+            <p className="kn-gov__section-desc">
+              {rtl
+                ? "فایل‌هایی که از «منبع جدید» بارگذاری کرده‌اید. با دکمه «اشتراک» افراد عضو و نقش‌شان را جستجو کنید."
+                : "Files you added via New source. Use Share to search joined people and their roles."}
+            </p>
+          </div>
+        </div>
+        <DocsTable
+          rows={mine}
+          emptyText={
+            rtl
+              ? "هنوز سندی بارگذاری نکرده‌اید. از دکمه «منبع جدید» فایل اضافه کنید."
+              : "No documents yet. Use New source to upload a file."
+          }
+          rtl={rtl}
+          page={minePage}
+          onPageChange={setMinePage}
+          onShare={setShareFor}
+          showShare
+        />
+      </section>
+
+      <section className="kn-docs-block kn-docs-block--shared">
+        <div className="kn-gov__section-head">
+          <div>
+            <h2 className="kn-gov__section-title">
+              {rtl ? "اسناد مشترک با من" : "Shared with me"}
+              <span className="kn-docs-block__count">
+                {" "}
+                (
+                {rtl
+                  ? shared.length.toLocaleString("fa-IR")
+                  : String(shared.length)}
+                )
+              </span>
+            </h2>
+            <p className="kn-gov__section-desc">
+              {rtl
+                ? "اسناد منتشرشده دیگران که بر اساس حوزه، سطح سازمانی، نقش، تیم یا کاربر با شما به‌اشتراک گذاشته شده‌اند."
+                : "Published documents from others shared with you by department, org level, role, team, or user."}
+            </p>
+          </div>
+        </div>
+        <DocsTable
+          rows={shared}
+          emptyText={
+            rtl
+              ? "هنوز سند مشترکی برای شما نیست."
+              : "No documents have been shared with you yet."
+          }
+          rtl={rtl}
+          page={sharedPage}
+          onPageChange={setSharedPage}
+          onShare={setShareFor}
+          showShare
+        />
+      </section>
     </div>
   );
 
@@ -275,8 +463,8 @@ export function DocumentAccess({
           </h1>
           <p className="kn-gov__desc">
             {rtl
-              ? "تعیین حوزه، سطح، نقش، تیم و کاربر مجاز برای هر سند منتشرشده"
-              : "Set department, level, role, team, and user access for each published document"}
+              ? "اسناد خودتان و اسناد مشترکی که بر اساس حوزه، سطح، نقش و تیم با شما به‌اشتراک گذاشته شده‌اند"
+              : "Your documents and docs shared with you by department, level, role, and team"}
           </p>
         </header>
 

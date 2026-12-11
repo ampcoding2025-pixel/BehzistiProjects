@@ -76,6 +76,7 @@ export function Playground() {
   const [lastGap, setLastGap] = useState<QualityGapRow | null>(null);
   const [gapHistory, setGapHistory] = useState<QualityGapRow[]>([]);
   const [collectEnabled, setCollectEnabled] = useState(false);
+  const [selectedModel, setSelectedModel] = useState("auto");
   const [visitor, setVisitor] = useState<{ name: string; contact: string } | null>(
     null,
   );
@@ -113,13 +114,15 @@ export function Playground() {
           fetch(
             `/api/knowledge/upload-faq?limit=32&locale=${encodeURIComponent(locale || "fa")}`,
           ).then((r) => r.json()),
-          fetch(`/api/skills?active=1&locale=${encodeURIComponent(locale || "fa")}`, {
+          fetch(`/api/skills?locale=${encodeURIComponent(locale || "fa")}`, {
             cache: "no-store",
           }).then((r) => r.json()),
         ]);
-        setCollectEnabled(
-          Array.isArray(skills.enabledKeys) && skills.enabledKeys.includes("collect"),
-        );
+        const skillList = Array.isArray(skills.skills) ? skills.skills : [];
+        const collect = skillList.find(
+          (s: { key?: string }) => s.key === "collect",
+        ) as { id?: string; enabled?: boolean } | undefined;
+        setCollectEnabled(Boolean(collect?.enabled));
         const faqs = (kn.faqs ?? []) as Array<
           SuggestedQ & { corpus?: string; id: string }
         >;
@@ -208,6 +211,7 @@ export function Playground() {
           appId: "behzisti-portal",
           userLabel: visitor?.name || "Playground",
           locale: locale || "fa",
+          model: selectedModel,
           ...(visitor
             ? { visitor: { name: visitor.name, contact: visitor.contact } }
             : {}),
@@ -477,16 +481,21 @@ export function Playground() {
               onSend={(text) => void sendMessage(text)}
               busy={busy}
               error={error}
-              collectForm={
-                collectEnabled
-                  ? {
-                      enabled: true,
-                      completed: Boolean(visitor),
-                      visitor: visitor || undefined,
-                      onSubmit: (info) => setVisitor(info),
-                    }
-                  : null
-              }
+              selectedModel={selectedModel}
+              onModelChange={setSelectedModel}
+              collectSkillEnabled={collectEnabled}
+              onSkillToggle={(skill) => {
+                if (skill.key === "collect") {
+                  setCollectEnabled(skill.enabled);
+                  if (!skill.enabled) setVisitor(null);
+                }
+              }}
+              collectForm={{
+                enabled: collectEnabled,
+                completed: Boolean(visitor),
+                visitor: visitor || undefined,
+                onSubmit: (info) => setVisitor(info),
+              }}
             />
             <button
               type="button"

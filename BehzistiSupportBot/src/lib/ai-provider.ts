@@ -200,12 +200,15 @@ export async function generateWithCopilot(args: {
   question: string;
   chunks: RetrievedChunk[];
   appId: string;
+  /** Per-request model override (composer dropdown). */
+  model?: string;
 }): Promise<{ content: string; model: string; error?: string }> {
   const client = await getCopilotClient();
   let session: Awaited<ReturnType<typeof client.createSession>> | null = null;
+  const modelId = (args.model || "").trim() || "auto";
   try {
     session = await client.createSession({
-      model: "auto",
+      model: modelId,
       systemMessage: {
         mode: "replace",
         content: `تو دستیار هوشمند «سامانه هوشمند پاسخگویی و پشتیبانی سازمانی» سازمان بهزیستی کشور هستی.

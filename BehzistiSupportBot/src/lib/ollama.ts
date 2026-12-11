@@ -72,8 +72,16 @@ export async function generateWithOllama(args: {
   chunks: RetrievedChunk[];
   appId?: string;
   config?: OllamaConfig;
+  /** Per-request model override (composer dropdown). */
+  model?: string;
 }): Promise<{ content: string; usedOllama: boolean; model?: string; error?: string }> {
-  const config = args.config ?? getOllamaConfig();
+  const base = args.config ?? getOllamaConfig();
+  const override = (args.model || "").trim();
+  const config: OllamaConfig = {
+    ...base,
+    model:
+      override && override.toLowerCase() !== "auto" ? override : base.model,
+  };
   if (!config.enabled) {
     return { content: "", usedOllama: false, error: "Ollama غیرفعال است" };
   }

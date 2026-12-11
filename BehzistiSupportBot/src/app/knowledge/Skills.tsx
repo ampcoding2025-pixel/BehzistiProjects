@@ -198,11 +198,12 @@ export function Skills() {
   }
 
   function renderCard(skill: SkillCard) {
+    const on = !!skill.enabled;
     return (
       <div key={skill.id} className="sk-item">
         <div
           data-testid="skill-card"
-          className="sk-card sk-card--clickable"
+          className={`sk-card sk-card--clickable${on ? "" : " sk-card--off"}`}
           role="button"
           tabIndex={0}
         >
@@ -240,27 +241,24 @@ export function Skills() {
                     <span className="sk-card__setup-badge">⚙</span>
                   </button>
                 ) : null}
-                <span className="sk-switch sk-switch--medium">
+                <span className="sk-switch">
                   <input
                     aria-label={sk.enableSkill}
                     className="sk-switch__input"
                     type="checkbox"
-                    checked={!!skill.enabled}
+                    role="switch"
+                    aria-checked={on}
+                    checked={on}
                     disabled={busyId === skill.id}
-                    name="switch"
                     onClick={(e) => e.stopPropagation()}
                     onChange={(e) => void toggleSkill(skill, e.target.checked)}
                   />
-                  <span className="sk-switch__container">
+                  <span className="sk-switch__container" aria-hidden="true">
                     <span
-                      className={`sk-switch__track${
-                        skill.enabled ? " sk-switch__track--on" : ""
-                      }`}
+                      className={`sk-switch__track${on ? " sk-switch__track--on" : ""}`}
                     />
                     <span
-                      className={`sk-switch__slider sk-switch__slider--medium${
-                        skill.enabled ? " sk-switch__slider--on" : ""
-                      }`}
+                      className={`sk-switch__slider${on ? " sk-switch__slider--on" : ""}`}
                     />
                   </span>
                 </span>
@@ -271,11 +269,17 @@ export function Skills() {
                 <span className="sk-card__title" title={skill.title}>
                   {skill.title}
                 </span>
-                {!skill.enabled ? (
-                  <span className="sk-card__setup-badge" style={{ marginInlineStart: 6 }}>
-                    {locale === "en" ? "Off" : "غیرفعال"}
-                  </span>
-                ) : null}
+                <span
+                  className={`sk-card__status${on ? " sk-card__status--on" : " sk-card__status--off"}`}
+                >
+                  {on
+                    ? locale === "en"
+                      ? "On"
+                      : "فعال"
+                    : locale === "en"
+                      ? "Off"
+                      : "غیرفعال"}
+                </span>
               </div>
               <span className="sk-card__desc" title={skill.description}>
                 {skill.description}

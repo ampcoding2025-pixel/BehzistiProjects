@@ -45,7 +45,10 @@ export function AppHeader() {
         <Link href="/knowledge" className={pathname === "/knowledge" ? "active" : ""}>
           دانش
         </Link>
-        <Link href="/chat" className={pathname === "/chat" ? "active" : ""}>
+        <Link
+          href="/knowledge"
+          className={pathname === "/knowledge" || pathname === "/chat" ? "active" : ""}
+        >
           گفتگو
         </Link>
         <Link href="/agent" className={pathname === "/agent" ? "active" : ""}>

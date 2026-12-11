@@ -93,8 +93,16 @@ export async function generateWithOpenAiCompatible(args: {
   chunks: RetrievedChunk[];
   appId?: string;
   config?: OpenAiCompatibleConfig;
+  /** Per-request model override (composer dropdown). */
+  model?: string;
 }): Promise<{ content: string; used: boolean; model?: string; error?: string }> {
-  const config = args.config ?? getOpenAiCompatibleConfig();
+  const base = args.config ?? getOpenAiCompatibleConfig();
+  const override = (args.model || "").trim();
+  const config: OpenAiCompatibleConfig = {
+    ...base,
+    model:
+      override && override.toLowerCase() !== "auto" ? override : base.model,
+  };
   if (!config.enabled) {
     return { content: "", used: false, error: "OpenAI-compatible provider is disabled." };
   }

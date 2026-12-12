@@ -43,18 +43,40 @@ function stageFromFlags(payedRows: number, key2: string | null, key3: string | n
   return { stage: "txn", stageLabel: "ثبت تراکنش" };
 }
 
+/** Prefer base64 secrets — plain `$` / `#` passwords get corrupted by Next env expansion. */
+function decodeSqlPassword(): string {
+  const b64Keys = [
+    "ARMAGHAN_SQL_PASSWORD_B64",
+    "PAYDISK_SQL_PASSWORD_B64",
+  ] as const;
+  for (const key of b64Keys) {
+    const b64 = String(process.env[key] || "").trim();
+    if (!b64) continue;
+    try {
+      const decoded = Buffer.from(b64, "base64").toString("utf8");
+      if (decoded) return decoded;
+    } catch {
+      /* try next */
+    }
+  }
+  let plain = String(
+    process.env.ARMAGHAN_SQL_PASSWORD || process.env.PAYDISK_SQL_PASSWORD || "",
+  ).trim();
+  plain = plain.replace(/^['"]|['"]$/g, "");
+  plain = plain.replace(/\\\$/g, "$").replace(/\$\$/g, "$");
+  return plain;
+}
+
 function sqlConfig(): sql.config {
   const host = getConfiguredArmaghanServerIp();
   const database = getConfiguredArmaghanDatabaseName();
   const user =
     String(process.env.ARMAGHAN_SQL_USER || process.env.PAYDISK_SQL_USER || "").trim();
-  const password = String(
-    process.env.ARMAGHAN_SQL_PASSWORD || process.env.PAYDISK_SQL_PASSWORD || "",
-  );
+  const password = decodeSqlPassword();
   const port = Number(process.env.ARMAGHAN_SQL_PORT || process.env.PAYDISK_SQL_PORT || 1433);
   if (!user || !password) {
     throw new Error(
-      "ARMAGHAN_SQL_USER / ARMAGHAN_SQL_PASSWORD (or PAYDISK_SQL_*) are not configured.",
+      "ARMAGHAN_SQL_USER / ARMAGHAN_SQL_PASSWORD_B64 (or PAYDISK_SQL_*) are not configured.",
     );
   }
   return {
@@ -67,7 +89,6 @@ function sqlConfig(): sql.config {
       encrypt: process.env.ARMAGHAN_SQL_ENCRYPT === "true",
       trustServerCertificate: process.env.ARMAGHAN_SQL_TRUST_CERT !== "false",
       enableArithAbort: true,
-      readOnlyIntent: true,
     },
     pool: { max: 3, min: 0, idleTimeoutMillis: 30_000 },
     requestTimeout: 20_000,
@@ -121,12 +142,7 @@ function mapRow(row: Record<string, unknown>, source: "armaghan"): ArmaghanCaseS
   };
 }
 
-/** Latest real Armaghan transaction that has calculated rows (read-only). */
-export async function fetchSampleArmaghanCase(): Promise<ArmaghanCaseSummary> {
-  try {
-    const pool = await getPool();
-    const result = await pool.request().query(`
-      SELECT TOP 1
+const CASE_SELECT = `
         t.Id,
         t.Title,
         t.Date,
@@ -148,12 +164,39 @@ export async function fetchSampleArmaghanCase(): Promise<ArmaghanCaseSummary> {
           FROM dbo.PayedMakeOvers p WITH (NOLOCK)
           WHERE p.TransactionId = t.Id
         ) AS subsidySum
+`;
+
+export type FetchArmaghanSampleOpts = {
+  /** Key3 empty → bank not done = still open. */
+  openOnly?: boolean;
+  /** Random among recent matching rows (not only latest). */
+  random?: boolean;
+};
+
+/** Latest (or random open) real Armaghan transaction with calculated rows. */
+export async function fetchSampleArmaghanCase(
+  opts?: FetchArmaghanSampleOpts,
+): Promise<ArmaghanCaseSummary> {
+  try {
+    const pool = await getPool();
+    const openOnly = Boolean(opts?.openOnly);
+    const random = Boolean(opts?.random);
+    const openClause = openOnly
+      ? `AND (t.Key3 IS NULL OR LTRIM(RTRIM(t.Key3)) = '')`
+      : "";
+    const orderClause = random
+      ? `ORDER BY NEWID()`
+      : `ORDER BY t.Id DESC`;
+    const result = await pool.request().query(`
+      SELECT TOP 1
+        ${CASE_SELECT}
       FROM dbo.MakeOverTransactions t WITH (NOLOCK)
       WHERE EXISTS (
         SELECT 1 FROM dbo.PayedMakeOvers p WITH (NOLOCK)
         WHERE p.TransactionId = t.Id
       )
-      ORDER BY t.Id DESC
+      ${openClause}
+      ${orderClause}
     `);
     const row = result.recordset?.[0] as Record<string, unknown> | undefined;
     if (!row) {
@@ -264,8 +307,8 @@ export function formatArmaghanCaseAnswer(
 ): string {
   if (c.source === "unavailable" || !c.id) {
     return locale === "en"
-      ? `I could not load a live Armaghan case.${c.note ? ` (${c.note})` : ""} Configure ARMAGHAN_SQL_USER / ARMAGHAN_SQL_PASSWORD for read-only access to 10.1.0.155.`
-      : `نتوانستم یک پرونده واقعی ارمغان را بخوانم.${c.note ? `\n\nجزئیات: ${c.note}` : ""}\n\nبرای دسترسی فقط‌خواندنی به سرور ۱۰.۱.۰.۱۵۵، متغیرهای ARMAGHAN_SQL_USER و ARMAGHAN_SQL_PASSWORD را تنظیم کنید.`;
+      ? `I could not load a live Armaghan case.${c.note ? ` (${c.note})` : ""} Configure ARMAGHAN_SQL_USER / ARMAGHAN_SQL_PASSWORD_B64 for read-only access to 10.1.0.155.`
+      : `نتوانستم یک پرونده واقعی ارمغان را بخوانم.${c.note ? `\n\nجزئیات: ${c.note}` : ""}\n\nبرای دسترسی فقط‌خواندنی به سرور ۱۰.۱.۰.۱۵۵، متغیرهای ARMAGHAN_SQL_USER و ARMAGHAN_SQL_PASSWORD_B64 را تنظیم کنید.`;
   }
 
   if (locale === "en") {

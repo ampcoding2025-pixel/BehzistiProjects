@@ -64,8 +64,14 @@ import {
   isArmaghanSourceEnabled,
   type ArmaghanCaseSummary,
 } from "@/lib/armaghan/cases";
+import {
+  buildArmaghanPersonStory,
+  formatArmaghanPersonStory,
+} from "@/lib/armaghan/person-story";
 import { defaultGovernance } from "@/lib/knowledge-lifecycle";
 import type { RetrievedChunk } from "@/lib/types";
+import { getRoutingStore } from "@/lib/routing";
+import { buildOperatorContext } from "@/lib/operator-authz";
 
 export const runtime = "nodejs";
 
@@ -188,6 +194,7 @@ export async function POST(req: Request) {
     const collectEnabled = !!chatSkills.enabled.collect;
     const ticketsEnabled = !!chatSkills.enabled.tickets;
     const recommendEnabled = !!chatSkills.enabled.recommend;
+    const armaghanStoryEnabled = !!chatSkills.enabled["armaghan-story"];
 
     trace.beginStep();
     if (transferEnabled && wantsHuman(text)) {
@@ -328,11 +335,20 @@ export async function POST(req: Request) {
 
     const scopeAppId = chatSession.appId || appId;
     const authSession = await getOptionalAuth(req);
+    const routingForAcl = await getRoutingStore();
+    const opForAcl = buildOperatorContext(
+      { session: authSession ?? null, bypassed: false },
+      routingForAcl.agents,
+    );
+    const isAdminOperator = Boolean(opForAcl.agent?.role === "admin");
     const categoryIds = await resolveCategoryIds({
       user: authSession?.user,
       appId: scopeAppId,
+      unrestricted: isAdminOperator,
     });
-    const uploadVisibility = await resolveUploadVisibility(authSession);
+    const uploadVisibility = await resolveUploadVisibility(authSession, {
+      bypassed: isAdminOperator,
+    });
     const locale = resolveRequestLocale(req, body.locale);
 
     // Collect skill: visitor comes from inline form (never eats the user's question)
@@ -363,12 +379,19 @@ export async function POST(req: Request) {
     }
 
     // Armaghan: sample / lookup / follow-up on a real read-only case
-    const armaghanEnabled = await isArmaghanSourceEnabled();
-    const activeArmaghanId = chatSession.skillState?.lastArmaghanTxnId || null;
+    // Reload skill state in case collect/patch updated the session earlier.
+    const liveSession = (await getSession(chatSession.id)) || chatSession;
+    let armaghanEnabled = false;
+    try {
+      armaghanEnabled = await isArmaghanSourceEnabled();
+    } catch (e) {
+      console.error("[armaghan] source enabled check failed", e);
+    }
+    const activeArmaghanId = liveSession.skillState?.lastArmaghanTxnId || null;
     const armaghanIntent = detectArmaghanCaseIntent(text, {
       hasActiveCase: Boolean(activeArmaghanId),
     });
-    let awaitingArmaghan = Boolean(chatSession.skillState?.awaitingArmaghanTxnId);
+    let awaitingArmaghan = Boolean(liveSession.skillState?.awaitingArmaghanTxnId);
     const armaghanIdFromText = armaghanIntent.txnId;
 
     if (
@@ -444,11 +467,106 @@ export async function POST(req: Request) {
 
     if (
       armaghanEnabled &&
+      armaghanStoryEnabled &&
+      armaghanIntent.wantsPersonInvestigate
+    ) {
+      try {
+        trace.beginStep();
+        const story = await buildArmaghanPersonStory({
+          nationalId: armaghanIntent.nationalId,
+          random: !armaghanIntent.nationalId,
+        });
+        const person = story.person;
+        if (person.personId > 0 && person.source === "armaghan") {
+          await patchSession(chatSession.id, {
+            skillState: {
+              ...(chatSession.skillState || {}),
+              lastArmaghanPersonId: person.personId,
+              lastArmaghanNid: person.nid,
+              lastArmaghanCaseTitle: [person.firstName, person.lastName]
+                .filter(Boolean)
+                .join(" "),
+            },
+          });
+        }
+        const content = formatArmaghanPersonStory(story, locale);
+        const msg = await appendMessage(chatSession.id, {
+          role: "assistant",
+          content,
+          confidence: story.source === "armaghan" ? 0.95 : 0.4,
+        });
+        trace.addStep({
+          id: "skill-armaghan-story",
+          label: "Armaghan person story",
+          labelFa: "داستان پرونده ارمغان",
+          status: story.source === "armaghan" ? "ok" : "warn",
+          detail: person.nid
+            ? `NID ${person.nid} · PersonId ${person.personId} · events ${story.events.length}`
+            : person.note || "person unavailable",
+          meta: {
+            personId: person.personId || null,
+            nid: person.nid || null,
+            docCount: person.docCount,
+            eventCount: story.events.length,
+          },
+        });
+        const personTrace = trace.build({
+          sessionId: chatSession.id,
+          appId: scopeAppId,
+          question: text,
+          provider: "armaghan-story",
+          confidence: story.source === "armaghan" ? 0.95 : 0.4,
+          handoffSuggested: false,
+          status: chatSession.status,
+        });
+        await saveAgentTrace(personTrace).catch(() => undefined);
+        return withCors(
+          NextResponse.json({
+            sessionId: chatSession.id,
+            accessKey: chatSession.accessKey,
+            message: msg.messages[msg.messages.length - 1],
+            status: chatSession.status,
+            handoffSuggested: false,
+            skillsApplied: ["armaghan-story"],
+            trace: personTrace,
+          }),
+        );
+      } catch (e) {
+        console.error("[armaghan] person story failed", e);
+        const msg = await appendMessage(chatSession.id, {
+          role: "assistant",
+          content:
+            locale === "en"
+              ? "Could not build an Armaghan person story right now."
+              : "الان نتوانستم داستان پرونده ارمغان را بسازم. لطفاً دوباره تلاش کنید.",
+          confidence: 0.3,
+        });
+        return withCors(
+          NextResponse.json({
+            sessionId: chatSession.id,
+            accessKey: chatSession.accessKey,
+            message: msg.messages[msg.messages.length - 1],
+            status: chatSession.status,
+            handoffSuggested: false,
+            skillsApplied: ["armaghan-story"],
+          }),
+        );
+      }
+    }
+
+    if (
+      armaghanEnabled &&
       (armaghanIntent.wantsLookup || awaitingArmaghan) &&
       armaghanIdFromText
     ) {
       trace.beginStep();
-      const found = await fetchArmaghanCaseById(armaghanIdFromText);
+      let found: ArmaghanCaseSummary | null = null;
+      try {
+        found = await fetchArmaghanCaseById(armaghanIdFromText);
+      } catch (e) {
+        console.error("[armaghan] lookup failed", e);
+        found = null;
+      }
       if (!found) {
         const ask =
           locale === "en"
@@ -477,14 +595,39 @@ export async function POST(req: Request) {
     }
 
     if (armaghanEnabled && armaghanIntent.wantsSample) {
-      trace.beginStep();
-      const sample = await fetchSampleArmaghanCase();
-      return replyWithArmaghanCase(
-        sample,
-        sample.source === "armaghan"
-          ? `Sample Armaghan txn ${sample.id}`
-          : `Armaghan sample unavailable · ${sample.note || ""}`,
-      );
+      try {
+        trace.beginStep();
+        const sample = await fetchSampleArmaghanCase({
+          openOnly: armaghanIntent.wantsOpen,
+          random: armaghanIntent.wantsRandom || armaghanIntent.wantsOpen,
+        });
+        return replyWithArmaghanCase(
+          sample,
+          sample.source === "armaghan"
+            ? `${armaghanIntent.wantsOpen ? "Open " : ""}Armaghan txn ${sample.id}${armaghanIntent.wantsRandom ? " (random)" : ""}`
+            : `Armaghan sample unavailable · ${sample.note || ""}`,
+        );
+      } catch (e) {
+        console.error("[armaghan] sample failed", e);
+        const msg = await appendMessage(chatSession.id, {
+          role: "assistant",
+          content:
+            locale === "en"
+              ? "Could not load an Armaghan case right now. Please try again."
+              : "الان نتوانستم پرونده ارمغان را بخوانم. لطفاً دوباره تلاش کنید.",
+          confidence: 0.3,
+        });
+        return withCors(
+          NextResponse.json({
+            sessionId: chatSession.id,
+            accessKey: chatSession.accessKey,
+            message: msg.messages[msg.messages.length - 1],
+            status: chatSession.status,
+            handoffSuggested: false,
+            skillsApplied: ["armaghan-case"],
+          }),
+        );
+      }
     }
 
     if (
@@ -525,31 +668,35 @@ export async function POST(req: Request) {
       armaghanIntent.followUpAboutCase &&
       activeArmaghanId
     ) {
-      trace.beginStep();
-      const current = await fetchArmaghanCaseById(activeArmaghanId);
-      if (current && current.source === "armaghan") {
-        const qn = text
-          .replace(/[ي]/g, "ی")
-          .replace(/[ك]/g, "ک")
-          .toLowerCase();
-        let direct: string | null = null;
-        if (/(چند نفر|تعداد افراد|payed|beneficiar)/.test(qn)) {
-          direct =
-            locale === "en"
-              ? `Case ${current.id} has ${current.payedRows} beneficiary row(s) in PayedMakeOvers.`
-              : `پرونده ${current.id.toLocaleString("fa-IR")} شامل ${current.payedRows.toLocaleString("fa-IR")} ردیف فرد در PayedMakeOvers است.`;
-        } else if (/(مرحله|وضعیت|stage|status)/.test(qn)) {
-          direct =
-            locale === "en"
-              ? `Case ${current.id} is at stage: ${current.stageLabel}. List=${current.hasList ? "yes" : "no"}, bank=${current.hasBank ? "yes" : "no"}.`
-              : `پرونده ${current.id.toLocaleString("fa-IR")} در مرحله «${current.stageLabel}» است. لیست افراد: ${current.hasList ? "دارد" : "ندارد"} · بانک: ${current.hasBank ? "انجام شده" : "انجام نشده"}.`;
-        } else if (/(یارانه|subsidy)/.test(qn)) {
-          direct =
-            locale === "en"
-              ? `Subsidy sum for case ${current.id}: ${current.subsidySum}.`
-              : `جمع یارانه پرونده ${current.id.toLocaleString("fa-IR")}: ${current.subsidySum.toLocaleString("fa-IR")}.`;
-        }
-        if (direct) {
+      try {
+        trace.beginStep();
+        const current = await fetchArmaghanCaseById(activeArmaghanId);
+        if (current && current.source === "armaghan") {
+          const qn = text
+            .replace(/[ي]/g, "ی")
+            .replace(/[ك]/g, "ک")
+            .toLowerCase();
+          const payed = Number(current.payedRows) || 0;
+          const subsidy = Number(current.subsidySum) || 0;
+          let direct: string | null = null;
+          if (/(چند نفر|تعداد افراد|payed|beneficiar)/.test(qn)) {
+            direct =
+              locale === "en"
+                ? `Case ${current.id} has ${payed} beneficiary row(s) in PayedMakeOvers.`
+                : `پرونده ${current.id} شامل ${payed.toLocaleString("fa-IR")} ردیف فرد در PayedMakeOvers است.`;
+          } else if (/(مرحله|وضعیت|stage|status)/.test(qn)) {
+            direct =
+              locale === "en"
+                ? `Case ${current.id} is at stage: ${current.stageLabel}. List=${current.hasList ? "yes" : "no"}, bank=${current.hasBank ? "yes" : "no"}.`
+                : `پرونده ${current.id} در مرحله «${current.stageLabel}» است. لیست افراد: ${current.hasList ? "دارد" : "ندارد"} · بانک: ${current.hasBank ? "انجام شده" : "انجام نشده"}.`;
+          } else if (/(یارانه|subsidy|چقدر)/.test(qn)) {
+            direct =
+              locale === "en"
+                ? `Subsidy sum for case ${current.id}: ${subsidy}.`
+                : `جمع یارانه پرونده ${current.id}: ${subsidy.toLocaleString("fa-IR")}.`;
+          } else {
+            direct = formatArmaghanCaseAnswer(current, locale);
+          }
           const msg = await appendMessage(chatSession.id, {
             role: "assistant",
             content: direct,
@@ -573,7 +720,9 @@ export async function POST(req: Request) {
             }),
           );
         }
-        // Fall through to RAG/LLM with case context injected below.
+      } catch (e) {
+        console.error("[armaghan] follow-up failed", e);
+        // Fall through to normal RAG rather than 500.
       }
     }
 
@@ -749,37 +898,41 @@ export async function POST(req: Request) {
 
     // Ground follow-up answers on the active Armaghan case (read-only SQL).
     const armaghanCtxId =
-      chatSession.skillState?.lastArmaghanTxnId || activeArmaghanId || null;
+      liveSession.skillState?.lastArmaghanTxnId || activeArmaghanId || null;
     if (armaghanEnabled && armaghanCtxId) {
-      const liveCase = await fetchArmaghanCaseById(armaghanCtxId);
-      if (liveCase && liveCase.source === "armaghan") {
-        const armaghanChunk: RetrievedChunk = {
-          score: 1,
-          chunkIndex: 0,
-          chunkText: armaghanCaseContextBlock(liveCase),
-          doc: {
-            id: `armaghan-case-${liveCase.id}`,
-            source: "faq",
-            title: `ارمغان · ${liveCase.title}`,
-            text: armaghanCaseContextBlock(liveCase),
-            tags: ["armaghan", "read-only", "case"],
-            appIds: ["*"],
-            categoryIds: ["armaghan"],
-            governance: {
-              ...defaultGovernance(),
-              status: "published",
-              issuer: "ارمغان / DB_Mostamary",
-              validity: "available_unvalidated",
-              documentNumber: String(liveCase.id),
+      try {
+        const liveCase = await fetchArmaghanCaseById(armaghanCtxId);
+        if (liveCase && liveCase.source === "armaghan") {
+          const armaghanChunk: RetrievedChunk = {
+            score: 1,
+            chunkIndex: 0,
+            chunkText: armaghanCaseContextBlock(liveCase),
+            doc: {
+              id: `armaghan-case-${liveCase.id}`,
+              source: "faq",
+              title: `ارمغان · ${liveCase.title}`,
+              text: armaghanCaseContextBlock(liveCase),
+              tags: ["armaghan", "read-only", "case"],
+              appIds: ["*"],
+              categoryIds: ["armaghan"],
+              governance: {
+                ...defaultGovernance(),
+                status: "published",
+                issuer: "ارمغان / DB_Mostamary",
+                validity: "available_unvalidated",
+                documentNumber: String(liveCase.id),
+              },
+              meta: {
+                corpus: "armaghan",
+                serverIp: "10.1.0.155",
+                databaseName: "DB_Mostamary",
+              },
             },
-            meta: {
-              corpus: "armaghan",
-              serverIp: "10.1.0.155",
-              databaseName: "DB_Mostamary",
-            },
-          },
-        };
-        chunks = [armaghanChunk, ...chunks];
+          };
+          chunks = [armaghanChunk, ...chunks];
+        }
+      } catch (e) {
+        console.error("[armaghan] context inject failed", e);
       }
     }
 
@@ -1043,8 +1196,8 @@ export async function POST(req: Request) {
         provider = "lexical";
       } else {
         content = gated.content;
-        confidence = 0;
-        citations = [];
+      confidence = 0;
+      citations = [];
         handoffSuggested = true;
       }
     } else {
@@ -1052,8 +1205,8 @@ export async function POST(req: Request) {
       if (verification.groundedCitationIds?.length) {
         const grounded = new Set(verification.groundedCitationIds);
         citations = citations.filter((c) => grounded.has(c.id));
-      }
-      if (gated.handoffSuggested) handoffSuggested = true;
+    }
+    if (gated.handoffSuggested) handoffSuggested = true;
     }
     // Final echo check after gate/fallback
     if (isEchoOfQuestion(content, text)) {
@@ -1074,7 +1227,7 @@ export async function POST(req: Request) {
         ? "Unsupported claims blocked — lexical fallback attempted"
         : echoed
           ? "Echo rejected"
-          : `supported=${verification.supportedCount} unsupported=${verification.unsupportedCount}`,
+        : `supported=${verification.supportedCount} unsupported=${verification.unsupportedCount}`,
       meta: {
         ok: verification.ok,
         blocked: gated.blocked,
@@ -1236,8 +1389,17 @@ export async function POST(req: Request) {
     };
     return withCors(NextResponse.json(response));
   } catch (err) {
-    console.error(err);
-    return withCors(NextResponse.json({ error: "خطای داخلی سرور" }, { status: 500 }));
+    console.error("[chat]", err);
+    const detail = err instanceof Error ? err.message : String(err);
+    return withCors(
+      NextResponse.json(
+        {
+          error: "خطای داخلی سرور",
+          detail: process.env.NODE_ENV === "production" ? undefined : detail,
+        },
+        { status: 500 },
+      ),
+    );
   }
 }
 

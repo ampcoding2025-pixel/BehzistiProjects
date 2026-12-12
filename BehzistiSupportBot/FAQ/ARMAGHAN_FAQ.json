@@ -1,0 +1,61 @@
+{
+  "title": "Armaghan — DB design & center subsidy workflow",
+  "description": "FAQ based on live DB_Mostamary (10.1.0.155) MakeOver* / PayedMakeOvers / MakeOverTransactions schema. Read-only support knowledge.",
+  "language": "en",
+  "faq": [
+    {
+      "id": "armaghan-db-001",
+      "category": "Armaghan — database",
+      "categoryIds": ["armaghan", "faq", "paydisk"],
+      "tags": ["Armaghan", "DB_Mostamary", "10.1.0.155"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "What is the Armaghan database and where does it run?",
+      "answer": "Armaghan uses SQL Server database DB_Mostamary on 10.1.0.155 for center subsidy (MakeOver) cases and related welfare data. The subsidy workflow centers on MakeOverTransactions, PayedMakeOvers, MakeOver, MakeOverRequest, and MakeOverSupplyLocation. Support chat access is read-only."
+    },
+    {
+      "id": "armaghan-wf-001",
+      "category": "Armaghan — workflow",
+      "categoryIds": ["armaghan", "faq", "paydisk"],
+      "tags": ["workflow", "Key2", "Key3", "stages"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "What are the stages of an Armaghan subsidy transaction?",
+      "answer": "1) Create MakeOverTransactions header. 2) Calculate → rows in PayedMakeOvers (or Draft first). 3) Person list ready → Key2 set (often CSV filename). 4) Bank/diskette → Key3 set. Empty Key3 means bank not done; filled Key2 means person list exported/marked."
+    },
+    {
+      "id": "armaghan-wf-002",
+      "category": "Armaghan — workflow",
+      "categoryIds": ["armaghan", "faq"],
+      "tags": ["Key1", "Key2", "Key3"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "What do Key1, Key2, and Key3 mean?",
+      "answer": "Key1 is usually null at create (system GUID later — not a supply-location id). Key2 marks person-list readiness (CSV/diskette name). Key3 marks bank stage. Support labels stages from PayedMakeOvers row count plus Key2/Key3: txn → calc → list → bank."
+    },
+    {
+      "id": "armaghan-tbl-002",
+      "category": "Armaghan — tables",
+      "categoryIds": ["armaghan", "faq"],
+      "tags": ["PayedMakeOvers", "amounts"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "What is PayedMakeOvers?",
+      "answer": "Calculated line items for a transaction: TransactionId, PersonId, CenterId, MakeOverSupplyLocationId, activity/definition ids, LocalSubsidy, UniverseSubsidy (usual sum basis), Mosharekat, CenterAccount, BankId. Draft twin: PayedMakeOvers_Draft with DraftAt."
+    },
+    {
+      "id": "armaghan-tbl-004",
+      "category": "Armaghan — tables",
+      "categoryIds": ["armaghan", "faq"],
+      "tags": ["supply location", "budget type"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "What is MakeOverSupplyLocation?",
+      "answer": "Catalog of ~80 subsidy budget types (overnight rehab, day care by disability type, DIC, shelter, home care, women’s offices, etc.) with Persian title, Latin keyword, GroupId. PayedMakeOvers.MakeOverSupplyLocationId points to this catalog."
+    },
+    {
+      "id": "armaghan-cmp-001",
+      "category": "Armaghan — concepts",
+      "categoryIds": ["armaghan", "faq", "paydisk"],
+      "tags": ["continus payment", "vs subsidy"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "How does center subsidy differ from continuous pension?",
+      "answer": "MakeOver / PayedMakeOvers is periodic center-service subsidy with Key2/Key3 list/bank flow. Continuous pensions use ContinusPayment / PayedContinusPayment paths. Both live in DB_Mostamary but are different workflows. PayDisk operates on the MakeOver path."
+    }
+  ]
+}

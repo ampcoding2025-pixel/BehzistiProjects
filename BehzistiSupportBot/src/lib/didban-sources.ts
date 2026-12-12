@@ -78,9 +78,6 @@ export function getConfiguredDatabaseEndpoint(): string {
   return normalizeDatabaseEndpoint(process.env.DIDBAN_KNOWLEDGE_API || "http://localhost:5088");
 }
 
-const READ_ONLY_ERROR =
-  "اتصال‌های پایگاه داده فقط خواندنی هستند؛ افزودن، ویرایش یا حذف مجاز نیست.";
-
 type CasesPage = {
   items?: Array<{
     id?: string;
@@ -142,12 +139,31 @@ export function normalizeDatabaseEndpoint(value: unknown): string {
   return url.origin;
 }
 
-function requireConfiguredEndpoint(value: unknown): string {
-  const endpoint = normalizeDatabaseEndpoint(value);
-  if (endpoint !== getConfiguredDatabaseEndpoint()) {
-    throw new Error("Only the AiTicket API address configured on this server can be used.");
+function normalizeOptionalServerIp(value: unknown): string | undefined {
+  if (typeof value !== "string" || !value.trim()) return undefined;
+  const host = value.trim().replace(/^\[|\]$/g, "");
+  if (host === "localhost" || host === "::1") return host;
+  if (!isPrivateIpv4(host)) {
+    throw new Error("Server IP must be a private IPv4 address or localhost.");
   }
-  return endpoint;
+  return host;
+}
+
+function normalizeOptionalDatabaseName(value: unknown): string | undefined {
+  if (typeof value !== "string" || !value.trim()) return undefined;
+  const name = value.trim();
+  if (name.length > 128) {
+    throw new Error("Database name must be at most 128 characters.");
+  }
+  return name;
+}
+
+function isCatalogLocked(connection: DatabaseConnection): boolean {
+  return (
+    connection.sourceKey === "didban" ||
+    connection.sourceKey === "armaghan" ||
+    Boolean(connection.catalogOnly)
+  );
 }
 
 async function readConnections(): Promise<DatabaseConnection[]> {
@@ -483,7 +499,7 @@ function catalogSeed(): DatabaseConnection[] {
   ];
 }
 
-/** Ensure org catalog DBs exist (Didban + Armaghan); read-only, no user CRUD. */
+/** Ensure org catalog DBs exist (Didban + Armaghan); user connections can still be added. */
 export async function ensureDefaultDidbanConnection(): Promise<DatabaseConnection[]> {
   let connections = await readConnections();
   if (!connections.length) {
@@ -597,26 +613,100 @@ export async function listDatabaseConnectionStatuses(): Promise<DatabaseConnecti
   );
 }
 
-export async function addDatabaseConnection(_input: {
+export async function addDatabaseConnection(input: {
   name: unknown;
   endpoint: unknown;
+  serverIp?: unknown;
+  databaseName?: unknown;
 }): Promise<DatabaseConnection> {
-  void _input;
-  throw new Error(READ_ONLY_ERROR);
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  if (!name || name.length > 80) {
+    throw new Error("Connection name must be 1–80 characters.");
+  }
+  const endpoint = normalizeDatabaseEndpoint(input.endpoint);
+  const serverIp = normalizeOptionalServerIp(input.serverIp);
+  const databaseName = normalizeOptionalDatabaseName(input.databaseName);
+  const connections = await ensureDefaultDidbanConnection();
+  if (connections.some((connection) => connection.endpoint === endpoint)) {
+    throw new Error("This knowledge API address is already in the connection list.");
+  }
+  const connection: DatabaseConnection = {
+    id: randomUUID(),
+    name,
+    endpoint,
+    accessMode: "read",
+    ...(serverIp ? { serverIp } : {}),
+    ...(databaseName ? { databaseName } : {}),
+    enabled: false,
+    syncedAt: null,
+    syncedCases: 0,
+  };
+  await writeConnections([connection, ...connections]);
+  return connection;
 }
 
-export async function updateDatabaseConnection(_input: {
+export async function updateDatabaseConnection(input: {
   id: string;
   name: unknown;
   endpoint: unknown;
+  serverIp?: unknown;
+  databaseName?: unknown;
 }): Promise<DatabaseConnection> {
-  void _input;
-  throw new Error(READ_ONLY_ERROR);
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  if (!name || name.length > 80) {
+    throw new Error("Connection name must be 1–80 characters.");
+  }
+  const endpoint = normalizeDatabaseEndpoint(input.endpoint);
+  const serverIp = normalizeOptionalServerIp(input.serverIp);
+  const databaseName = normalizeOptionalDatabaseName(input.databaseName);
+  const connections = await ensureDefaultDidbanConnection();
+  const current = getConnectionOrThrow(connections, input.id);
+  if (isCatalogLocked(current)) {
+    throw new Error(
+      "اتصال‌های کاتالوگ سازمانی (دیده‌بان/ارمغان) قابل ویرایش نیستند.",
+    );
+  }
+  if (
+    connections.some(
+      (connection) =>
+        connection.id !== current.id && connection.endpoint === endpoint,
+    )
+  ) {
+    throw new Error("This knowledge API address is already in the connection list.");
+  }
+  const endpointChanged = endpoint !== current.endpoint;
+  const updated: DatabaseConnection = {
+    ...current,
+    name,
+    endpoint,
+    accessMode: "read",
+    serverIp,
+    databaseName,
+    enabled: endpointChanged ? false : current.enabled,
+    syncedAt: endpointChanged ? null : current.syncedAt,
+    syncedCases: endpointChanged ? 0 : current.syncedCases,
+  };
+  await writeConnections(
+    connections.map((item) => (item.id === current.id ? updated : item)),
+  );
+  if (endpointChanged) {
+    await rm(indexPath(current.id), { force: true });
+    docsByConnection.delete(current.id);
+  }
+  return updated;
 }
 
-export async function removeDatabaseConnection(_id: string): Promise<void> {
-  void _id;
-  throw new Error(READ_ONLY_ERROR);
+export async function removeDatabaseConnection(id: string): Promise<void> {
+  const connections = await ensureDefaultDidbanConnection();
+  const current = getConnectionOrThrow(connections, id);
+  if (isCatalogLocked(current)) {
+    throw new Error(
+      "اتصال‌های کاتالوگ سازمانی (دیده‌بان/ارمغان) قابل حذف نیستند.",
+    );
+  }
+  await writeConnections(connections.filter((item) => item.id !== id));
+  await rm(indexPath(id), { force: true });
+  docsByConnection.delete(id);
 }
 
 export async function syncDatabaseConnection(id: string): Promise<DatabaseConnection> {
@@ -676,11 +766,20 @@ export async function loadEnabledDatabaseDocs(): Promise<KnowledgeDoc[]> {
   const enabled = connections.filter((connection) => connection.enabled);
   const indexes = await Promise.all(
     enabled.map(async (connection) => {
+      // Armaghan is catalog + live SQL (cases API); never requires a FAQ index.
+      if (
+        connection.catalogOnly ||
+        inferSourceKey(connection) === "armaghan"
+      ) {
+        return [] as KnowledgeDoc[];
+      }
       const docs = await readLocalIndex(connection.id);
       if (!docs?.length) {
-        throw new Error(
-          `Database connection "${connection.name}" is enabled but has no local index. Turn it off or sync once.`,
+        // Soft-skip: missing index must not 500 chat/RAG (turn off or sync in UI).
+        console.warn(
+          `[didban-sources] enabled connection "${connection.name}" has no local index; skipped`,
         );
+        return [] as KnowledgeDoc[];
       }
       return docs;
     }),

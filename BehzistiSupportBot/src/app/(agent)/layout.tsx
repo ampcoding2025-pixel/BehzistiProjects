@@ -18,6 +18,7 @@ export default function AgentLayout({
         appId="behzisti-portal"
         position="bottom-right"
         primaryColor="#00BAD1"
+        showFaqs={false}
       />
     </>
   );

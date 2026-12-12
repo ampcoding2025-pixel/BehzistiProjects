@@ -23,6 +23,7 @@ type PlayMsg = {
   confidence?: number;
   workflow?: import("@/lib/workflows").WorkflowChart | null;
   requestProgress?: import("@/lib/didban/cookie-workflow").RequestProgress | null;
+  trace?: AgentTrace | null;
 };
 
 type SuggestedQ = {
@@ -51,15 +52,6 @@ export function Playground() {
   const [tab, setTab] = useState<ScenarioTab>("icf");
   const [suggestions, setSuggestions] = useState<SuggestedQ[]>([]);
   const [icfFaqs, setIcfFaqs] = useState<IcfFaqItem[]>([]);
-  const [icfMeta, setIcfMeta] = useState<{
-    title: string | null;
-    pairCount: number;
-    uploadCount: number;
-  }>({
-    title: null,
-    pairCount: 0,
-    uploadCount: 0,
-  });
   const [suggestionsLoading, setSuggestionsLoading] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(true);
   const [detailsOpen, setDetailsOpen] = useState(true);
@@ -77,10 +69,26 @@ export function Playground() {
   const [gapHistory, setGapHistory] = useState<QualityGapRow[]>([]);
   const [collectEnabled, setCollectEnabled] = useState(false);
   const [selectedModel, setSelectedModel] = useState("auto");
+  const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null);
+  const [detailsTab, setDetailsTab] = useState<"details" | "history">("history");
   const [visitor, setVisitor] = useState<{ name: string; contact: string } | null>(
     null,
   );
   const fa = locale === "fa";
+  const historyMessages = messages.filter(
+    (m) => m.id !== "welcome" && m.content.trim().length > 0,
+  );
+  const selectedHistory =
+    historyMessages.find((m) => m.id === selectedHistoryId) ||
+    lastAssistant ||
+    historyMessages[historyMessages.length - 1] ||
+    null;
+  const selectedTrace =
+    selectedHistory?.trace ||
+    (selectedHistory?.id === lastAssistant?.id ? lastTrace : null) ||
+    null;
+  const selectedGap =
+    selectedHistory?.id === lastAssistant?.id ? lastGap : null;
 
   function sourceBadgeForId(
     id: string,
@@ -139,17 +147,6 @@ export function Playground() {
           }),
         );
         setIcfFaqs((icf.faqs ?? []) as IcfFaqItem[]);
-        const uploadTitles = Array.isArray(icf.uploads)
-          ? (icf.uploads as Array<{ title: string; faqCount: number; file?: string }>)
-              .filter((u) => u.faqCount > 0)
-              .map((u) => u.file || u.title)
-              .join(" · ")
-          : icf.uploadTitle;
-        setIcfMeta({
-          title: uploadTitles || null,
-          pairCount: Number(icf.pairCount || 0),
-          uploadCount: Number(icf.uploadCount || 0),
-        });
         setNeedsSetup(!(ol.ready || (icf.count ?? 0) > 0 || (kn.count ?? 0) > 0));
       } catch {
         setSuggestions([]);
@@ -178,6 +175,7 @@ export function Playground() {
     setLastTrace(null);
     setPendingIcf(null);
     setLastGap(null);
+    setSelectedHistoryId(null);
     setError(null);
     setInput("");
   }
@@ -196,7 +194,10 @@ export function Playground() {
     setError(null);
     setBusy(true);
     setPendingIcf(icf ?? null);
-    setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: "user", content: trimmed }]);
+    const userId = `u-${Date.now()}`;
+    setMessages((prev) => [...prev, { id: userId, role: "user", content: trimmed }]);
+    setSelectedHistoryId(userId);
+    if (!detailsOpen) setDetailsOpen(true);
 
     try {
       const res = await fetch("/api/chat", {
@@ -239,6 +240,7 @@ export function Playground() {
           ? "پاسخی از سرور دریافت نشد. دوباره تلاش کنید."
           : "No answer received from the server. Please try again.";
       }
+      const trace = (data.trace as AgentTrace | undefined) || null;
       const assistant: PlayMsg = {
         id: data.message?.id || `a-${Date.now()}`,
         role: "assistant",
@@ -249,10 +251,13 @@ export function Playground() {
         workflow: data.message?.workflow || data.workflow || null,
         requestProgress:
           data.message?.requestProgress || data.requestProgress || null,
+        trace,
       };
       setMessages((prev) => [...prev, assistant]);
       setLastAssistant(assistant);
-      setLastTrace((data.trace as AgentTrace | undefined) || null);
+      setLastTrace(trace);
+      setSelectedHistoryId(assistant.id);
+      setDetailsTab("history");
 
       if (icf) {
         const gap = assessAnswerGap(
@@ -355,16 +360,6 @@ export function Playground() {
                 </div>
               ) : (
                 <>
-                  <p className="pg-muted pg-icf-hint">
-                    {t.playground.askIcfHint}
-                    {icfMeta.title
-                      ? ` · ${icfMeta.title}${
-                          icfMeta.uploadCount
-                            ? ` (${icfMeta.uploadCount} files)`
-                            : ""
-                        }`
-                      : ""}
-                  </p>
                   <ul className="pg-suggest-list">
                     {icfFaqs.map((s) => {
                       const uploadTitle =
@@ -523,8 +518,77 @@ export function Playground() {
                 </button>
               </header>
 
+              <div className="pg-details__tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={detailsTab === "history"}
+                  className={`pg-details__tab${detailsTab === "history" ? " is-active" : ""}`}
+                  onClick={() => setDetailsTab("history")}
+                >
+                  {t.playground.historyTab}
+                  {historyMessages.length ? ` (${historyMessages.length})` : ""}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={detailsTab === "details"}
+                  className={`pg-details__tab${detailsTab === "details" ? " is-active" : ""}`}
+                  onClick={() => setDetailsTab("details")}
+                >
+                  {t.playground.detailsTab}
+                </button>
+              </div>
+
               <section className="pg-details__body" aria-label={t.playground.details}>
-                {!lastAssistant && !pendingIcf ? (
+                {detailsTab === "history" ? (
+                  historyMessages.length === 0 ? (
+                    <div className="pg-empty">
+                      <div className="pg-empty__icon">
+                        <InfoIcon />
+                      </div>
+                      <h4 className="pg-empty__title">
+                        {t.playground.noHistoryTitle}
+                      </h4>
+                      <span className="pg-empty__desc">
+                        {t.playground.noHistoryDesc}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="pg-history">
+                      <ul className="pg-history__list">
+                        {historyMessages.map((m) => {
+                          const preview =
+                            m.content.length > 90
+                              ? `${m.content.slice(0, 90)}…`
+                              : m.content;
+                          const active = selectedHistory?.id === m.id;
+                          return (
+                            <li key={m.id}>
+                              <button
+                                type="button"
+                                className={`pg-history__item${active ? " is-active" : ""}${
+                                  m.role === "user" ? " pg-history__item--user" : ""
+                                }`}
+                                onClick={() => {
+                                  setSelectedHistoryId(m.id);
+                                  setDetailsTab("details");
+                                }}
+                              >
+                                <span className="pg-history__role">
+                                  {m.role === "user"
+                                    ? t.playground.historyYou
+                                    : t.playground.historyAssistant}
+                                </span>
+                                <span className="pg-history__preview">{preview}</span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  )
+                ) : !selectedHistory && !pendingIcf ? (
                   <div className="pg-empty">
                     <div className="pg-empty__icon">
                       <InfoIcon />
@@ -534,69 +598,82 @@ export function Playground() {
                   </div>
                 ) : (
                   <div className="pg-answer-details">
-                    {lastGap ? (
-                      <div className={`pg-quality pg-quality--${lastGap.gap.summary}`}>
+                    {selectedHistory ? (
+                      <div className="pg-history-detail">
+                        <h6 className="pg-history__title">
+                          {t.playground.selectedMessage}
+                        </h6>
+                        <p className="pg-history-detail__text">
+                          {selectedHistory.content}
+                        </p>
+                      </div>
+                    ) : null}
+
+                    {selectedGap ? (
+                      <div className={`pg-quality pg-quality--${selectedGap.gap.summary}`}>
                         <h6 className="pg-quality__title">{t.playground.qualityGap}</h6>
                         <div className="pg-answer-details__row">
                           <span className="pg-answer-details__label">{t.playground.qualityGap}</span>
                           <span className="pg-answer-details__value">
-                            {gapLabel(lastGap.gap.summary)} ·{" "}
-                            {(lastGap.gap.overlap * 100).toFixed(0)}%
+                            {gapLabel(selectedGap.gap.summary)} ·{" "}
+                            {(selectedGap.gap.overlap * 100).toFixed(0)}%
                           </span>
                         </div>
                         <div className="pg-quality__block">
                           <span className="pg-answer-details__label">
                             {t.playground.expectedAnswer}
                           </span>
-                          <p className="pg-quality__text">{lastGap.expectedAnswer}</p>
+                          <p className="pg-quality__text">{selectedGap.expectedAnswer}</p>
                         </div>
                         <div className="pg-quality__block">
                           <span className="pg-answer-details__label">
                             {t.playground.modelAnswer}
                           </span>
-                          <p className="pg-quality__text">{lastGap.modelAnswer}</p>
+                          <p className="pg-quality__text">{selectedGap.modelAnswer}</p>
                         </div>
-                        {lastGap.gap.missingTokens.length ? (
+                        {selectedGap.gap.missingTokens.length ? (
                           <p className="pg-quality__missing">
                             {t.playground.missingTerms}:{" "}
-                            {lastGap.gap.missingTokens.join(" · ")}
+                            {selectedGap.gap.missingTokens.join(" · ")}
                           </p>
                         ) : null}
                       </div>
                     ) : null}
 
-                    {lastAssistant ? (
+                    {selectedHistory?.role === "assistant" ? (
                       <>
                         <div className="pg-answer-details__row">
                           <span className="pg-answer-details__label">
                             {t.playground.provider}
                           </span>
                           <span className="pg-answer-details__value">
-                            {lastAssistant.provider || "lexical"}
+                            {selectedHistory.provider || "lexical"}
                           </span>
                         </div>
-                        {typeof lastAssistant.confidence === "number" ? (
+                        {typeof selectedHistory.confidence === "number" ? (
                           <div className="pg-answer-details__row">
                             <span className="pg-answer-details__label">
                               {t.playground.confidence}
                             </span>
                             <span className="pg-answer-details__value">
-                              {(lastAssistant.confidence * 100).toFixed(0)}%
+                              {(selectedHistory.confidence * 100).toFixed(0)}%
                             </span>
                           </div>
                         ) : null}
                       </>
                     ) : null}
 
-                    {lastTrace ? (
+                    {selectedTrace ? (
                       <div className="pg-trace">
                         <h6 className="pg-trace__title">{t.playground.howItWorks}</h6>
                         <p className="pg-trace__total">
-                          {t.playground.totalDuration}: {lastTrace.totalMs}ms
-                          {lastTrace.handoffSuggested ? ` · ${t.howItWorks.handoff}` : ""}
+                          {t.playground.totalDuration}: {selectedTrace.totalMs}ms
+                          {selectedTrace.handoffSuggested
+                            ? ` · ${t.howItWorks.handoff}`
+                            : ""}
                         </p>
                         <ol className="pg-trace-list">
-                          {lastTrace.steps.map((step) => (
+                          {selectedTrace.steps.map((step) => (
                             <li
                               key={`${step.id}-${step.durationMs}`}
                               className="pg-trace-item"
@@ -619,14 +696,14 @@ export function Playground() {
                       </div>
                     ) : null}
 
-                    {lastAssistant ? (
+                    {selectedHistory?.role === "assistant" ? (
                       <div className="pg-answer-details__block">
                         <span className="pg-answer-details__label">
                           {t.playground.sourcesUsed}
                         </span>
-                        {lastAssistant.sources?.length ? (
+                        {selectedHistory.sources?.length ? (
                           <ul className="pg-answer-details__sources">
-                            {lastAssistant.sources.map((s) => (
+                            {selectedHistory.sources.map((s) => (
                               <li key={s.id}>
                                 <strong>[{s.source}]</strong> {s.title}
                                 <em> · {s.score.toFixed(2)}</em>

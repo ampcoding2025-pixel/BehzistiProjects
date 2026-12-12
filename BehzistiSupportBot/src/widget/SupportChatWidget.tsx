@@ -34,7 +34,7 @@ const FALLBACK_FAQS: FaqItem[] = [
 export type SupportChatWidgetProps = SupportChatConfig & {
   className?: string;
   logoSrc?: string;
-  /** Show FAQ list inside chat (default true) */
+  /** Show FAQ chips inside chat (default false) */
   showFaqs?: boolean;
 };
 
@@ -66,7 +66,7 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
     onHandoff,
     className,
     logoSrc,
-    showFaqs = true,
+    showFaqs = false,
   } = props;
 
   const resolvedTitle = title || t.nav.aiAgent;
@@ -75,8 +75,8 @@ export function SupportChatWidget(props: SupportChatWidgetProps) {
     (fa ? "سازمان بهزیستی کشور" : "State Welfare Organization");
   const fallbackWelcome =
     fa
-      ? "سلام! من دستیار دانش سازمانی هستم. سؤال خود را بپرسید یا یکی از پرسش‌های متداول زیر را انتخاب کنید."
-      : "Hello! I’m the organizational knowledge assistant. Ask a question or pick a FAQ below.";
+      ? "سلام! من دستیار دانش سازمانی هستم. سؤال خود را بنویسید."
+      : "Hello! I’m the organizational knowledge assistant. Type your question.";
 
   const client = useMemo(
     () =>

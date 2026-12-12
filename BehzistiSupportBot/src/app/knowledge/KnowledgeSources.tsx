@@ -18,6 +18,10 @@ import { Departments } from "./Departments";
 import { Governance } from "./Governance";
 import { DocumentAccess } from "./DocumentAccess";
 import { UserApprovals } from "./UserApprovals";
+import {
+  parseSourceAddKind,
+  SourceAddWorkspace,
+} from "./SourceAddWorkspace";
 import { canAccessNav, type PanelNavId } from "@/lib/nav-access";
 import type { KnowledgeShareTarget, MemberAccess } from "@/lib/types";
 import "./knowledge.css";
@@ -124,17 +128,40 @@ export function KnowledgeSources() {
   const rootRef = useRef<HTMLDivElement>(null);
   const go = (path: string) => router.push(path);
 
-  /** Non-DB «منبع جدید» items open the knowledge upload page. */
+  /** Each «منبع جدید» item opens a governance-style page for that source. */
   function openUploadPage(kind: "website" | "file" | "article" | "faq") {
-    const source =
-      kind === "faq" ? "faq" : kind === "article" ? "law" : "circular";
-    go(`/governance?step=upload&source=${encodeURIComponent(source)}`);
+    go(`/governance/${kind}`);
   }
+
+  const sourceAddKind = parseSourceAddKind(pathname);
   const [me, setMe] = useState<MeWorkspace | null>(null);
   const [meLoading, setMeLoading] = useState(true);
   const [access, setAccess] = useState<MemberAccess | null>(null);
   const [bypassed, setBypassed] = useState(false);
   const [myRole, setMyRole] = useState<string | null>(null);
+  const [sideNavCollapsed, setSideNavCollapsed] = useState(false);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("kn-side-nav-collapsed");
+      if (raw === "1") setSideNavCollapsed(true);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  function toggleSideNav() {
+    setSideNavCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("kn-side-nav-collapsed", next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }
+
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -173,10 +200,6 @@ export function KnowledgeSources() {
       { id: "launch-guide" as const, label: t.nav.launchGuide },
       { id: "skills" as const, label: t.nav.skills },
       { id: "knowledge" as const, label: t.nav.knowledge },
-      {
-        id: "governance" as const,
-        label: dir === "rtl" ? "مدیریت دانش" : "Knowledge management",
-      },
       {
         id: "access" as const,
         label: dir === "rtl" ? "اعطای دسترسی" : "Grant access",
@@ -358,8 +381,41 @@ export function KnowledgeSources() {
           <div className="kn-page-content">
             <div className="kn-agent-detail-layout">
               {/* Contextual side navigation — LiveChat AI Agent */}
-              <aside className="kn-side-nav" aria-label={t.nav.aiAgent}>
-                <div className="kn-side-nav__content">
+              <aside
+                className={`kn-side-nav${sideNavCollapsed ? " is-collapsed" : ""}`}
+                aria-label={t.nav.aiAgent}
+                data-collapsed={sideNavCollapsed ? "true" : "false"}
+              >
+                <div className="kn-side-nav__toolbar">
+                  <button
+                    type="button"
+                    className="kn-side-nav__toggle"
+                    onClick={toggleSideNav}
+                    aria-expanded={!sideNavCollapsed}
+                    aria-controls="kn-side-nav-content"
+                    title={
+                      sideNavCollapsed
+                        ? dir === "rtl"
+                          ? "باز کردن منو"
+                          : "Expand sidebar"
+                        : dir === "rtl"
+                          ? "جمع کردن منو"
+                          : "Collapse sidebar"
+                    }
+                    aria-label={
+                      sideNavCollapsed
+                        ? dir === "rtl"
+                          ? "باز کردن منو"
+                          : "Expand sidebar"
+                        : dir === "rtl"
+                          ? "جمع کردن منو"
+                          : "Collapse sidebar"
+                    }
+                  >
+                    <SideNavToggleIcon collapsed={sideNavCollapsed} rtl={dir === "rtl"} />
+                  </button>
+                </div>
+                <div className="kn-side-nav__content" id="kn-side-nav-content">
                   <div className="kn-side-nav__agent-field">
                     <div className="kn-side-nav__avatar">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -394,6 +450,7 @@ export function KnowledgeSources() {
                           href={`/${item.id}`}
                           className={`kn-side-nav__anchor${isActive ? " is-active" : ""}`}
                           aria-current={isActive ? "page" : undefined}
+                          title={sideNavCollapsed ? item.label : undefined}
                         >
                           <span className="kn-side-nav__left-node" data-testid="side-navigation-parent-icon">
                             <NavIcon id={item.id} />
@@ -440,6 +497,7 @@ export function KnowledgeSources() {
                         href="/profile"
                         className={`kn-side-nav__anchor${activeNav === "profile" ? " is-active" : ""}`}
                         aria-current={activeNav === "profile" ? "page" : undefined}
+                        title={sideNavCollapsed ? t.nav.profile : undefined}
                       >
                         <span className="kn-side-nav__left-node" data-testid="side-navigation-parent-icon">
                           <NavIcon id="profile" />
@@ -469,6 +527,7 @@ export function KnowledgeSources() {
                         className={`kn-side-nav__anchor${activeNav === "settings" ? " is-active" : ""}`}
                         aria-current={activeNav === "settings" ? "page" : undefined}
                         aria-label={t.nav.settings}
+                        title={sideNavCollapsed ? t.nav.settings : undefined}
                         data-testid="settings-nav-item"
                       >
                         <span className="kn-side-nav__left-node" data-testid="side-navigation-parent-icon">
@@ -542,7 +601,11 @@ export function KnowledgeSources() {
                 ) : activeNav === "skills" ? (
                   <Skills />
                 ) : activeNav === "governance" ? (
-                  <Governance />
+                  sourceAddKind ? (
+                    <SourceAddWorkspace kind={sourceAddKind} />
+                  ) : (
+                    <Governance />
+                  )
                 ) : activeNav === "access" ? (
                   <UserApprovals />
                 ) : activeNav === "departments" ? (
@@ -667,7 +730,7 @@ export function KnowledgeSources() {
                                         <AddSourceItems
                                           onClose={() => setMenuOpen(null)}
                                           onAddDatabase={() => {
-                                            setFilter("database");
+                                            go("/governance/database");
                                           }}
                                           onPickUpload={openUploadPage}
                                         />
@@ -876,6 +939,33 @@ function FilterTabIcon({
       <path
         d="M14 15V17C14 17.2652 13.8946 17.5196 13.7071 17.7071C13.5196 17.8946 13.2652 18 13 18H6L3 21V11C3 10.7348 3.10536 10.4804 3.29289 10.2929C3.48043 10.1054 3.73478 10 4 10H6M21 14L18 11H11C10.7348 11 10.4804 10.8946 10.2929 10.7071C10.1054 10.5196 10 10.2652 10 10V4C10 3.73478 10.1054 3.48043 10.2929 3.29289C10.4804 3.10536 10.7348 3 11 3H20C20.2652 3 20.5196 3.10536 20.7071 3.29289C20.8946 3.48043 21 3.73478 21 4V14Z"
         stroke="currentcolor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function SideNavToggleIcon({
+  collapsed,
+  rtl,
+}: {
+  collapsed: boolean;
+  rtl: boolean;
+}) {
+  // Collapsed → chevron pointing outward to expand; expanded → inward to collapse
+  const expand = collapsed;
+  const pointsLeft = rtl ? expand : !expand;
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d={
+          pointsLeft
+            ? "M15 6L9 12L15 18"
+            : "M9 6L15 12L9 18"
+        }
+        stroke="currentColor"
         strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"

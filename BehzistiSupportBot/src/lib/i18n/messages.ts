@@ -245,6 +245,14 @@ export type Messages = {
     gapPartial: string;
     gapWeak: string;
     askIcfHint: string;
+    chatHistory: string;
+    historyTab: string;
+    detailsTab: string;
+    historyYou: string;
+    historyAssistant: string;
+    selectedMessage: string;
+    noHistoryTitle: string;
+    noHistoryDesc: string;
   };
   profile: {
     name: string;
@@ -569,7 +577,7 @@ export const messages: Record<Locale, Messages> = {
       databaseSources: {
         title: "Database connections",
         description:
-          "Organization databases are listed read-only (Didban, Armaghan). Use the switch to include or exclude each source for the assistant.",
+          "Organizational catalog (Didban, Armaghan) stays locked. Add other private knowledge API connections and use the switch to include them for the assistant.",
         addConnection: "Add database connection",
         empty: "No database connections have been added.",
         loading: "Loading database connections…",
@@ -654,6 +662,14 @@ export const messages: Record<Locale, Messages> = {
       gapWeak: "Weak match",
       askIcfHint:
         "Click a FAQ from FAQ/*.json (or mined uploads) to ask the chat and assess answer quality.",
+      chatHistory: "Chat history",
+      historyTab: "History",
+      detailsTab: "Analysis",
+      historyYou: "You",
+      historyAssistant: "Assistant",
+      selectedMessage: "Selected message",
+      noHistoryTitle: "No chat history yet",
+      noHistoryDesc: "Send a message in the playground chat to build history here.",
     },
     profile: {
       name: "Name",
@@ -984,7 +1000,7 @@ export const messages: Record<Locale, Messages> = {
       databaseSources: {
         title: "اتصال‌های پایگاه داده",
         description:
-          "پایگاه‌های سازمانی (دیده‌بان، ارمغان) فقط به‌صورت خواندنی فهرست می‌شوند. با سوییچ می‌توانید استفاده در دستیار را روشن یا خاموش کنید.",
+          "کاتالوگ سازمانی (دیده‌بان، ارمغان) قفل است. می‌توانید اتصال API دانش خصوصی دیگر اضافه کنید و با سوییچ آن را برای دستیار روشن یا خاموش کنید.",
         addConnection: "افزودن اتصال پایگاه داده",
         empty: "هنوز اتصالی به پایگاه داده اضافه نشده است.",
         loading: "در حال بارگذاری اتصال‌های پایگاه داده…",
@@ -1068,6 +1084,15 @@ export const messages: Record<Locale, Messages> = {
       gapStrong: "تطبیق قوی",
       gapPartial: "تطبیق ناقص",
       gapWeak: "تطبیق ضعیف",
+      chatHistory: "تاریخچه گفتگو",
+      historyTab: "تاریخچه",
+      detailsTab: "تحلیل",
+      historyYou: "شما",
+      historyAssistant: "دستیار",
+      selectedMessage: "پیام انتخاب‌شده",
+      noHistoryTitle: "هنوز تاریخچه‌ای نیست",
+      noHistoryDesc:
+        "در چت آزمون کیفیت پیام بفرستید تا تاریخچه اینجا ساخته شود.",
       askIcfHint:
         "یک پرسش از FAQ/*.json (یا فایل‌های بارگذاری‌شده) را بزنید تا در چت پرسیده شود و کیفیت پاسخ سنجیده شود.",
     },

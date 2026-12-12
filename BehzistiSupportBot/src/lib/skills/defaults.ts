@@ -153,6 +153,35 @@ export const DEFAULT_SKILLS: SkillRecord[] = [
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   },
+  {
+    id: "skill-armaghan-story",
+    kind: "builtin",
+    key: "armaghan-story",
+    titleFa: "داستان پرونده ارمغان",
+    titleEn: "Armaghan person story",
+    descriptionFa:
+      "با کد ملی یا انتخاب تصادفی، تاریخچه فرد را از ارمغان (مدارک، اجتماعی، توانبخشی، مستمری، یارانه) به‌ترتیب زمان بخواند و گزارش داستانی بدهد.",
+    descriptionEn:
+      "By national ID or random pick, read the Armaghan dossier history (docs, social, rehab, pension, subsidy) in time order and return a narrative story report.",
+    icon: "id",
+    enabled: true,
+    removable: false,
+    config: {
+      triggerKeywords: [
+        "کد ملی",
+        "کدملی",
+        "داستان پرونده",
+        "تاریخچه",
+        "تحقیق",
+        "خلاصه پرونده",
+        "armaghan story",
+        "national id",
+        "nid",
+      ],
+    },
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  },
 ];
 
 export function stampDefaults(at = now()): SkillRecord[] {

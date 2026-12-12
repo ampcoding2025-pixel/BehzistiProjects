@@ -24,6 +24,7 @@ import type {
 } from "@/lib/types";
 import { departmentsTabAllowed } from "@/lib/nav-access";
 import { OrgTreeEditor } from "./OrgTreeEditor";
+import { TaxonomyQueue } from "./TaxonomyQueue";
 import "./departments.css";
 import "./org-tree.css";
 
@@ -33,7 +34,7 @@ type DepartmentsProps = {
   role?: string | null;
 };
 
-type TabId = "members" | "departments" | "distribution" | "hours";
+type TabId = "members" | "departments" | "distribution" | "hours" | "taxonomy";
 
 type RoutingPayload = {
   settings?: {
@@ -76,7 +77,7 @@ export function Departments({
 
   const [tab, setTab] = useState<TabId>(
     tabFromUrl &&
-      ["members", "departments", "distribution", "hours"].includes(
+      ["members", "departments", "distribution", "hours", "taxonomy"].includes(
         tabFromUrl,
       )
       ? tabFromUrl
@@ -86,7 +87,7 @@ export function Departments({
   useEffect(() => {
     if (
       tabFromUrl &&
-      ["members", "departments", "distribution", "hours"].includes(
+      ["members", "departments", "distribution", "hours", "taxonomy"].includes(
         tabFromUrl,
       )
     ) {
@@ -341,6 +342,10 @@ export function Departments({
         [
           { id: "members" as const, label: labels.tabMembers },
           { id: "departments" as const, label: labels.tabDepartments },
+          {
+            id: "taxonomy" as const,
+            label: locale === "fa" ? "طبقه‌بندی" : "Taxonomy",
+          },
           { id: "distribution" as const, label: labels.tabDistribution },
           { id: "hours" as const, label: labels.tabHours },
         ] as Array<{ id: TabId; label: string }>
@@ -1119,6 +1124,8 @@ export function Departments({
             </section>
           </div>
         ) : null}
+
+        {tab === "taxonomy" ? <TaxonomyQueue dir={dir} /> : null}
 
         {tab === "hours" && hours ? (
           <section className="tm-panel">

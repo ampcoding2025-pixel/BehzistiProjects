@@ -1347,3 +1347,79 @@
   gap: 0.75rem;
   margin-top: 0.75rem;
 }
+
+.tm-tax-list {
+  list-style: none;
+  margin: 1rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+}
+
+.tm-tax-card {
+  border: 1px solid #e7e5e4;
+  border-radius: 12px;
+  padding: 1rem;
+  background: #fff;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.tm-tax-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.tm-tax-card__inquiry {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: #1c1917;
+  white-space: pre-wrap;
+}
+
+.tm-tax-card__meta {
+  margin: 0;
+  display: grid;
+  gap: 0.5rem;
+  font-size: 0.8125rem;
+}
+
+.tm-tax-card__meta dt {
+  color: #78716c;
+  font-weight: 600;
+}
+
+.tm-tax-card__meta dd {
+  margin: 0.15rem 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.tm-tax-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.tm-field {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #57534e;
+}
+
+.tm-field input {
+  font: inherit;
+  font-weight: 500;
+  min-height: 2.25rem;
+  padding: 0.4rem 0.65rem;
+  border: 1px solid #d6d3d1;
+  border-radius: 8px;
+}

@@ -657,6 +657,27 @@
   min-height: 0;
   overflow: auto;
   padding: 8px 12px 12px;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.lg-widget__collect-in-list {
+  margin-top: 12px;
+  padding-bottom: 16px;
+}
+
+.lg-widget__collect-in-list .cv-form {
+  margin-inline: 0;
+  max-width: 100%;
+  width: 100%;
+  min-width: 0;
+}
+
+.lg-widget__collect-in-list .cv-form input,
+.lg-widget__collect-in-list .cv-form textarea {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .lg-widget__message-group {

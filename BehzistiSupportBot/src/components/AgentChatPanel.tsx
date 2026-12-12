@@ -502,6 +502,13 @@ export function AgentChatPanel({
         ? collectFromSkills.enabled
         : Boolean(collectForm?.enabled)) && Boolean(collectForm);
 
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    // Keep collect / taxonomy form reachable inside the scrollable chat body.
+    el.scrollTop = el.scrollHeight;
+  }, [showCollectForm, collectForm?.completed, messages.length]);
+
   return (
     <div
       data-testid="maximized"
@@ -675,6 +682,16 @@ export function AgentChatPanel({
                   </div>
                 </div>
               ) : null}
+              {showCollectForm && collectForm ? (
+                <div className="lg-widget__collect-in-list">
+                  <CollectVisitorForm
+                    dir={dir}
+                    completed={collectForm.completed}
+                    initial={collectForm.visitor}
+                    onSubmit={collectForm.onSubmit}
+                  />
+                </div>
+              ) : null}
             </div>
           </div>
 
@@ -704,15 +721,6 @@ export function AgentChatPanel({
             <p className="lg-widget__error" role="alert">
               {error}
             </p>
-          ) : null}
-
-          {showCollectForm && collectForm ? (
-            <CollectVisitorForm
-              dir={dir}
-              completed={collectForm.completed}
-              initial={collectForm.visitor}
-              onSubmit={collectForm.onSubmit}
-            />
           ) : null}
 
           <div className="lg-widget__composer-wrap">

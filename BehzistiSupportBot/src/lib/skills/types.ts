@@ -71,4 +71,7 @@ export type SessionSkillState = {
   /** Active Armaghan case for follow-up questions */
   lastArmaghanTxnId?: number;
   lastArmaghanCaseTitle?: string;
+  /** Active Armaghan person dossier (کد ملی investigation) */
+  lastArmaghanPersonId?: number;
+  lastArmaghanNid?: string;
 };

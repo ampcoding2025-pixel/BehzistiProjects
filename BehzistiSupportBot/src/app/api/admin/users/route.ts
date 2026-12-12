@@ -23,6 +23,10 @@ import {
 import { accessForRole, normalizeRole } from "@/lib/roles";
 import type { AgentRole } from "@/lib/types";
 import { writeAudit } from "@/lib/audit/log";
+import {
+  getCategoryAclStore,
+  setUserAclEnforced,
+} from "@/lib/category-acl";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -74,10 +78,23 @@ export async function GET(req: Request) {
       console.warn("[admin/users] local sync skipped", syncErr);
     }
 
-    const [directory, sessions] = await Promise.all([
+    const [directory, sessions, aclStore] = await Promise.all([
       listSsoDirectoryUsers(),
       listAuthSessions().catch(() => []),
+      getCategoryAclStore(),
     ]);
+
+    function aclEnforcedFor(candidates: Array<string | undefined | null>): boolean {
+      const map = aclStore.aclEnforced || {};
+      for (const raw of candidates) {
+        if (!raw) continue;
+        if (Object.prototype.hasOwnProperty.call(map, raw)) return Boolean(map[raw]);
+        const n = raw.trim().toLowerCase();
+        const hit = Object.entries(map).find(([k]) => k.trim().toLowerCase() === n);
+        if (hit) return Boolean(hit[1]);
+      }
+      return false;
+    }
 
     const users = directory.map((d) => {
       const session = sessions.find(
@@ -128,6 +145,15 @@ export async function GET(req: Request) {
         requestedRole: d.requestedRole || null,
         assignedRole: d.assignedRole || null,
         orgLevels,
+        /** When true, category ACL applies; when false, all knowledge sources. */
+        aclEnforced: aclEnforcedFor([
+          d.key,
+          d.userName,
+          d.personalCode,
+          d.email,
+          d.id,
+          agent?.id,
+        ]),
         user: {
           id: d.id,
           userName: d.userName,
@@ -305,6 +331,34 @@ export async function POST(req: Request) {
       by: auth.session?.user.displayName,
     });
     return withCors(NextResponse.json({ ok: true, directory }));
+  }
+
+  if (action === "set_acl_enforced") {
+    const key = typeof body.key === "string" ? body.key.trim() : "";
+    const enforced = Boolean(body.enforced);
+    if (!key) {
+      return withCors(
+        NextResponse.json({ error: "key required" }, { status: 400 }),
+      );
+    }
+    const store = await setUserAclEnforced(key, enforced);
+    await writeAudit({
+      action: "admin.user_acl_enforced",
+      actorId: auth.session?.user.id,
+      actorName: auth.session?.user.displayName,
+      resourceType: "sso_user",
+      resourceId: key,
+      outcome: "ok",
+      meta: { aclEnforced: enforced },
+    }).catch(() => undefined);
+    return withCors(
+      NextResponse.json({
+        ok: true,
+        key,
+        aclEnforced: enforced,
+        categories: store.users[key] || [],
+      }),
+    );
   }
 
   if (action === "assign_org_level") {

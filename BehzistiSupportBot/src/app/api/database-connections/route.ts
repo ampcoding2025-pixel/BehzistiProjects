@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 import { invalidateKnowledgeCache } from "@/lib/knowledge";
 import {
+  addDatabaseConnection,
   getConfiguredDatabaseEndpoint,
   listDatabaseConnectionStatuses,
+  removeDatabaseConnection,
   setDatabaseConnectionEnabled,
   syncDatabaseConnection,
   testDatabaseEndpoint,
+  updateDatabaseConnection,
 } from "@/lib/didban-sources";
 import { requireAuth } from "@/lib/http/authz";
 import { corsPreflight, withCors as applyCors } from "@/lib/http/cors";
@@ -112,20 +115,31 @@ export async function POST(req: Request) {
       await testDatabaseEndpoint(body.endpoint);
       return withCors(NextResponse.json({ connected: true }));
     }
-    if (
-      body.action === "add" ||
-      body.action === "update" ||
-      body.action === "delete"
-    ) {
-      return withCors(
-        NextResponse.json(
-          {
-            error:
-              "اتصال‌های پایگاه داده فقط خواندنی هستند؛ افزودن، ویرایش یا حذف مجاز نیست.",
-          },
-          { status: 403 },
-        ),
-      );
+    if (body.action === "add") {
+      const connection = await addDatabaseConnection({
+        name: body.name,
+        endpoint: body.endpoint,
+        serverIp: body.serverIp,
+        databaseName: body.databaseName,
+      });
+      invalidateKnowledgeCache();
+      return withCors(NextResponse.json({ connection }, { status: 201 }));
+    }
+    if (body.action === "update" && typeof body.id === "string") {
+      const connection = await updateDatabaseConnection({
+        id: body.id,
+        name: body.name,
+        endpoint: body.endpoint,
+        serverIp: body.serverIp,
+        databaseName: body.databaseName,
+      });
+      invalidateKnowledgeCache();
+      return withCors(NextResponse.json({ connection }));
+    }
+    if (body.action === "delete" && typeof body.id === "string") {
+      await removeDatabaseConnection(body.id);
+      invalidateKnowledgeCache();
+      return withCors(NextResponse.json({ removed: true }));
     }
     if (body.action === "sync" && typeof body.id === "string") {
       const connection = await syncDatabaseConnection(body.id);

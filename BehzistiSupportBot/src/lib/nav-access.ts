@@ -66,7 +66,7 @@ export function canAccessNav(
 }
 
 export function departmentsTabAllowed(
-  tab: "members" | "departments" | "distribution" | "hours",
+  tab: "members" | "departments" | "distribution" | "hours" | "taxonomy",
   access: MemberAccess | null | undefined,
   opts?: { bypassed?: boolean; role?: string | null },
 ): boolean {
@@ -77,6 +77,13 @@ export function departmentsTabAllowed(
       return Boolean(a?.manageTeam || a?.manageDepartment || a?.manageUsers);
     case "departments":
       return Boolean(a?.manageDepartment || a?.manageTeam);
+    case "taxonomy":
+      return Boolean(
+        a?.manageTeam ||
+          a?.manageDepartment ||
+          a?.replyConversation ||
+          a?.manageSettings,
+      );
     case "distribution":
     case "hours":
       return Boolean(a?.manageSettings);

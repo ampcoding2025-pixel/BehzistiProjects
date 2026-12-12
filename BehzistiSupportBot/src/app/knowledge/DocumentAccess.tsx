@@ -95,16 +95,14 @@ function isOwnedByMe(item: UploadItem, viewerKeys: string[]) {
   return owners.some((owner) => keys.includes(owner));
 }
 
-/** Shared-with-me: not mine, published, and actually granted via shares (admins see all uploads). */
-function isSharedWithMe(
-  item: UploadItem,
-  viewerKeys: string[],
-  canSeeAll: boolean,
-) {
-  if (isOwnedByMe(item, viewerKeys)) return false;
-  if (item.governance.status !== "published") return false;
-  if (!canSeeAll) return true;
-  return (item.shares || []).length > 0;
+/**
+ * Not owned by me, but already in the API visibility list.
+ * Trust `/api/knowledge/upload` filtering — do not drop rows for admins
+ * just because `shares` is empty (that hid catalog/seed docs on /knowledge
+ * while /governance still showed them).
+ */
+function isAccessibleOther(item: UploadItem, viewerKeys: string[]) {
+  return !isOwnedByMe(item, viewerKeys);
 }
 
 function tabTypeOf(source?: string): Exclude<SourceFilter, "all" | "database"> {
@@ -267,31 +265,77 @@ export function DocumentAccess({
   reloadKey = 0,
   onCounts,
 }: Props) {
-  const { dir } = useLocale();
+  const { dir, locale } = useLocale();
   const rtl = dir === "rtl";
   const [items, setItems] = useState<UploadItem[]>([]);
+  const [curatedFaq, setCuratedFaq] = useState<UploadItem[]>([]);
   const [viewerKeys, setViewerKeys] = useState<string[]>([]);
-  const [canSeeAll, setCanSeeAll] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shareFor, setShareFor] = useState<UploadItem | null>(null);
   const [minePage, setMinePage] = useState(1);
   const [sharedPage, setSharedPage] = useState(1);
+  const [curatedPage, setCuratedPage] = useState(1);
 
   const load = useCallback(async () => {
-    const up = (await fetch("/api/knowledge/upload").then((r) => r.json())) as {
+    const [upRes, faqRes] = await Promise.all([
+      fetch("/api/knowledge/upload"),
+      fetch(
+        `/api/knowledge?source=faq&pageSize=100&locale=${encodeURIComponent(locale || "fa")}`,
+        { cache: "no-store", credentials: "include" },
+      ),
+    ]);
+    const up = (await upRes.json()) as {
       items?: UploadItem[];
       viewerKey?: string;
       viewerKeys?: string[];
-      canSeeAll?: boolean;
     };
     setItems(up.items || []);
-    setCanSeeAll(Boolean(up.canSeeAll));
     const keys = [
       ...(Array.isArray(up.viewerKeys) ? up.viewerKeys : []),
       up.viewerKey || "",
     ].filter(Boolean);
     setViewerKeys(Array.from(new Set(keys)));
-  }, []);
+
+    if (faqRes.ok) {
+      const faqData = (await faqRes.json()) as {
+        docs?: Array<{
+          id: string;
+          title: string;
+          source?: string;
+          categoryIds?: string[];
+          meta?: { category?: string; corpus?: string };
+        }>;
+      };
+      setCuratedFaq(
+        (faqData.docs || []).map((d) => ({
+          id: d.id,
+          title: d.title,
+          source: "faq",
+          ownerId: "system:faq",
+          createdBy: "system:faq",
+          governance: { status: "published" },
+          shares: [],
+          shareColumns: {
+            departments: [],
+            orgLevels: [],
+            roles: [],
+            teams: [],
+            users: [
+              d.meta?.corpus === "armaghan"
+                ? "ارمغان"
+                : d.meta?.corpus === "didban"
+                  ? "دیده‌بان"
+                  : d.meta?.corpus === "icf"
+                    ? "ICF"
+                    : d.meta?.category || "FAQ",
+            ],
+          },
+        })),
+      );
+    } else {
+      setCuratedFaq([]);
+    }
+  }, [locale]);
 
   useEffect(() => {
     void load().catch((e) => setError(String(e)));
@@ -300,15 +344,25 @@ export function DocumentAccess({
   useEffect(() => {
     setMinePage(1);
     setSharedPage(1);
+    setCuratedPage(1);
   }, [filter]);
+
+  const showCurated = filter === "all" || filter === "faq";
+
+  const curatedVisible = useMemo(
+    () => (showCurated ? curatedFaq : []),
+    [curatedFaq, showCurated],
+  );
 
   const visible = useMemo(() => {
     const mineAll = items.filter((i) => isOwnedByMe(i, viewerKeys));
-    const sharedAll = items.filter((i) =>
-      isSharedWithMe(i, viewerKeys, canSeeAll),
-    );
-    return [...mineAll, ...sharedAll.filter((s) => !mineAll.some((m) => m.id === s.id))];
-  }, [items, viewerKeys, canSeeAll]);
+    const sharedAll = items.filter((i) => isAccessibleOther(i, viewerKeys));
+    const uploadVisible = [
+      ...mineAll,
+      ...sharedAll.filter((s) => !mineAll.some((m) => m.id === s.id)),
+    ];
+    return [...uploadVisible, ...curatedFaq];
+  }, [items, viewerKeys, curatedFaq]);
 
   useEffect(() => {
     if (!onCounts) return;
@@ -333,8 +387,8 @@ export function DocumentAccess({
   );
 
   const shared = useMemo(
-    () => byTab.filter((i) => isSharedWithMe(i, viewerKeys, canSeeAll)),
-    [byTab, viewerKeys, canSeeAll],
+    () => byTab.filter((i) => isAccessibleOther(i, viewerKeys)),
+    [byTab, viewerKeys],
   );
 
   const panel = (
@@ -403,8 +457,8 @@ export function DocumentAccess({
             </h2>
             <p className="kn-gov__section-desc">
               {rtl
-                ? "اسناد منتشرشده دیگران که بر اساس حوزه، سطح سازمانی، نقش، تیم یا کاربر با شما به‌اشتراک گذاشته شده‌اند."
-                : "Published documents from others shared with you by department, org level, role, team, or user."}
+                ? "اسناد دیگران که برای شما قابل مشاهده‌اند (اشتراک، کاتالوگ، یا دسترسی سازمانی)."
+                : "Other documents visible to you (shares, catalog, or org access)."}
             </p>
           </div>
         </div>
@@ -422,6 +476,44 @@ export function DocumentAccess({
           showShare
         />
       </section>
+
+      {showCurated ? (
+        <section className="kn-docs-block kn-docs-block--curated">
+          <div className="kn-gov__section-head">
+            <div>
+              <h2 className="kn-gov__section-title">
+                {rtl ? "پرسش‌های متداول سیستمی" : "System FAQ corpus"}
+                <span className="kn-docs-block__count">
+                  {" "}
+                  (
+                  {rtl
+                    ? curatedVisible.length.toLocaleString("fa-IR")
+                    : String(curatedVisible.length)}
+                  )
+                </span>
+              </h2>
+              <p className="kn-gov__section-desc">
+                {rtl
+                  ? "از پوشه FAQ پروژه بارگذاری می‌شود (دیده‌بان، ICF، ارمغان، …). با خاموش بودن ACL در چت قابل بازیابی است؛ اینجا فقط برای مشاهده فهرست است."
+                  : "Loaded from the project FAQ folder (Didban, ICF, Armaghan, …). With ACL off these are retrievable in chat; listed here for browsing."}
+              </p>
+            </div>
+          </div>
+          <DocsTable
+            rows={curatedVisible}
+            emptyText={
+              rtl
+                ? "هیچ FAQ سیستمی یافت نشد. فایل‌های JSON را در پوشه FAQ قرار دهید."
+                : "No system FAQ found. Add JSON packs under the FAQ folder."
+            }
+            rtl={rtl}
+            page={curatedPage}
+            onPageChange={setCuratedPage}
+            onShare={setShareFor}
+            showShare={false}
+          />
+        </section>
+      ) : null}
     </div>
   );
 

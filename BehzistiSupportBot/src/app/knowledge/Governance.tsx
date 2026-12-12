@@ -213,7 +213,21 @@ function stepForStatus(status: string): StepId {
   return "upload";
 }
 
-export function Governance() {
+export type GovernanceFocus = {
+  kind: "website" | "file" | "article" | "faq";
+  titleFa: string;
+  titleEn: string;
+  descFa: string;
+  descEn: string;
+  lockedSource?: "faq" | "circular" | "law";
+  defaultCategories?: string;
+  uploadTipFa?: string;
+  uploadTipEn?: string;
+  uploadGuideFa?: string[];
+  uploadGuideEn?: string[];
+};
+
+export function Governance({ focus }: { focus?: GovernanceFocus }) {
   const { dir } = useLocale();
   const rtl = dir === "rtl";
 
@@ -241,8 +255,11 @@ export function Governance() {
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [tags, setTags] = useState("");
-  const [categories, setCategories] = useState("circular,faq");
+  const [categories, setCategories] = useState(
+    focus?.defaultCategories || "circular,faq",
+  );
   const [source, setSource] = useState<"faq" | "circular" | "law">(() => {
+    if (focus?.lockedSource) return focus.lockedSource;
     if (sourceFromUrl === "faq" || sourceFromUrl === "law" || sourceFromUrl === "circular") {
       return sourceFromUrl;
     }
@@ -250,6 +267,11 @@ export function Governance() {
   });
 
   useEffect(() => {
+    if (focus?.lockedSource) {
+      setSource(focus.lockedSource);
+      if (focus.defaultCategories) setCategories(focus.defaultCategories);
+      return;
+    }
     if (sourceFromUrl === "faq" || sourceFromUrl === "law" || sourceFromUrl === "circular") {
       setSource(sourceFromUrl);
       setCategories(
@@ -260,7 +282,36 @@ export function Governance() {
             : "circular,faq",
       );
     }
-  }, [sourceFromUrl]);
+  }, [sourceFromUrl, focus]);
+
+  const pageTitle = focus
+    ? rtl
+      ? focus.titleFa
+      : focus.titleEn
+    : rtl
+      ? "مدیریت دانش"
+      : "Knowledge management";
+  const pageDesc = focus
+    ? rtl
+      ? focus.descFa
+      : focus.descEn
+    : rtl
+      ? "مسیر یکپارچه: بارگذاری → بررسی → تأیید → انتشار. فقط اسناد منتشرشده در پاسخ‌ها استفاده می‌شوند."
+      : "Guided path: upload → review → approve → publish. Only published docs are used in answers.";
+  const uploadTip = focus
+    ? rtl
+      ? focus.uploadTipFa || STEP_META.upload.faTip
+      : focus.uploadTipEn || STEP_META.upload.enTip
+    : rtl
+      ? STEP_META.upload.faTip
+      : STEP_META.upload.enTip;
+  const uploadGuide = focus
+    ? rtl
+      ? focus.uploadGuideFa || STEP_META.upload.faGuide
+      : focus.uploadGuideEn || STEP_META.upload.enGuide
+    : rtl
+      ? STEP_META.upload.faGuide
+      : STEP_META.upload.enGuide;
   const [documentNumber, setDocumentNumber] = useState("");
   const [issuer, setIssuer] = useState("سازمان بهزیستی کشور");
   const [effectiveFrom, setEffectiveFrom] = useState("");
@@ -301,18 +352,24 @@ export function Governance() {
     [items, activeId],
   );
 
+  const scopedItems = useMemo(() => {
+    if (!focus?.lockedSource) return items;
+    return items.filter((i) => i.source === focus.lockedSource);
+  }, [items, focus?.lockedSource]);
+
   const stepItems = useMemo(() => {
-    if (step === "review") return items.filter((i) => i.governance.status === "draft");
+    if (step === "review")
+      return scopedItems.filter((i) => i.governance.status === "draft");
     if (step === "approve")
-      return items.filter((i) => i.governance.status === "in_review");
+      return scopedItems.filter((i) => i.governance.status === "in_review");
     if (step === "publish")
-      return items.filter(
+      return scopedItems.filter(
         (i) =>
           i.governance.status === "approved" ||
           i.governance.status === "published",
       );
-    return items;
-  }, [items, step]);
+    return scopedItems;
+  }, [scopedItems, step]);
 
   useEffect(() => {
     if (!activeId && stepItems[0]) setActiveId(stepItems[0].id);
@@ -822,14 +879,8 @@ export function Governance() {
     <div className="kn-gov" dir={dir}>
       <div className="kn-gov__inner">
         <header className="kn-gov__header">
-          <h1 className="kn-gov__title">
-            {rtl ? "مدیریت دانش" : "Knowledge management"}
-          </h1>
-          <p className="kn-gov__desc">
-            {rtl
-              ? "مسیر یکپارچه: بارگذاری → بررسی → تأیید → انتشار. فقط اسناد منتشرشده در پاسخ‌ها استفاده می‌شوند."
-              : "Guided path: upload → review → approve → publish. Only published docs are used in answers."}
-        </p>
+          <h1 className="kn-gov__title">{pageTitle}</h1>
+          <p className="kn-gov__desc">{pageDesc}</p>
       </header>
 
         <nav className="kn-gov__stepper" aria-label={rtl ? "مراحل انتشار" : "Publishing steps"}>
@@ -949,15 +1000,11 @@ export function Governance() {
                   {rtl ? STEP_META.upload.fa : STEP_META.upload.en}
                 </strong>
               </div>
-              <p className="kn-gov__guide-tip">
-                {rtl ? STEP_META.upload.faTip : STEP_META.upload.enTip}
-              </p>
+              <p className="kn-gov__guide-tip">{uploadTip}</p>
               <ol className="kn-gov__guide-list">
-                {(rtl ? STEP_META.upload.faGuide : STEP_META.upload.enGuide).map(
-                  (line) => (
-                    <li key={line}>{line}</li>
-                  ),
-                )}
+                {uploadGuide.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
               </ol>
             </aside>
             <div className="kn-gov__panel kn-gov__panel--step kn-gov__detail">
@@ -967,9 +1014,13 @@ export function Governance() {
                   {rtl ? "۱. بارگذاری سند" : "1. Upload document"}
                 </h2>
                 <p className="kn-gov__section-desc">
-                  {rtl
-                    ? "فایل دانش سازمانی یا متن را اضافه کنید. PDF اسکن‌شده با OCR فارسی خوانده می‌شود."
-                    : "Add an organizational knowledge file or paste text. Scanned PDFs are read with Persian OCR."}
+                  {focus
+                    ? rtl
+                      ? focus.descFa
+                      : focus.descEn
+                    : rtl
+                      ? "فایل دانش سازمانی یا متن را اضافه کنید. PDF اسکن‌شده با OCR فارسی خوانده می‌شود."
+                      : "Add an organizational knowledge file or paste text. Scanned PDFs are read with Persian OCR."}
                 </p>
               </div>
               <button
@@ -990,13 +1041,14 @@ export function Governance() {
                   <span className="kn-gov__label">{rtl ? "نوع سند" : "Type"}</span>
           <select
             value={source}
+                    disabled={Boolean(focus?.lockedSource)}
                     onChange={(e) =>
                       setSource(e.target.value as "faq" | "circular" | "law")
                     }
                   >
-                    <option value="circular">{rtl ? "بخشنامه" : "Circular"}</option>
+                    <option value="circular">{rtl ? "بخشنامه / فایل" : "Circular / file"}</option>
                     <option value="faq">{rtl ? "پرسش‌متداول" : "FAQ"}</option>
-                    <option value="law">{rtl ? "قانون / ضابطه" : "Law"}</option>
+                    <option value="law">{rtl ? "قانون / مقاله" : "Law / article"}</option>
           </select>
                 </label>
                 <label className="kn-gov__field">

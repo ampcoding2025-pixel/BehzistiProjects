@@ -19,6 +19,7 @@ import {
 } from "@/lib/operator-authz";
 import { getRoutingStore } from "@/lib/routing";
 import { extractKnowledgeFile } from "@/lib/ingest/extract";
+import { isUserAclEnforced } from "@/lib/category-acl";
 import { listSsoDirectoryUsers, ssoAclKey } from "@/lib/sso/directory";
 import { withShareColumns } from "@/lib/knowledge-share-columns";
 
@@ -73,7 +74,19 @@ export async function GET(req: Request) {
     departments: routing.departments,
   };
 
-  if (op.bypassed || op.agent?.role === "admin") {
+  const aclOn = user
+    ? await isUserAclEnforced([
+        user.userName,
+        user.personalCode,
+        user.nationalCode,
+        user.email,
+        user.id,
+        key,
+      ])
+    : true;
+
+  // Admins, bypass, or ACL-off users see the full catalog (same as chat RAG).
+  if (op.bypassed || op.agent?.role === "admin" || !aclOn) {
     const items = withShareColumns(await listUploads(), enrichCtx);
     return withCors(
       NextResponse.json({

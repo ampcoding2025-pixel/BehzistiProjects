@@ -79,7 +79,9 @@ export async function GET(req: Request) {
               d.id.startsWith("icf-") ||
               d.meta?.corpus === "icf"
             ? "icf"
-            : "general";
+            : d.id.startsWith("armaghan-") || d.meta?.corpus === "armaghan"
+              ? "armaghan"
+              : "general";
       return {
         id: d.id,
         title: d.title,
@@ -94,7 +96,9 @@ export async function GET(req: Request) {
             ? "دیده‌بان"
             : corpus === "icf"
               ? "ICF"
-              : "دانشنامه",
+              : corpus === "armaghan"
+                ? "ارمغان"
+                : "دانشنامه",
       };
     });
 

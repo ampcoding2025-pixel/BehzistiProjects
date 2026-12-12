@@ -1,3 +1,4 @@
+import { isUserAclEnforced } from "@/lib/category-acl";
 import { buildOperatorContext } from "@/lib/operator-authz";
 import { getRoutingStore } from "@/lib/routing";
 import { ssoAclKey } from "@/lib/sso/directory";
@@ -20,7 +21,7 @@ export async function resolveUploadVisibility(
     routing.agents,
   );
 
-  if (op.bypassed || op.agent?.role === "admin") {
+  if (op.bypassed || opts?.bypassed || op.agent?.role === "admin") {
     const key = authSession?.user
       ? ssoAclKey(authSession.user)
       : op.agent?.id || "bypass";
@@ -35,6 +36,24 @@ export async function resolveUploadVisibility(
   if (!authSession?.user) return null;
 
   const key = ssoAclKey(authSession.user);
+  const u = authSession.user;
+  // ACL off (default) → all knowledge uploads, same as unrestricted categories
+  const aclOn = await isUserAclEnforced([
+    u.userName,
+    u.personalCode,
+    u.nationalCode,
+    u.email,
+    u.id,
+    key,
+  ]);
+  if (!aclOn) {
+    return {
+      userKey: key,
+      seeAllUploads: true,
+      role: op.agent?.role,
+      departments: routing.departments,
+    };
+  }
   const teamIds = routing.teams
     .filter(
       (t) =>

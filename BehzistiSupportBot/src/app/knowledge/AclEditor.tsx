@@ -14,6 +14,8 @@ export type AclStoreShape = {
   openByDefault: boolean;
   users: Record<string, string[]>;
   apps: Record<string, string[]>;
+  /** When true for a user key, category ACL applies; otherwise all sources. */
+  aclEnforced?: Record<string, boolean>;
 };
 
 export type AclDirectoryUser = {

@@ -14,6 +14,8 @@ type DirectoryUserRow = {
   departmentId?: string | null;
   requestedRole?: AgentRole | null;
   assignedRole?: AgentRole | null;
+  /** When true, category ACL applies; when false, all sources. */
+  aclEnforced?: boolean;
   user: {
     id: string;
     userName?: string;
@@ -61,6 +63,7 @@ export function UserApprovals() {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [roleByKey, setRoleByKey] = useState<Record<string, AgentRole>>({});
   const [deptByKey, setDeptByKey] = useState<Record<string, string>>({});
+  const [aclByKey, setAclByKey] = useState<Record<string, boolean>>({});
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState<"all" | "pending" | "approved" | "rejected">(
     "all",
@@ -110,6 +113,7 @@ export function UserApprovals() {
       setDepartments(Array.isArray(data.departments) ? data.departments : []);
       const roles: Record<string, AgentRole> = {};
       const depts: Record<string, string> = {};
+      const acls: Record<string, boolean> = {};
       for (const row of list) {
         const key = row.user?.key;
         if (!key) continue;
@@ -122,9 +126,11 @@ export function UserApprovals() {
           row.agent?.departmentId ||
           data.departments?.[0]?.id ||
           "";
+        acls[key] = Boolean(row.aclEnforced);
       }
       setRoleByKey(roles);
       setDeptByKey(depts);
+      setAclByKey(acls);
     } catch (e) {
       setError(e instanceof Error ? e.message : "load_failed");
     } finally {
@@ -222,6 +228,35 @@ export function UserApprovals() {
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "reject_failed");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function toggleAcl(key: string, enforced: boolean) {
+    setBusyKey(key);
+    setError(null);
+    setAclByKey((prev) => ({ ...prev, [key]: enforced }));
+    try {
+      const res = await fetch("/api/admin/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "set_acl_enforced",
+          key,
+          enforced,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "acl_toggle_failed");
+      setUsers((prev) =>
+        prev.map((row) =>
+          row.user.key === key ? { ...row, aclEnforced: enforced } : row,
+        ),
+      );
+    } catch (e) {
+      setAclByKey((prev) => ({ ...prev, [key]: !enforced }));
+      setError(e instanceof Error ? e.message : "acl_toggle_failed");
     } finally {
       setBusyKey(null);
     }
@@ -345,6 +380,9 @@ export function UserApprovals() {
                     <th scope="col">{rtl ? "وضعیت" : "Status"}</th>
                     <th scope="col">{rtl ? "نقش" : "Role"}</th>
                     <th scope="col">{rtl ? "حوزه" : "Department"}</th>
+                    <th scope="col" title={rtl ? "خاموش = همه منابع · روشن = طبق ACL" : "Off = all sources · On = category ACL"}>
+                      ACL
+                    </th>
                     <th scope="col" className="kn-gov__th-actions">
                       {rtl ? "اقدام" : "Actions"}
                     </th>
@@ -354,7 +392,7 @@ export function UserApprovals() {
                   {!filtered.length ? (
                     <tr>
                       <td
-                        colSpan={5}
+                        colSpan={6}
                         style={{
                           textAlign: "center",
                           color: "#94a3b8",
@@ -368,6 +406,7 @@ export function UserApprovals() {
                     pageRows.map((row) => {
                       const key = row.user.key;
                       const busy = busyKey === key;
+                      const aclOn = Boolean(aclByKey[key]);
                       const canDecide =
                         row.approvalStatus === "pending_approval" ||
                         row.approvalStatus === "pending_onboarding" ||
@@ -443,6 +482,38 @@ export function UserApprovals() {
                                 ))
                               )}
                             </select>
+                          </td>
+                          <td>
+                            <label className="ua-acl-toggle">
+                              <button
+                                type="button"
+                                role="switch"
+                                className={`ua-switch${aclOn ? " is-on" : ""}`}
+                                aria-checked={aclOn}
+                                disabled={busy}
+                                aria-label={
+                                  rtl
+                                    ? aclOn
+                                      ? "ACL روشن — دسترسی طبق فهرست دسته‌ها"
+                                      : "ACL خاموش — دسترسی به همه منابع"
+                                    : aclOn
+                                      ? "ACL on — category allowlist"
+                                      : "ACL off — all sources"
+                                }
+                                onClick={() => void toggleAcl(key, !aclOn)}
+                              >
+                                <span className="ua-switch__knob" />
+                              </button>
+                              <span className="ua-acl-toggle__label">
+                                {aclOn
+                                  ? rtl
+                                    ? "روشن"
+                                    : "On"
+                                  : rtl
+                                    ? "خاموش"
+                                    : "Off"}
+                              </span>
+                            </label>
                           </td>
                           <td className="kn-gov__td-actions">
                             <div className="ua-actions">

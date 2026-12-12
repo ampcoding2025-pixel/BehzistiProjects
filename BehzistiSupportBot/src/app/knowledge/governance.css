@@ -1357,6 +1357,14 @@
   border-bottom: 1px solid var(--border-basic-tertiary);
 }
 
+.kn-gov__header-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-4);
+  flex-wrap: wrap;
+}
+
 .kn-gov__title {
   margin: 0;
   font-size: 1.25rem;
@@ -2502,4 +2510,61 @@
   background: #fef2f2;
   color: #991b1b;
   border: 1px solid #fecaca;
+}
+
+.ua-acl-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ua-acl-toggle__label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #64748b;
+  min-width: 2.5rem;
+}
+
+.ua-switch {
+  position: relative;
+  width: 2.5rem;
+  height: 1.4rem;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: #cbd5e1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease;
+}
+
+.ua-switch.is-on {
+  background: #0d0d0d;
+}
+
+.ua-switch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ua-switch__knob {
+  position: absolute;
+  top: 0.18rem;
+  inset-inline-start: 0.18rem;
+  width: 1.05rem;
+  height: 1.05rem;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.2);
+  transition: transform 0.15s ease;
+}
+
+.ua-switch.is-on .ua-switch__knob {
+  transform: translateX(1.05rem);
+}
+
+[dir="rtl"] .ua-switch.is-on .ua-switch__knob {
+  transform: translateX(-1.05rem);
 }

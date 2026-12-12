@@ -63,11 +63,10 @@
   gap: 0.5rem;
 }
 
-.kn-db-sources__readonly {
-  margin: 0.35rem 0 0;
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: #b45309;
+.kn-db-table__locked {
+  font-size: 0.75rem;
+  font-weight: 650;
+  color: var(--content-basic-secondary, #62626d);
 }
 
 .kn-db-table__alias {
@@ -218,6 +217,21 @@
 .kn-db-dialog small {
   color: var(--content-basic-secondary);
   font-weight: 500;
+}
+
+.kn-db-dialog__credentials {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f6f6f8;
+  font-size: 0.8125rem;
+}
+
+.kn-db-dialog__credentials span {
+  color: var(--content-basic-secondary);
+  font-weight: 500;
+  line-height: 1.45;
 }
 
 .kn-db-dialog__actions {

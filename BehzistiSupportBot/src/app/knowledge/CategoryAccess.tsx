@@ -16,6 +16,7 @@ export function CategoryAccess() {
     openByDefault: false,
     users: {},
     apps: {},
+    aclEnforced: {},
   });
   const [aclDirectory, setAclDirectory] = useState<AclDirectoryUser[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -36,6 +37,7 @@ export function CategoryAccess() {
     const data = JSON.parse(raw) as {
       users?: Record<string, string[]>;
       apps?: Record<string, string[]>;
+      aclEnforced?: Record<string, boolean>;
       directory?: AclDirectoryUser[];
       error?: string;
     };
@@ -49,6 +51,10 @@ export function CategoryAccess() {
       apps:
         data.apps && typeof data.apps === "object"
           ? (data.apps as Record<string, string[]>)
+          : {},
+      aclEnforced:
+        data.aclEnforced && typeof data.aclEnforced === "object"
+          ? data.aclEnforced
           : {},
     };
     skipNextPersist.current = true;

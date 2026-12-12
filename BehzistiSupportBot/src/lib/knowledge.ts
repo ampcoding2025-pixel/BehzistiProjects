@@ -38,6 +38,7 @@ type FaqItem = {
   owner?: string;
   effectiveFrom?: string;
   effectiveTo?: string;
+  meta?: Record<string, unknown>;
 };
 
 type CircularItem = {
@@ -123,6 +124,7 @@ async function loadBaseKnowledge(locale: FaqLocale = "fa"): Promise<KnowledgeDoc
     owner: f.owner,
     effectiveFrom: f.effectiveFrom,
     effectiveTo: f.effectiveTo,
+    meta: f.meta,
   }));
 
   const docs: KnowledgeDoc[] = [
@@ -143,7 +145,11 @@ async function loadBaseKnowledge(locale: FaqLocale = "fa"): Promise<KnowledgeDoc
         effectiveTo: item.effectiveTo,
         validity: "authoritative",
       }),
-      meta: { category: item.category ?? "", locale },
+      meta: {
+        category: item.category ?? "",
+        locale,
+        corpus: String(item.meta?.corpus ?? ""),
+      },
     })),
     ...circulars.map((item) => ({
       id: item.id,

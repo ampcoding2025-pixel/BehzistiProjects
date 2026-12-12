@@ -83,6 +83,7 @@ export async function POST(req: Request) {
     openByDefault: body.openByDefault ?? current.openByDefault,
     users: body.users ?? current.users,
     apps: body.apps ?? current.apps,
+    aclEnforced: body.aclEnforced ?? current.aclEnforced ?? {},
   };
   await saveCategoryAclStore(next);
   return withCors(NextResponse.json({ ok: true, store: next }));

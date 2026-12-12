@@ -141,15 +141,20 @@ function normalizeItem(
     idLower.startsWith("didban-");
   const packIsIcf =
     (packTitle && /icf/i.test(packTitle)) || idLower.startsWith("icf-");
+  const packIsArmaghan =
+    (packTitle && /ارمغان|armaghan|mostamar/i.test(packTitle)) ||
+    idLower.startsWith("armaghan-");
   const categoryIds = Array.isArray(item.categoryIds)
     ? item.categoryIds.map(String)
     : packIsDidban
       ? ["didban"]
       : packIsIcf
         ? ["icf"]
-        : category
-          ? [category.toLowerCase().replace(/\s+/g, "-")]
-          : ["general"];
+        : packIsArmaghan
+          ? ["armaghan", "faq"]
+          : category
+            ? [category.toLowerCase().replace(/\s+/g, "-")]
+            : ["general"];
   const appIds = Array.isArray(item.appIds)
     ? item.appIds.map(String)
     : ["*", "behzisti-portal"];
@@ -174,7 +179,13 @@ function normalizeItem(
       packTitle: packTitle || "",
       source: item.source ?? null,
       locale: packLocale === "any" ? "fa" : packLocale,
-      corpus: packIsDidban ? "didban" : packIsIcf ? "icf" : "general",
+      corpus: packIsDidban
+        ? "didban"
+        : packIsIcf
+          ? "icf"
+          : packIsArmaghan
+            ? "armaghan"
+            : "general",
     },
   };
 }

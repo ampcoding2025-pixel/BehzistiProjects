@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useLocale } from "@/lib/i18n/locale";
 import { ShareUploadModal } from "@/components/ShareUploadModal";
 import type { KnowledgeShareTarget } from "@/lib/types";
@@ -24,6 +25,13 @@ type UploadItem = {
   governance: { status: string };
   shares?: KnowledgeShareTarget[];
   shareColumns?: ShareColumns;
+  extractionStatus?: string;
+  brokenPersianNative?: boolean;
+  ocrJobStatus?: "idle" | "queued" | "processing" | "done" | "failed";
+  ocrMismatchPercent?: number;
+  ocrPagesDone?: number;
+  ocrPagesTotal?: number;
+  originalFileName?: string;
 };
 
 type SourceFilter = "all" | "url" | "file" | "article" | "faq" | "database";
@@ -50,6 +58,47 @@ const STATUS_EN: Record<string, string> = {
 
 function statusLabel(status: string, rtl: boolean) {
   return (rtl ? STATUS_FA : STATUS_EN)[status] || status;
+}
+
+function ocrJobLabel(
+  item: Pick<
+    UploadItem,
+    | "ocrJobStatus"
+    | "extractionStatus"
+    | "brokenPersianNative"
+    | "ocrPagesDone"
+    | "ocrPagesTotal"
+  >,
+  rtl: boolean,
+) {
+  const s = item.ocrJobStatus || "idle";
+  if (s === "queued") return rtl ? "در صف OCR" : "OCR queued";
+  if (s === "processing") {
+    if (item.ocrPagesTotal) {
+      const done = item.ocrPagesDone || 0;
+      return rtl
+        ? `در حال OCR (${done}/${item.ocrPagesTotal})`
+        : `OCR… (${done}/${item.ocrPagesTotal})`;
+    }
+    return rtl ? "در حال OCR" : "OCR in progress";
+  }
+  if (
+    item.extractionStatus === "ocr_ok" ||
+    (s === "done" && item.extractionStatus !== "ok")
+  ) {
+    return rtl ? "OCR انجام شد" : "OCR done";
+  }
+  if (
+    s === "failed" ||
+    item.extractionStatus === "needs_ocr" ||
+    (item.brokenPersianNative && s !== "done")
+  ) {
+    return rtl ? "نیاز به OCR / ناموفق" : "OCR needed / failed";
+  }
+  if (item.extractionStatus === "ok" || (s === "done" && item.extractionStatus === "ok")) {
+    return rtl ? "متن لایه PDF (بدون OCR)" : "PDF text layer (no OCR)";
+  }
+  return "—";
 }
 
 function joinLabels(values: string[] | undefined) {
@@ -109,6 +158,18 @@ function tabTypeOf(source?: string): Exclude<SourceFilter, "all" | "database"> {
   return uploadTabType(source);
 }
 
+/** Map upload source → governance detail route */
+function detailPathForUpload(item: UploadItem): string | null {
+  if (!item.id || item.id.startsWith("didban-") || item.ownerId === "system:faq") {
+    return null;
+  }
+  const tab = uploadTabType(item.source);
+  if (tab === "faq") return `/governance/faq?id=${encodeURIComponent(item.id)}`;
+  if (tab === "article") return `/governance/article?id=${encodeURIComponent(item.id)}`;
+  if (tab === "url") return `/governance/website?id=${encodeURIComponent(item.id)}`;
+  return `/governance/file?id=${encodeURIComponent(item.id)}`;
+}
+
 type DocCounts = {
   all: number;
   url: number;
@@ -135,6 +196,7 @@ function DocsTable({
   page,
   onPageChange,
   onShare,
+  onOpenDetail,
   showShare = true,
 }: {
   rows: UploadItem[];
@@ -143,6 +205,7 @@ function DocsTable({
   page: number;
   onPageChange: (p: number) => void;
   onShare: (item: UploadItem) => void;
+  onOpenDetail?: (item: UploadItem) => void;
   showShare?: boolean;
 }) {
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
@@ -159,6 +222,7 @@ function DocsTable({
           <thead>
             <tr>
               <th scope="col">{rtl ? "عنوان سند" : "Title"}</th>
+              <th scope="col">{rtl ? "وضعیت OCR" : "OCR status"}</th>
               <th scope="col">{rtl ? "وضعیت" : "Status"}</th>
               <th scope="col">{rtl ? "حوزه" : "Dept"}</th>
               <th scope="col">{rtl ? "سطح حوزه" : "Dept level"}</th>
@@ -176,7 +240,7 @@ function DocsTable({
             {!rows.length ? (
               <tr>
                 <td
-                  colSpan={showShare ? 8 : 7}
+                  colSpan={showShare ? 9 : 8}
                   style={{
                     textAlign: "center",
                     color: "#94a3b8",
@@ -188,8 +252,35 @@ function DocsTable({
               </tr>
             ) : (
               pageItems.map((item) => (
-                <tr key={item.id}>
+                <tr
+                  key={item.id}
+                  className={onOpenDetail ? "kn-gov__row--clickable" : undefined}
+                  onClick={() => onOpenDetail?.(item)}
+                  onKeyDown={(e) => {
+                    if (!onOpenDetail) return;
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onOpenDetail(item);
+                    }
+                  }}
+                  tabIndex={onOpenDetail ? 0 : undefined}
+                  role={onOpenDetail ? "button" : undefined}
+                  aria-label={
+                    onOpenDetail
+                      ? rtl
+                        ? `جزئیات ${item.title}`
+                        : `Open ${item.title}`
+                      : undefined
+                  }
+                >
                   <td className="kn-gov__table-title">{item.title}</td>
+                  <td>
+                    <span
+                      className={`kn-gov__pill kn-gov__pill--ocr-${item.ocrJobStatus || "idle"}`}
+                    >
+                      {ocrJobLabel(item, rtl)}
+                    </span>
+                  </td>
                   <td>
                     <span
                       className={`kn-gov__pill kn-gov__pill--${item.governance.status}`}
@@ -220,7 +311,10 @@ function DocsTable({
                           className="kn-gov__icon-btn"
                           title={rtl ? "اشتراک‌گذاری" : "Share"}
                           aria-label={rtl ? "اشتراک‌گذاری" : "Share"}
-                          onClick={() => onShare(item)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onShare(item);
+                          }}
                         >
                           <svg
                             viewBox="0 0 24 24"
@@ -267,11 +361,21 @@ export function DocumentAccess({
 }: Props) {
   const { dir, locale } = useLocale();
   const rtl = dir === "rtl";
+  const router = useRouter();
   const [items, setItems] = useState<UploadItem[]>([]);
   const [curatedFaq, setCuratedFaq] = useState<UploadItem[]>([]);
   const [viewerKeys, setViewerKeys] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [shareFor, setShareFor] = useState<UploadItem | null>(null);
+
+  const openDetail = useCallback(
+    (item: UploadItem) => {
+      const path = detailPathForUpload(item);
+      if (!path) return;
+      router.push(path);
+    },
+    [router],
+  );
   const [minePage, setMinePage] = useState(1);
   const [sharedPage, setSharedPage] = useState(1);
   const [curatedPage, setCuratedPage] = useState(1);
@@ -340,6 +444,19 @@ export function DocumentAccess({
   useEffect(() => {
     void load().catch((e) => setError(String(e)));
   }, [load, reloadKey]);
+
+  // Poll while any upload has OCR queued/processing so /knowledge stays live.
+  useEffect(() => {
+    const pending = items.some(
+      (i) =>
+        i.ocrJobStatus === "queued" || i.ocrJobStatus === "processing",
+    );
+    if (!pending) return;
+    const t = window.setInterval(() => {
+      void load().catch(() => undefined);
+    }, 2500);
+    return () => window.clearInterval(t);
+  }, [items, load]);
 
   useEffect(() => {
     setMinePage(1);
@@ -437,6 +554,7 @@ export function DocumentAccess({
           page={minePage}
           onPageChange={setMinePage}
           onShare={setShareFor}
+          onOpenDetail={openDetail}
           showShare
         />
       </section>
@@ -473,6 +591,7 @@ export function DocumentAccess({
           page={sharedPage}
           onPageChange={setSharedPage}
           onShare={setShareFor}
+          onOpenDetail={openDetail}
           showShare
         />
       </section>

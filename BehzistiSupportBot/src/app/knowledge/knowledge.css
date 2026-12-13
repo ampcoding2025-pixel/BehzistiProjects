@@ -1329,6 +1329,19 @@ html.locale-fa:has(.kn-app) {
   max-height: none;
 }
 
+.kn-sources-content__body .kn-gov,
+.kn-sources-content__body .kn-gov--embedded {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding-inline: var(--spacing-3);
+}
+
+.kn-sources-content__body .kn-gov__inner,
+.kn-sources-content__body .kn-gov__inner--wide {
+  max-width: 100%;
+}
+
 .kn-empty-state {
   width: 100%;
   display: flex;

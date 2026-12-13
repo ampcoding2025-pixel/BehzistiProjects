@@ -41,6 +41,10 @@ type UploadItem = {
   nativeText?: string;
   brokenPersianNative?: boolean;
   pageCorrections?: Record<string, string>;
+  ocrJobStatus?: "idle" | "queued" | "processing" | "done" | "failed";
+  ocrMismatchPercent?: number;
+  ocrPagesDone?: number;
+  ocrPagesTotal?: number;
   versionHistory?: Array<{ version: string; at: string; note?: string }>;
 };
 
@@ -121,13 +125,13 @@ const STEP_META: Record<
       "از صف سمت راست/چپ یک پیش‌نویس را انتخاب کنید.",
       "متن را ویرایش کنید تا دقیق و قابل استناد باشد.",
       "«ذخیره متن» فقط پیش‌نویس را نگه می‌دارد؛ «ارسال به تأیید» مرحله بعد را باز می‌کند.",
-      "بدون متن معتبر، سند وارد مسیر انتشار نمی‌شود.",
+      "OCR در پس‌زمینه اجرا می‌شود — می‌توانید تأیید/انتشار را بدون انتظار برای OCR ادامه دهید.",
     ],
     enGuide: [
       "Pick a draft from the step queue.",
       "Edit until the text is accurate and citable.",
       "“Save text” keeps the draft; “Send for approval” moves it forward.",
-      "Empty or invalid text cannot progress to publish.",
+      "OCR runs in the background — you can approve/publish without waiting for it.",
     ],
   },
   approve: {
@@ -194,6 +198,57 @@ function statusLabel(status: string, rtl: boolean) {
   return (rtl ? STATUS_FA : STATUS_EN)[status] || status;
 }
 
+function ocrJobLabel(
+  item: {
+    ocrJobStatus?: string;
+    extractionStatus?: string;
+    brokenPersianNative?: boolean;
+    ocrPagesDone?: number;
+    ocrPagesTotal?: number;
+  },
+  rtl: boolean,
+) {
+  const s = item.ocrJobStatus || "idle";
+  if (s === "queued") return rtl ? "در صف OCR" : "OCR queued";
+  if (s === "processing") {
+    if (item.ocrPagesTotal) {
+      const done = item.ocrPagesDone || 0;
+      return rtl
+        ? `در حال OCR (${done}/${item.ocrPagesTotal})`
+        : `OCR… (${done}/${item.ocrPagesTotal})`;
+    }
+    return rtl ? "در حال OCR" : "OCR in progress";
+  }
+  if (item.extractionStatus === "ocr_ok" || (s === "done" && item.extractionStatus !== "ok")) {
+    return rtl ? "OCR انجام شد" : "OCR done";
+  }
+  if (
+    s === "failed" ||
+    item.extractionStatus === "needs_ocr" ||
+    (item.brokenPersianNative && s !== "done")
+  ) {
+    return rtl ? "نیاز به OCR / ناموفق" : "OCR needed / failed";
+  }
+  if (s === "done" && item.extractionStatus === "ok") {
+    return rtl ? "متن لایه PDF (بدون OCR)" : "PDF text layer (no OCR)";
+  }
+  if (item.extractionStatus === "ok") {
+    return rtl ? "متن لایه PDF (بدون OCR)" : "PDF text layer (no OCR)";
+  }
+  return rtl ? "—" : "—";
+}
+
+function isOcrPending(item: {
+  ocrJobStatus?: string;
+  extractionStatus?: string;
+}) {
+  return (
+    item.ocrJobStatus === "queued" ||
+    item.ocrJobStatus === "processing" ||
+    item.extractionStatus === "needs_ocr"
+  );
+}
+
 function shareLabels(
   shares: KnowledgeShareTarget[] | undefined,
   type: KnowledgeShareTarget["type"],
@@ -235,10 +290,13 @@ export function Governance({ focus }: { focus?: GovernanceFocus }) {
   const searchParams = useSearchParams();
   const stepFromUrl = searchParams.get("step");
   const sourceFromUrl = searchParams.get("source");
+  const idFromUrl = searchParams.get("id");
   const [step, setStep] = useState<StepId>(
     stepFromUrl && STEPS.includes(stepFromUrl as StepId)
       ? (stepFromUrl as StepId)
-      : "upload",
+      : idFromUrl
+        ? "review"
+        : "upload",
   );
 
   useEffect(() => {
@@ -251,7 +309,7 @@ export function Governance({ focus }: { focus?: GovernanceFocus }) {
     }
   }, [stepFromUrl, router]);
   const [items, setItems] = useState<UploadItem[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(idFromUrl);
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [tags, setTags] = useState("");
@@ -347,6 +405,19 @@ export function Governance({ focus }: { focus?: GovernanceFocus }) {
     void load().catch((e) => setError(String(e)));
   }, [load]);
 
+  // Poll while any upload has OCR queued/processing
+  useEffect(() => {
+    const pending = items.some(
+      (i) =>
+        i.ocrJobStatus === "queued" || i.ocrJobStatus === "processing",
+    );
+    if (!pending) return;
+    const t = window.setInterval(() => {
+      void load().catch(() => undefined);
+    }, 2500);
+    return () => window.clearInterval(t);
+  }, [items, load]);
+
   const active = useMemo(
     () => items.find((i) => i.id === activeId) || null,
     [items, activeId],
@@ -371,12 +442,15 @@ export function Governance({ focus }: { focus?: GovernanceFocus }) {
     return scopedItems;
   }, [scopedItems, step]);
 
+  const deepLinkOpenedRef = useRef<string | null>(null);
+
   useEffect(() => {
+    if (idFromUrl && activeId === idFromUrl) return;
     if (!activeId && stepItems[0]) setActiveId(stepItems[0].id);
     if (activeId && stepItems.length && !stepItems.some((i) => i.id === activeId)) {
       setActiveId(stepItems[0]?.id || null);
     }
-  }, [step, stepItems, activeId]);
+  }, [step, stepItems, activeId, idFromUrl]);
 
   useEffect(() => {
     if (active && (step === "review" || step === "approve" || step === "publish")) {
@@ -513,6 +587,33 @@ export function Governance({ focus }: { focus?: GovernanceFocus }) {
     },
     [runPageOcr],
   );
+
+  // Deep-link from /knowledge row click: /governance/file?id=…
+  useEffect(() => {
+    if (!idFromUrl || !items.length) return;
+    const hit = items.find((i) => i.id === idFromUrl);
+    if (!hit) return;
+    const needed = stepForStatus(hit.governance.status);
+    if (step !== needed) {
+      setStep(needed);
+      return;
+    }
+    if (activeId !== hit.id) setActiveId(hit.id);
+    if (deepLinkOpenedRef.current === idFromUrl) return;
+    deepLinkOpenedRef.current = idFromUrl;
+    setMagicText("");
+    setFilterBrokenOnly(false);
+    setPdfPage(1);
+    setModalOpen(true);
+    setError(null);
+    const isPdf = Boolean(
+      hit.storedFileName?.toLowerCase().endsWith(".pdf") ||
+        hit.originalFileName?.toLowerCase().endsWith(".pdf") ||
+        hit.mimeType === "application/pdf",
+    );
+    if (isPdf) void loadPdfPage(hit.id, 1);
+    else setPdfPreview(null);
+  }, [idFromUrl, items, step, activeId, loadPdfPage]);
 
   /** Broken lines inside the current page OCR output (same text you edit). */
   const ocrSegments = useMemo(
@@ -658,8 +759,9 @@ export function Governance({ focus }: { focus?: GovernanceFocus }) {
     loadPdfPage,
   ]);
 
-  function openPreview(id: string) {
-    const item = items.find((i) => i.id === id) || null;
+  function openPreview(id: string, fromItems?: UploadItem[]) {
+    const list = fromItems || items;
+    const item = list.find((i) => i.id === id) || null;
     setActiveId(id);
     setMagicText("");
     setFilterBrokenOnly(false);
@@ -772,14 +874,22 @@ export function Governance({ focus }: { focus?: GovernanceFocus }) {
       setFile(null);
       const next = await load();
       const createdId = data.item?.id as string | undefined;
-      if (createdId) setActiveId(createdId);
-      else if (next[0]) setActiveId(next[0].id);
+      const pickId = createdId || next[0]?.id;
+      if (pickId) setActiveId(pickId);
       setStep("review");
       setInfo(
-        rtl
-          ? "پیش‌نویس ذخیره شد — متن را بررسی کنید"
-          : "Draft saved — review the text next",
+        data.extraction?.ocrJobStatus === "queued"
+          ? rtl
+            ? "فایل ذخیره شد — OCR در پس‌زمینه اجرا می‌شود"
+            : "File saved — OCR is running in the background"
+          : rtl
+            ? "پیش‌نویس ذخیره شد — متن را بررسی کنید"
+            : "Draft saved — review the text next",
       );
+      // Open file preview automatically (no need to click the eye icon)
+      if (pickId) {
+        openPreview(pickId, next);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "error");
     } finally {
@@ -846,17 +956,25 @@ export function Governance({ focus }: { focus?: GovernanceFocus }) {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/knowledge/upload", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "update_text",
-          id: activeId,
-          text: editText,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "edit_failed");
+      const current = items.find((i) => i.id === activeId);
+      const ocrPending = current ? isOcrPending(current) : false;
+      const hasText = Boolean(editText.trim());
+      // While OCR runs in the background, allow lifecycle progress without saving empty text.
+      if (hasText) {
+        const res = await fetch("/api/knowledge/upload", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "update_text",
+            id: activeId,
+            text: editText,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "edit_failed");
+      } else if (!thenTransition && !ocrPending) {
+        throw new Error(rtl ? "متن خالی است" : "TEXT_REQUIRED");
+      }
       if (thenTransition) {
         await transition(activeId, thenTransition);
         return;
@@ -877,7 +995,11 @@ export function Governance({ focus }: { focus?: GovernanceFocus }) {
 
   return (
     <div className="kn-gov" dir={dir}>
-      <div className="kn-gov__inner">
+      <div
+        className={`kn-gov__inner${
+          step !== "upload" ? " kn-gov__inner--wide" : ""
+        }`}
+      >
         <header className="kn-gov__header">
           <h1 className="kn-gov__title">{pageTitle}</h1>
           <p className="kn-gov__desc">{pageDesc}</p>
@@ -1188,6 +1310,7 @@ export function Governance({ focus }: { focus?: GovernanceFocus }) {
                     <tr>
                       <th scope="col">{rtl ? "عنوان" : "Title"}</th>
                       <th scope="col">{rtl ? "فایل" : "File"}</th>
+                      <th scope="col">{rtl ? "وضعیت OCR" : "OCR status"}</th>
                       <th scope="col">{rtl ? "وضعیت" : "Status"}</th>
                       <th scope="col">{rtl ? "حوزه" : "Dept"}</th>
                       <th scope="col">{rtl ? "سطح حوزه" : "Dept level"}</th>
@@ -1223,10 +1346,17 @@ export function Governance({ focus }: { focus?: GovernanceFocus }) {
                         </td>
                         <td>
                           <span
+                            className={`kn-gov__pill kn-gov__pill--ocr-${item.ocrJobStatus || "idle"}`}
+                          >
+                            {ocrJobLabel(item, rtl)}
+                          </span>
+                        </td>
+                        <td>
+                          <span
                             className={`kn-gov__pill kn-gov__pill--${item.governance.status}`}
                           >
                             {statusLabel(item.governance.status, rtl)}
-                  </span>
+                          </span>
                         </td>
                         <td className="kn-gov__acl-cell">
                           {shareLabels(item.shares, "department")}
@@ -1414,11 +1544,16 @@ export function Governance({ focus }: { focus?: GovernanceFocus }) {
                     {(active.categoryIds || []).join(", ") ||
                       (rtl ? "بدون دسته" : "No categories")}
                   </span>
-                  {active.extractionStatus ? (
-                    <span className="kn-gov__pill kn-gov__pill--extract">
-                      {active.extractionStatus}
-                    </span>
-                  ) : null}
+                  <span
+                    className={`kn-gov__pill kn-gov__pill--ocr-${active.ocrJobStatus || "idle"}`}
+                  >
+                    {ocrJobLabel(active, rtl)}
+                  </span>
+                  <span
+                    className={`kn-gov__pill kn-gov__pill--${active.governance.status}`}
+                  >
+                    {statusLabel(active.governance.status, rtl)}
+                  </span>
                   {pdfPreview?.hasCorrection ? (
                     <span className="kn-gov__pill kn-gov__pill--approved">
                       {rtl ? "صفحه اصلاح‌شده" : "Page corrected"}
@@ -1772,7 +1907,12 @@ export function Governance({ focus }: { focus?: GovernanceFocus }) {
                     <button
                       type="button"
                       className="kn-btn kn-btn--primary kn-btn--sm"
-                      disabled={busy || !editText.trim()}
+                      disabled={
+                        busy ||
+                        (!editText.trim() &&
+                          !(active && isOcrPending(active)) &&
+                          !active?.storedFileName)
+                      }
                       onClick={async () => {
                         await saveEdit("in_review");
                         setModalOpen(false);

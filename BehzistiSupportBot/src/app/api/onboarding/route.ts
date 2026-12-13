@@ -66,7 +66,7 @@ export async function POST(req: Request) {
       directory,
       next:
         directory.approvalStatus === "approved"
-          ? "/overview"
+          ? "/knowledge"
           : "/pending-approval",
     }),
   );

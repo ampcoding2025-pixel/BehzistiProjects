@@ -99,7 +99,7 @@ export async function POST(req: Request) {
       nextRaw.startsWith("/") && !nextRaw.startsWith("//")
         ? nextRaw
         : directory.approvalStatus === "approved"
-          ? "/overview"
+          ? "/knowledge"
           : directory.approvalStatus === "pending_onboarding"
             ? "/onboarding"
             : "/pending-approval";

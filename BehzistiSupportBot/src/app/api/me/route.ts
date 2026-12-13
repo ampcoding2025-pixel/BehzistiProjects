@@ -9,7 +9,8 @@ import {
 } from "@/lib/sso/directory";
 import { getRoutingStore } from "@/lib/routing";
 import { buildOperatorContext, findAgentForUser } from "@/lib/operator-authz";
-import { accessForRole } from "@/lib/roles";
+import { accessForRole, roleShareGrantsAccess } from "@/lib/roles";
+import { clampToPlatformAdmin } from "@/lib/platform-admin";
 import { listUploads } from "@/lib/knowledge-uploads";
 import type { AgentRole } from "@/lib/types";
 
@@ -183,8 +184,7 @@ export async function GET(req: Request) {
                   (s.type === "user" &&
                     (s.id === key || s.id === agentId)) ||
                   (s.type === "role" &&
-                    s.id.toLowerCase() ===
-                      (agent?.role || "").toLowerCase()),
+                    roleShareGrantsAccess(agent?.role, s.id)),
               );
             })
             .map((item) => ({
@@ -242,6 +242,28 @@ export async function GET(req: Request) {
       primary: d.id === primaryDeptId,
     }));
 
+  const identityKeys = [
+    directory.key,
+    user.userName,
+    user.nationalCode,
+    user.personalCode,
+    user.id,
+    agent?.id,
+  ];
+  const safeDirectoryRole = directory.assignedRole
+    ? clampToPlatformAdmin(directory.assignedRole, identityKeys)
+    : directory.assignedRole;
+  const safeAgentRole = agent
+    ? clampToPlatformAdmin(agent.role, identityKeys)
+    : null;
+  const effectiveRole =
+    safeAgentRole ||
+    safeDirectoryRole ||
+    null;
+  const effectiveAccess = effectiveRole
+    ? accessForRole(effectiveRole)
+    : op.access;
+
   return withCors(
     NextResponse.json({
       ok: true,
@@ -252,22 +274,19 @@ export async function GET(req: Request) {
         email: user.email,
         personalCode: user.personalCode,
       },
-      directory,
+      directory: {
+        ...directory,
+        assignedRole: safeDirectoryRole,
+      },
       agent: agent
         ? {
             id: agent.id,
-            role: agent.role,
+            role: safeAgentRole || agent.role,
             departmentId: agent.departmentId,
             teamId: agent.teamId,
           }
         : null,
-      access:
-        op.access ||
-        (agent
-          ? accessForRole(agent.role)
-          : directory.approvalStatus === "approved" && directory.assignedRole
-            ? accessForRole(directory.assignedRole)
-            : null),
+      access: effectiveAccess,
       departments: routing.departments,
       teams: routing.teams,
       myDepartments,

@@ -13,6 +13,7 @@ import type {
   Team,
 } from "./types";
 import { accessForRole, normalizeAccess, normalizeRole } from "./roles";
+import { isPlatformAdminKey } from "./platform-admin";
 import { listSessions } from "./store";
 import {
   BEHZISTI_ORG_DEPT_ID,
@@ -246,7 +247,7 @@ const DEFAULT_STORE: RoutingStore = {
       /** Linked to Mock SSO user key `manager` */
       email: "mock.manager@behzisti.local",
       online: true,
-      role: "admin",
+      role: "supervisor",
     }),
     withRole({
       id: "2360141422",
@@ -298,8 +299,8 @@ function mergeSeedAgents(agents: LiveAgent[]): LiveAgent[] {
       byId.set(seed.id, seed);
       continue;
     }
-    // Keep seeded platform admin elevated (e.g. 2360141422).
-    if (seed.role === "admin" && existing.role !== "admin") {
+    // Keep sole platform admin (2360141422) elevated.
+    if (seed.id === "2360141422" && seed.role === "admin" && existing.role !== "admin") {
       byId.set(seed.id, {
         ...existing,
         role: "admin",
@@ -309,7 +310,12 @@ function mergeSeedAgents(agents: LiveAgent[]): LiveAgent[] {
       });
     }
   }
-  return Array.from(byId.values());
+  // Enforce: only 2360141422 may remain admin.
+  return Array.from(byId.values()).map((a) => {
+    if (a.role !== "admin") return a;
+    if (isPlatformAdminKey(a.id)) return a;
+    return { ...a, role: "agent" as const, access: accessForRole("agent") };
+  });
 }
 
 function mergeSeedTeams(teams: Team[]): Team[] {

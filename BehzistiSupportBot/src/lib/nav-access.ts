@@ -29,29 +29,22 @@ export function canAccessNav(
   const isAdmin = role === "admin";
 
   switch (navId) {
-    case "overview":
-    case "launch-guide":
-    case "how-it-works":
-      return true;
     case "knowledge":
     case "playground":
       return true;
+    case "overview":
+    case "launch-guide":
+    case "how-it-works":
     case "skills":
-      return Boolean(a?.knowledgeReview || a?.knowledgeApprove || isAdmin);
-    case "governance":
     case "access":
+    case "departments":
+      // Hidden from normal users; admins still see these in the side nav.
+      return isAdmin;
+    case "governance":
       return Boolean(
         a?.knowledgeReview ||
           a?.knowledgeApprove ||
           a?.knowledgePublish ||
-          isAdmin,
-      );
-    case "departments":
-      return Boolean(
-        a?.manageTeam ||
-          a?.manageDepartment ||
-          a?.manageSettings ||
-          a?.manageUsers ||
           isAdmin,
       );
     case "profile":

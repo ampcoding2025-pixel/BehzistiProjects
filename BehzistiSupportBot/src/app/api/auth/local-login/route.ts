@@ -72,8 +72,17 @@ export async function POST(req: Request) {
       directory.approvalStatus !== "approved" &&
       directory.approvalStatus !== "rejected"
     ) {
+      const { clampToPlatformAdmin } = await import("@/lib/platform-admin");
+      const requestedRole = existingAgent?.role ||
+        (localRecord?.autoApproveAdmin ? "admin" : "agent");
       directory = await approveSsoUser(directory.key, {
-        role: existingAgent?.role || "admin",
+        role: clampToPlatformAdmin(requestedRole, [
+          directory.key,
+          user.userName,
+          user.nationalCode,
+          user.personalCode,
+          user.id,
+        ]),
         departmentId: existingAgent?.departmentId,
         by: localRecord?.autoApproveAdmin
           ? "system:local-admin"
@@ -96,7 +105,7 @@ export async function POST(req: Request) {
       nextRaw.startsWith("/") && !nextRaw.startsWith("//")
         ? nextRaw
         : directory.approvalStatus === "approved"
-          ? "/overview"
+          ? "/knowledge"
           : directory.approvalStatus === "pending_onboarding"
             ? "/onboarding"
             : "/pending-approval";

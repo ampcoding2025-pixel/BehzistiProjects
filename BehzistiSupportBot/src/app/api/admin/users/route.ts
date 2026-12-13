@@ -21,6 +21,7 @@ import {
   upsertSsoDirectoryUser,
 } from "@/lib/sso/directory";
 import { accessForRole, normalizeRole } from "@/lib/roles";
+import { clampToPlatformAdmin } from "@/lib/platform-admin";
 import type { AgentRole } from "@/lib/types";
 import { writeAudit } from "@/lib/audit/log";
 import {
@@ -227,7 +228,6 @@ export async function POST(req: Request) {
 
   if (action === "ensure_and_set_role") {
     const userId = typeof body.userId === "string" ? body.userId : "";
-    const role = normalizeRole(body.role) as AgentRole;
     if (!userId) {
       return withCors(
         NextResponse.json({ error: "userId required" }, { status: 400 }),
@@ -240,6 +240,12 @@ export async function POST(req: Request) {
         NextResponse.json({ error: "USER_SESSION_NOT_FOUND" }, { status: 404 }),
       );
     }
+    const role = clampToPlatformAdmin(normalizeRole(body.role), [
+      session.user.userName,
+      session.user.nationalCode,
+      session.user.personalCode,
+      session.user.id,
+    ]);
     let agent = findAgentForUser(session.user, routing.agents);
     if (!agent) {
       agent = await ensureAgentForSsoUser(session.user, { defaultRole: role });
@@ -272,7 +278,6 @@ export async function POST(req: Request) {
 
   if (action === "approve_user") {
     const key = typeof body.key === "string" ? body.key : "";
-    const role = normalizeRole(body.role) as AgentRole;
     const departmentId =
       typeof body.departmentId === "string" ? body.departmentId : undefined;
     if (!key) {
@@ -280,11 +285,13 @@ export async function POST(req: Request) {
         NextResponse.json({ error: "key required" }, { status: 400 }),
       );
     }
+    const role = clampToPlatformAdmin(normalizeRole(body.role), [key]);
     const directory = await approveSsoUser(key, {
       role,
       departmentId,
       by: auth.session?.user.displayName || auth.session?.user.email,
     });
+    const safeRole = directory.assignedRole || role;
     const dept =
       departmentId ||
       directory.departmentId ||
@@ -302,8 +309,8 @@ export async function POST(req: Request) {
         teamId: team.id,
         email: directory.email || `${directory.key}@behzisti.local`,
         online: true,
-        role,
-        access: accessForRole(role),
+        role: safeRole,
+        access: accessForRole(safeRole),
       });
     }
     await writeAudit({

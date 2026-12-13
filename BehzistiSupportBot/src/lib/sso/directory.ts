@@ -7,6 +7,7 @@ import {
   getCategoryAclStore,
   saveCategoryAclStore,
 } from "@/lib/category-acl";
+import { clampToPlatformAdmin } from "@/lib/platform-admin";
 
 export type SsoApprovalStatus = "pending_onboarding" | "pending_approval" | "approved" | "rejected";
 
@@ -83,10 +84,20 @@ function normalizeUser(u: SsoDirectoryUser): SsoDirectoryUser {
   const status =
     u.approvalStatus ||
     (u.onboardingComplete ? "pending_approval" : "pending_onboarding");
+  const assignedRole = u.assignedRole
+    ? clampToPlatformAdmin(u.assignedRole, [
+        u.key,
+        u.userName,
+        u.nationalCode,
+        u.personalCode,
+        u.id,
+      ])
+    : u.assignedRole;
   return {
     ...u,
     approvalStatus: status,
     onboardingComplete: Boolean(u.onboardingComplete) || status !== "pending_onboarding",
+    assignedRole,
   };
 }
 
@@ -96,9 +107,18 @@ async function saveStore(store: DirectoryStore): Promise<void> {
 
 export async function listSsoDirectoryUsers(): Promise<SsoDirectoryUser[]> {
   const store = await loadStore();
-  return Object.values(store.users).sort((a, b) =>
-    b.lastLoginAt.localeCompare(a.lastLoginAt),
-  );
+  let dirty = false;
+  for (const [key, raw] of Object.entries(store.users)) {
+    const next = normalizeUser(raw);
+    if (next.assignedRole !== raw.assignedRole) {
+      store.users[key] = next;
+      dirty = true;
+    }
+  }
+  if (dirty) await saveStore(store);
+  return Object.values(store.users)
+    .map(normalizeUser)
+    .sort((a, b) => b.lastLoginAt.localeCompare(a.lastLoginAt));
 }
 
 export async function getSsoDirectoryUser(
@@ -216,11 +236,18 @@ export async function approveSsoUser(
     Object.values(store.users).find((u) => norm(u.key) === norm(key));
   if (!user) throw new Error("USER_NOT_FOUND");
   const now = new Date().toISOString();
+  const safeRole = clampToPlatformAdmin(opts.role, [
+    user.key,
+    user.userName,
+    user.nationalCode,
+    user.personalCode,
+    user.id,
+  ]);
   const next: SsoDirectoryUser = {
     ...user,
     approvalStatus: "approved",
     onboardingComplete: true,
-    assignedRole: opts.role,
+    assignedRole: safeRole,
     departmentId: opts.departmentId || user.departmentId || user.requestedDepartmentId,
     approvedAt: now,
     approvedBy: opts.by,

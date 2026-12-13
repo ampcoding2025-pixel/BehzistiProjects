@@ -218,7 +218,7 @@ export function KnowledgeSources() {
   useEffect(() => {
     if (meLoading) return;
     if (!canAccessNav(activeNav, access, navOpts)) {
-      router.replace("/overview");
+      router.replace("/knowledge");
     }
   }, [activeNav, access, navOpts, meLoading, router]);
 

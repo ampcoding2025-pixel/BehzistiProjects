@@ -1,4 +1,3 @@
-import { isUserAclEnforced } from "@/lib/category-acl";
 import { buildOperatorContext } from "@/lib/operator-authz";
 import { getRoutingStore } from "@/lib/routing";
 import { ssoAclKey } from "@/lib/sso/directory";
@@ -7,7 +6,7 @@ import type { UploadVisibilityPrincipal } from "@/lib/knowledge-uploads";
 
 /**
  * Build RAG upload ACL principal from an optional SSO session.
- * Mirrors /api/knowledge/upload list visibility (teams, depts, hierarchy).
+ * Mirrors /api/knowledge/upload list visibility (role hierarchy, teams, depts).
  */
 export async function resolveUploadVisibility(
   authSession: AuthSessionRecord | null | undefined,
@@ -21,6 +20,7 @@ export async function resolveUploadVisibility(
     routing.agents,
   );
 
+  // مدیر sees the full catalog; other roles use hierarchy in listUploadsVisibleTo.
   if (op.bypassed || opts?.bypassed || op.agent?.role === "admin") {
     const key = authSession?.user
       ? ssoAclKey(authSession.user)
@@ -36,24 +36,7 @@ export async function resolveUploadVisibility(
   if (!authSession?.user) return null;
 
   const key = ssoAclKey(authSession.user);
-  const u = authSession.user;
-  // ACL off (default) → all knowledge uploads, same as unrestricted categories
-  const aclOn = await isUserAclEnforced([
-    u.userName,
-    u.personalCode,
-    u.nationalCode,
-    u.email,
-    u.id,
-    key,
-  ]);
-  if (!aclOn) {
-    return {
-      userKey: key,
-      seeAllUploads: true,
-      role: op.agent?.role,
-      departments: routing.departments,
-    };
-  }
+
   const teamIds = routing.teams
     .filter(
       (t) =>

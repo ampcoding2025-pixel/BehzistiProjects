@@ -144,3 +144,49 @@ export function normalizeAccess(
 export function normalizeRole(value: unknown): AgentRole {
   return AGENT_ROLES.includes(value as AgentRole) ? (value as AgentRole) : "agent";
 }
+
+/** Higher number = broader file visibility (مدیر > سرپرست > کارشناس > مشاهده‌گر). */
+export const ROLE_RANK: Record<AgentRole, number> = {
+  viewer: 1,
+  agent: 2,
+  supervisor: 3,
+  admin: 4,
+};
+
+export function roleRank(role: string | null | undefined): number {
+  const n = normalizeRole(role || "viewer");
+  return ROLE_RANK[n];
+}
+
+/** True when `userRole` is at least as privileged as `required`. */
+export function roleAtLeast(
+  userRole: string | null | undefined,
+  required: AgentRole | string,
+): boolean {
+  return roleRank(userRole) >= roleRank(required);
+}
+
+/**
+ * Role share cascade: a share to `agent` is visible to کارشناس + سرپرست + مدیر.
+ * A share to `viewer` is visible to every role.
+ */
+export function roleShareGrantsAccess(
+  userRole: string | null | undefined,
+  sharedRoleId: string,
+): boolean {
+  const shared = String(sharedRoleId || "").trim().toLowerCase();
+  if (!shared || !AGENT_ROLES.includes(shared as AgentRole)) return false;
+  return roleAtLeast(userRole, shared as AgentRole);
+}
+
+/**
+ * Upload hierarchy: higher roles see files uploaded by equal/lower roles.
+ * مدیر sees همه؛ سرپرست sees کارشناس/مشاهده‌گر/خود؛ کارشناس sees کارشناس/مشاهده‌گر؛ مشاهده‌گر only مشاهده‌گر.
+ */
+export function canViewUploadByOwnerRole(
+  viewerRole: string | null | undefined,
+  ownerRole: string | null | undefined,
+): boolean {
+  if (!ownerRole) return false;
+  return roleAtLeast(viewerRole, ownerRole);
+}

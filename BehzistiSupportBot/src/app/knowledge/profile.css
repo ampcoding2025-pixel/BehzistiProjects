@@ -423,8 +423,9 @@
   box-sizing: border-box;
   color: var(--content-basic-primary);
   border-left: 1px solid var(--border-basic-tertiary);
-  flex: 0 0 380px;
-  width: 380px;
+  flex: 0 0 min(520px, 42vw);
+  width: min(520px, 42vw);
+  min-width: 420px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -445,7 +446,7 @@
 
 .pf-preview__chat {
   width: 100%;
-  max-width: 320px;
+  max-width: none;
 }
 
 .pf-preview__widget {
@@ -538,8 +539,9 @@
 
 @media (max-width: 1100px) {
   .pf-preview {
-    flex-basis: 300px;
-    width: 300px;
+    flex-basis: min(420px, 46vw);
+    width: min(420px, 46vw);
+    min-width: 340px;
   }
 }
 

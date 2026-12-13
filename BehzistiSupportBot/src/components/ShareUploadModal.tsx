@@ -19,6 +19,12 @@ type DeptOption = {
   orgTree: DepartmentOrgNode[];
 };
 
+type TeamOption = {
+  id: string;
+  name: string;
+  departmentId?: string;
+};
+
 type Props = {
   open: boolean;
   uploadId: string;
@@ -30,6 +36,12 @@ type Props = {
 };
 
 type PanelId = "people" | "org";
+
+const ALL_SHARE: KnowledgeShareTarget = {
+  type: "all",
+  id: "*",
+  label: "همه کاربران",
+};
 
 function roleLabel(role: string | undefined, rtl: boolean) {
   if (!role) return rtl ? "بدون نقش" : "No role";
@@ -50,18 +62,32 @@ export function ShareUploadModal({
 }: Props) {
   const [panel, setPanel] = useState<PanelId>("people");
   const [q, setQ] = useState("");
+  const [filterRole, setFilterRole] = useState("");
+  const [filterDept, setFilterDept] = useState("");
+  const [filterTeam, setFilterTeam] = useState("");
   const [people, setPeople] = useState<PeopleHit[]>([]);
   const [departments, setDepartments] = useState<DeptOption[]>([]);
-  const [shares, setShares] = useState<KnowledgeShareTarget[]>(initialShares);
+  const [teams, setTeams] = useState<TeamOption[]>([]);
+  const [shares, setShares] = useState<KnowledgeShareTarget[]>(() =>
+    Array.isArray(initialShares) ? initialShares.filter(Boolean) : [],
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [treeDeptId, setTreeDeptId] = useState("");
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
 
+  const shareWithAll = useMemo(
+    () => shares.some((s) => s?.type === "all"),
+    [shares],
+  );
+
   useEffect(() => {
     if (!open) return;
-    setShares(initialShares);
+    setShares(Array.isArray(initialShares) ? initialShares.filter(Boolean) : []);
     setQ("");
+    setFilterRole("");
+    setFilterDept("");
+    setFilterTeam("");
     setError(null);
     setPanel("people");
     setFocusNodeId(null);
@@ -75,6 +101,7 @@ export function ShareUploadModal({
       if (!res.ok) return;
       const depts = (data.departments || []) as DeptOption[];
       setDepartments(depts);
+      setTeams((data.teams || []) as TeamOption[]);
       const org =
         depts.find((d) => d.id === "dept-org") ||
         depts.find((d) => (d.orgTree || []).length > 0) ||
@@ -87,10 +114,16 @@ export function ShareUploadModal({
     if (!open) return;
     const t = window.setTimeout(() => {
       void (async () => {
-        const res = await fetch(
-          `/api/knowledge/share?q=${encodeURIComponent(q)}&kind=people`,
-          { cache: "no-store" },
-        );
+        const params = new URLSearchParams({
+          q,
+          kind: "people",
+        });
+        if (filterRole) params.set("role", filterRole);
+        if (filterDept) params.set("departmentId", filterDept);
+        if (filterTeam) params.set("teamId", filterTeam);
+        const res = await fetch(`/api/knowledge/share?${params}`, {
+          cache: "no-store",
+        });
         const data = await res.json();
         if (!res.ok) return;
         const rows = ((data.results || []) as Array<{
@@ -112,7 +145,7 @@ export function ShareUploadModal({
       })();
     }, 140);
     return () => window.clearTimeout(t);
-  }, [q, open]);
+  }, [q, filterRole, filterDept, filterTeam, open]);
 
   const activeDept = useMemo(
     () => departments.find((d) => d.id === treeDeptId) || null,
@@ -125,14 +158,20 @@ export function ShareUploadModal({
   );
 
   const sharedUserCount = useMemo(
-    () => shares.filter((s) => s.type === "user").length,
+    () => shares.filter((s) => s?.type === "user").length,
     [shares],
   );
 
+  const filteredTeams = useMemo(() => {
+    if (!filterDept) return teams;
+    return teams.filter((t) => t.departmentId === filterDept);
+  }, [teams, filterDept]);
+
+  // Hooks must stay above this early return (open toggles crash otherwise).
   if (!open) return null;
 
   function isShared(type: KnowledgeShareTarget["type"], id: string) {
-    return shares.some((s) => s.type === type && s.id === id);
+    return shares.some((s) => s?.type === type && s?.id === id);
   }
 
   function toggleShare(target: KnowledgeShareTarget) {
@@ -170,6 +209,23 @@ export function ShareUploadModal({
     );
   }
 
+  function setShareWithAll(on: boolean) {
+    if (on) {
+      setShares((prev) => {
+        const withoutAll = prev.filter((s) => s.type !== "all");
+        return [
+          {
+            ...ALL_SHARE,
+            label: rtl ? "همه کاربران" : "All users",
+          },
+          ...withoutAll,
+        ];
+      });
+      return;
+    }
+    setShares((prev) => prev.filter((s) => s.type !== "all"));
+  }
+
   async function save() {
     setBusy(true);
     setError(null);
@@ -197,8 +253,10 @@ export function ShareUploadModal({
       if (t === "department") return "حوزه";
       if (t === "org_node") return "سطح سازمانی";
       if (t === "role") return "نقش";
+      if (t === "all") return "همه";
     }
     if (t === "org_node") return "org level";
+    if (t === "all") return "everyone";
     return t;
   };
 
@@ -254,6 +312,19 @@ export function ShareUploadModal({
 
         {panel === "people" ? (
           <div className="share-modal__people-panel">
+            <label className="share-modal__share-all">
+              <input
+                type="checkbox"
+                checked={shareWithAll}
+                onChange={(e) => setShareWithAll(e.target.checked)}
+              />
+              <span>
+                {rtl
+                  ? "اشتراک با همه کاربران"
+                  : "Share with all users"}
+              </span>
+            </label>
+
             <label className="share-modal__search">
               <span className="share-modal__sr-only">
                 {rtl ? "جستجوی افراد" : "Search people"}
@@ -263,18 +334,74 @@ export function ShareUploadModal({
                 onChange={(e) => setQ(e.target.value)}
                 placeholder={
                   rtl
-                    ? "جستجو با نام، نام کاربری یا نقش…"
-                    : "Search by name, username, or role…"
+                    ? "جستجو با نام کاربری یا نام…"
+                    : "Search by username or name…"
                 }
                 aria-label={rtl ? "جستجوی افراد" : "Search people"}
                 autoFocus
+                disabled={shareWithAll}
               />
             </label>
 
+            <div className="share-modal__filters" aria-label={rtl ? "فیلترها" : "Filters"}>
+              <label>
+                <span>{rtl ? "نقش" : "Role"}</span>
+                <select
+                  value={filterRole}
+                  disabled={shareWithAll}
+                  onChange={(e) => setFilterRole(e.target.value)}
+                >
+                  <option value="">{rtl ? "همه نقش‌ها" : "All roles"}</option>
+                  {Object.entries(ROLE_LABELS_FA).map(([id, fa]) => (
+                    <option key={id} value={id}>
+                      {rtl ? fa : ROLE_LABELS_EN[id as keyof typeof ROLE_LABELS_EN]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <span>{rtl ? "حوزه" : "Department"}</span>
+                <select
+                  value={filterDept}
+                  disabled={shareWithAll}
+                  onChange={(e) => {
+                    setFilterDept(e.target.value);
+                    setFilterTeam("");
+                  }}
+                >
+                  <option value="">{rtl ? "همه حوزه‌ها" : "All departments"}</option>
+                  {departments.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <span>{rtl ? "تیم" : "Team"}</span>
+                <select
+                  value={filterTeam}
+                  disabled={shareWithAll}
+                  onChange={(e) => setFilterTeam(e.target.value)}
+                >
+                  <option value="">{rtl ? "همه تیم‌ها" : "All teams"}</option>
+                  {filteredTeams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
             <p className="share-modal__people-hint">
-              {rtl
-                ? `افراد تأییدشده سامانه · اشتراک‌گذاری‌شده: ${sharedUserCount.toLocaleString("fa-IR")}`
-                : `Approved members · shared with: ${sharedUserCount}`}
+              {shareWithAll
+                ? rtl
+                  ? "این فایل برای همه کاربران قابل مشاهده است."
+                  : "This file is visible to every user."
+                : rtl
+                  ? `افراد تأییدشده سامانه · اشتراک‌گذاری‌شده: ${sharedUserCount.toLocaleString("fa-IR")}`
+                  : `Approved members · shared with: ${sharedUserCount}`}
             </p>
 
             <ul className="share-modal__people-list" role="listbox">

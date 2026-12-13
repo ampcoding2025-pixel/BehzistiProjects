@@ -154,7 +154,8 @@ export type Team = {
 
 /** Who a knowledge upload is shared with */
 export type KnowledgeShareTarget = {
-  type: "user" | "team" | "role" | "department" | "org_node";
+  /** `all` = every authenticated user can see the file */
+  type: "user" | "team" | "role" | "department" | "org_node" | "all";
   id: string;
   label?: string;
   /** Owning department when type is org_node (for display + ACL resolve) */

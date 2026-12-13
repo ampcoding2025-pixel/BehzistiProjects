@@ -45,15 +45,56 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const q = (url.searchParams.get("q") || "").trim().toLowerCase();
   const kind = (url.searchParams.get("kind") || "").trim().toLowerCase();
+  const filterRole = (url.searchParams.get("role") || "").trim().toLowerCase();
+  const filterDept = (url.searchParams.get("departmentId") || "").trim();
+  const filterTeam = (url.searchParams.get("teamId") || "").trim();
   const peopleOnly = kind === "people" || kind === "user";
   const routing = await getRoutingStore();
   const directory = await listSsoDirectoryUsers();
 
+  const agentByKey = new Map(
+    routing.agents
+      .filter((a) => !a.deleted)
+      .flatMap((a) => {
+        const entries: Array<[string, (typeof routing.agents)[0]]> = [
+          [a.id.toLowerCase(), a],
+        ];
+        if (a.email) entries.push([a.email.toLowerCase(), a]);
+        return entries;
+      }),
+  );
+
   const users = directory
     .filter((u) => u.approvalStatus === "approved")
     .filter((u) => {
-      if (!q) return true;
       const role = (u.assignedRole || "").toLowerCase();
+      const agent =
+        agentByKey.get(u.key.toLowerCase()) ||
+        agentByKey.get((u.userName || "").toLowerCase()) ||
+        agentByKey.get((u.email || "").toLowerCase());
+      if (filterRole && role !== filterRole && agent?.role !== filterRole) {
+        return false;
+      }
+      if (filterDept) {
+        const deptOk =
+          u.departmentId === filterDept ||
+          agent?.departmentId === filterDept;
+        if (!deptOk) return false;
+      }
+      if (filterTeam) {
+        const inTeam =
+          agent?.teamId === filterTeam ||
+          routing.teams.some(
+            (t) =>
+              t.id === filterTeam &&
+              ((t.memberIds || []).includes(u.key) ||
+                (t.memberIds || []).includes(agent?.id || "") ||
+                (t.adminIds || []).includes(u.key) ||
+                (t.adminIds || []).includes(agent?.id || "")),
+          );
+        if (!inTeam) return false;
+      }
+      if (!q) return true;
       return (
         u.displayName.toLowerCase().includes(q) ||
         (u.userName || "").toLowerCase().includes(q) ||
@@ -64,16 +105,25 @@ export async function GET(req: Request) {
       );
     })
     .slice(0, peopleOnly ? 80 : 25)
-    .map((u) => ({
-      type: "user" as const,
-      id: u.key,
-      label: u.displayName,
-      role: u.assignedRole || undefined,
-      meta: u.assignedRole || u.userName,
-    }));
+    .map((u) => {
+      const agent =
+        agentByKey.get(u.key.toLowerCase()) ||
+        agentByKey.get((u.userName || "").toLowerCase());
+      return {
+        type: "user" as const,
+        id: u.key,
+        label: u.displayName,
+        role: u.assignedRole || agent?.role || undefined,
+        departmentId: u.departmentId || agent?.departmentId,
+        teamId: agent?.teamId,
+        meta: u.assignedRole || u.userName,
+      };
+    });
 
   const teams = routing.teams
     .filter((t) => {
+      if (filterDept && t.departmentId !== filterDept) return false;
+      if (filterTeam && t.id !== filterTeam) return false;
       if (!q) return true;
       return t.name.toLowerCase().includes(q);
     })
@@ -89,6 +139,7 @@ export async function GET(req: Request) {
 
   const departments = routing.departments
     .filter((d) => {
+      if (filterDept && d.id !== filterDept) return false;
       if (!q) return true;
       return d.name.toLowerCase().includes(q);
     })
@@ -208,13 +259,18 @@ export async function POST(req: Request) {
     .filter(
       (s) =>
         s &&
-        ["user", "team", "role", "department", "org_node"].includes(s.type) &&
+        ["user", "team", "role", "department", "org_node", "all"].includes(
+          s.type,
+        ) &&
         String(s.id || "").trim(),
     )
     .map((s) => ({
       type: s.type,
-      id: String(s.id).trim(),
-      label: s.label,
+      id: s.type === "all" ? "*" : String(s.id).trim(),
+      label:
+        s.type === "all"
+          ? s.label || "همه کاربران"
+          : s.label,
       departmentId:
         typeof s.departmentId === "string" && s.departmentId.trim()
           ? s.departmentId.trim()

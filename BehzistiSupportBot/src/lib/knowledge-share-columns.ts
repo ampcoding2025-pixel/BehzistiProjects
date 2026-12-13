@@ -89,7 +89,9 @@ export function buildShareColumns(
   const users: string[] = [];
 
   for (const share of list) {
-    if (share.type === "department") {
+    if (share.type === "all") {
+      users.push(shareLabel(share) || "همه کاربران");
+    } else if (share.type === "department") {
       departments.push(shareLabel(share) || deptName.get(share.id) || share.id);
     } else if (share.type === "org_node") {
       orgLevels.push(shareLabel(share) || share.id);

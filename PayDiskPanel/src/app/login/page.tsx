@@ -4,6 +4,9 @@ import { FormEvent, Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
 
+/** Armaghan SPA front (see src/lib/armaghan.ts) — not the Diskette file host. */
+const DEFAULT_ARMAGHAN = "http://10.1.0.10";
+
 function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
@@ -11,7 +14,7 @@ function LoginForm() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [armaghanUrl, setArmaghanUrl] = useState<string | null>(null);
+  const [armaghanUrl, setArmaghanUrl] = useState(DEFAULT_ARMAGHAN);
 
   useEffect(() => {
     let cancelled = false;
@@ -20,13 +23,11 @@ function LoginForm() {
         const res = await fetch("/api/auth/login-options");
         const data = await res.json().catch(() => ({}));
         if (cancelled) return;
-        const url =
-          typeof data.armaghanLoginUrl === "string" && data.armaghanLoginUrl
-            ? data.armaghanLoginUrl
-            : null;
-        setArmaghanUrl(url);
+        if (typeof data.armaghanLoginUrl === "string" && data.armaghanLoginUrl) {
+          setArmaghanUrl(data.armaghanLoginUrl);
+        }
       } catch {
-        /* form + both buttons still work without options API */
+        /* keep default Armaghan URL */
       }
     })();
     return () => {
@@ -50,7 +51,9 @@ function LoginForm() {
         return;
       }
       const next =
-        data.pending || data.user?.accessStatus === "pending"
+        data.pending ||
+        data.registered ||
+        data.user?.accessStatus === "pending"
           ? "/pending-approval"
           : params.get("next") || data.redirectTo || "/";
       router.replace(next);
@@ -60,14 +63,6 @@ function LoginForm() {
     } finally {
       setBusy(false);
     }
-  }
-
-  function openArmaghan() {
-    setError(null);
-    const url =
-      armaghanUrl ||
-      "http://10.1.0.17/Diskette";
-    window.open(url, "_blank", "noopener,noreferrer");
   }
 
   return (
@@ -81,9 +76,6 @@ function LoginForm() {
             className="h-16 w-auto mx-auto mb-4"
           />
           <h1 className="text-2xl font-semibold">پنل دیسکت پرداخت</h1>
-          <p className="text-sm text-[var(--ink-soft)] leading-7 mt-2">
-            ورود با حساب دیسکت / HQ یا باز کردن سامانه ارمغان
-          </p>
         </div>
 
         <form className="space-y-4" onSubmit={onSubmit}>
@@ -95,7 +87,6 @@ function LoginForm() {
               onChange={(e) => setUsername(e.target.value)}
               autoComplete="username"
               required
-              placeholder="نام کاربری دیسکت / HQ"
             />
           </div>
           <div className="field">
@@ -125,19 +116,19 @@ function LoginForm() {
               {busy ? <LoadingSpinner size="sm" inline /> : null}
               ورود (ارمغان ندارید؟ )
             </button>
-            <button
-              type="button"
-              className="btn btn-ghost w-full min-h-[3rem] text-base border border-[var(--line)]"
-              onClick={openArmaghan}
+            <a
+              href={armaghanUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-ghost w-full min-h-[3rem] text-base border border-[var(--line)] inline-flex items-center justify-center"
             >
               ورود با ارمغان
-            </button>
+            </a>
           </div>
 
           <p className="text-[11px] text-[var(--ink-soft)] leading-6 text-center pt-1">
-            اگر حساب شما هنوز ثبت یا تأیید نشده باشد، بعد از ورود پیام «در انتظار
-            تأیید» را می‌بینید. پس از تأیید ادمین فقط امکانات اعطاشده در دسترس
-            است.
+            اگر قبلاً در پنل ثبت نشده باشید، با همین فرم وارد می‌شوید و حسابتان
+            ثبت می‌شود؛ سپس صفحه «در انتظار تأیید ادمین» را می‌بینید.
           </p>
         </form>
       </div>

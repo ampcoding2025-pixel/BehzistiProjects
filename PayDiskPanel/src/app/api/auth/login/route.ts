@@ -12,9 +12,8 @@ import {
 } from "@/lib/auth/session";
 import { clientInfoFromRequest } from "@/lib/auth/client-info";
 import {
-  findPanelUser,
+  findPanelUserLite,
   recordLoginEvent,
-  refreshPanelUsersCache,
   upsertPanelUser,
   verifyPanelLocalPassword,
 } from "@/lib/auth/panel-store";
@@ -57,16 +56,14 @@ export async function POST(req: Request) {
   const username = normalizeLoginId(body.username);
   const password = body.password.trim();
 
-  await withTimeout(refreshPanelUsersCache(), 2000);
-
-  // 1) Local / allowlisted password
   let user =
-    (await withTimeout(verifyPanelLocalPassword(username, password), 2000)) ||
+    (await withTimeout(verifyPanelLocalPassword(username, password), 2500)) ||
     findUser(username, password);
 
   let accessStatus: AccessStatus = "approved";
   let role: UserRole = user?.role || "operator";
   let displayName = user?.displayName || username;
+  let newlyRegistered = false;
 
   if (!user) {
     const entry = findAllowlistEntry(username);
@@ -83,102 +80,159 @@ export async function POST(req: Request) {
       );
     }
 
-    // 2) HQ DB auth (155/157) — even if not yet on allowlist
+    // HQ DB auth (155/157)
+    let db: Awaited<ReturnType<typeof authenticateDbUser>> = null;
     try {
-      const db = await withTimeout(
-        authenticateDbUser(username, password),
-        8000,
-      );
-      if (!db) {
-        audit({
-          username,
-          outcome: "bad_password",
-          client,
-          detail: { mode: "hq" },
-        });
-        return NextResponse.json(
-          { ok: false, message: BAD_CREDS_FA },
-          { status: 401 },
-        );
-      }
-
-      displayName = entry?.displayName || db.displayName || username;
-      const existing = await withTimeout(findPanelUser(username), 3000);
-
-      if (!existing) {
-        // First login → pending until admin approves
-        await withTimeout(
-          upsertPanelUser(
-            {
-              username: db.username,
-              password: "",
-              displayName,
-              role: "operator",
-              localBypass: false,
-              hqUserId: db.username,
-            },
-            {
-              actor: "self-login",
-              pendingIfNew: true,
-              canCreate: false,
-              canApprove: false,
-            },
-          ),
-          5000,
-        );
-        accessStatus = "pending";
-        role = "operator";
-      } else {
-        accessStatus = existing.accessStatus || "approved";
-        role = existing.role || entry?.role || db.role || "operator";
-        displayName = existing.displayName || displayName;
-        if (!existing.isEnabled || accessStatus === "rejected") {
-          audit({
-            username,
-            outcome: "rejected",
-            client,
-          });
-          return NextResponse.json(
-            {
-              ok: false,
-              message: "دسترسی شما رد یا غیرفعال شده است — با ادمین تماس بگیرید",
-            },
-            { status: 403 },
-          );
-        }
-      }
-
-      user = {
-        username: db.username,
-        password: "",
-        displayName,
-        role,
-      };
-    } catch {
+      db = (await withTimeout(authenticateDbUser(username, password), 10000)) || null;
+    } catch (err) {
       audit({
         username,
         outcome: "db_unreachable",
         client,
+        detail: {
+          mode: "hq",
+          err: err instanceof Error ? err.message : String(err),
+        },
+      });
+      return NextResponse.json(
+        {
+          ok: false,
+          message:
+            "اتصال به پایگاه کاربر HQ برقرار نشد — دوباره تلاش کنید یا از ورود با ارمغان استفاده کنید",
+        },
+        { status: 503 },
+      );
+    }
+
+    if (!db) {
+      audit({
+        username,
+        outcome: "bad_password",
+        client,
+        detail: { mode: "hq" },
       });
       return NextResponse.json(
         { ok: false, message: BAD_CREDS_FA },
         { status: 401 },
       );
     }
+
+    displayName = entry?.displayName || db.displayName || username;
+
+    // Register in panel if first time — always pending until admin approves.
+    let existing = await withTimeout(findPanelUserLite(username), 3000);
+    if (!existing) {
+      try {
+        await upsertPanelUser(
+          {
+            username: db.username,
+            password: "",
+            displayName,
+            role: "operator",
+            localBypass: false,
+            hqUserId: db.username,
+          },
+          {
+            actor: "self-login",
+            pendingIfNew: true,
+            accessStatus: "pending",
+            canCreate: false,
+            canApprove: false,
+          },
+        );
+        newlyRegistered = true;
+        accessStatus = "pending";
+        role = "operator";
+        existing = await withTimeout(findPanelUserLite(username), 3000);
+      } catch (err) {
+        audit({
+          username,
+          outcome: "db_unreachable",
+          client,
+          detail: {
+            mode: "register",
+            err: err instanceof Error ? err.message : String(err),
+          },
+        });
+        return NextResponse.json(
+          {
+            ok: false,
+            message:
+              "ثبت‌نام اولیه در پنل ناموفق بود — چند لحظه بعد دوباره تلاش کنید",
+          },
+          { status: 503 },
+        );
+      }
+    }
+
+    if (existing) {
+      accessStatus = existing.accessStatus || "approved";
+      role = existing.role || entry?.role || db.role || "operator";
+      displayName = existing.displayName || displayName;
+      if (!existing.isEnabled || accessStatus === "rejected") {
+        audit({ username, outcome: "rejected", client });
+        return NextResponse.json(
+          {
+            ok: false,
+            message: "دسترسی شما رد یا غیرفعال شده است — با ادمین تماس بگیرید",
+          },
+          { status: 403 },
+        );
+      }
+    } else {
+      accessStatus = "pending";
+      role = "operator";
+    }
+
+    user = {
+      username: db.username,
+      password: "",
+      displayName,
+      role,
+    };
   } else {
-    const panel = await withTimeout(findPanelUser(username), 2000);
-    accessStatus = panel?.accessStatus || "approved";
-    role = panel?.role || user.role;
-    displayName = panel?.displayName || user.displayName;
-    if (panel && (!panel.isEnabled || accessStatus === "rejected")) {
-      audit({ username, outcome: "rejected", client });
-      return NextResponse.json(
-        {
-          ok: false,
-          message: "دسترسی شما رد یا غیرفعال شده است — با ادمین تماس بگیرید",
-        },
-        { status: 403 },
-      );
+    const panel = await withTimeout(findPanelUserLite(username), 2500);
+    if (!panel) {
+      // Local/default user not yet in App DB → register as pending (except seeded admins stay approved via role admin).
+      const seedAdmin = user.role === "admin";
+      try {
+        await upsertPanelUser(
+          {
+            username: user.username,
+            password: user.password || password,
+            displayName: user.displayName || username,
+            role: user.role,
+            localBypass: true,
+            hqUserId: user.username,
+          },
+          {
+            actor: "self-login",
+            pendingIfNew: !seedAdmin,
+            accessStatus: seedAdmin ? "approved" : "pending",
+            canCreate: seedAdmin,
+            canApprove: seedAdmin,
+          },
+        );
+        newlyRegistered = !seedAdmin;
+        accessStatus = seedAdmin ? "approved" : "pending";
+      } catch {
+        accessStatus = seedAdmin ? "approved" : "pending";
+        newlyRegistered = !seedAdmin;
+      }
+    } else {
+      accessStatus = panel.accessStatus || "approved";
+      role = panel.role || user.role;
+      displayName = panel.displayName || user.displayName;
+      if (!panel.isEnabled || accessStatus === "rejected") {
+        audit({ username, outcome: "rejected", client });
+        return NextResponse.json(
+          {
+            ok: false,
+            message: "دسترسی شما رد یا غیرفعال شده است — با ادمین تماس بگیرید",
+          },
+          { status: 403 },
+        );
+      }
     }
   }
 
@@ -195,6 +249,7 @@ export async function POST(req: Request) {
     );
   }
 
+  const pending = accessStatus === "pending";
   const token = await encodeSession({
     username: user.username,
     displayName,
@@ -204,9 +259,9 @@ export async function POST(req: Request) {
 
   audit({
     username: user.username,
-    outcome: accessStatus === "pending" ? "pending" : "success",
+    outcome: pending ? "pending" : "success",
     client,
-    detail: { role, accessStatus },
+    detail: { role, accessStatus, newlyRegistered },
   });
 
   const res = NextResponse.json({
@@ -217,8 +272,12 @@ export async function POST(req: Request) {
       role,
       accessStatus,
     },
-    pending: accessStatus === "pending",
-    redirectTo: accessStatus === "pending" ? "/pending-approval" : "/",
+    pending,
+    registered: newlyRegistered,
+    redirectTo: pending ? "/pending-approval" : "/",
+    message: newlyRegistered
+      ? "حساب شما ثبت شد و در انتظار تأیید ادمین است"
+      : undefined,
   });
 
   const forwardedProto = req.headers.get("x-forwarded-proto");

@@ -86,6 +86,18 @@ export async function PUT(req: Request) {
       enforced: body.enforced !== false,
       users,
     });
+    // Granting feature ACL also clears the pending gate so user can leave wait page.
+    const { findPanelUser, setPanelUserAccessStatus, refreshPanelUsersCache } =
+      await import("@/lib/auth/panel-store");
+    for (const u of users) {
+      const row = await findPanelUser(u.username).catch(() => undefined);
+      if (row?.accessStatus === "pending") {
+        await setPanelUserAccessStatus(u.username, "approved", {
+          actor: user.username,
+        });
+      }
+    }
+    await refreshPanelUsersCache().catch(() => undefined);
     return NextResponse.json({
       ok: true,
       enforced: saved.enforced,

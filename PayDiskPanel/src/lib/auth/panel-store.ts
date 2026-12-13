@@ -556,6 +556,43 @@ export async function findPanelUser(
   return getCachedPanelUsers().find((u) => u.username.toLowerCase() === uid);
 }
 
+/**
+ * Fast path for /api/auth/me — one-row lookup, no full PanelUser table load.
+ * Also patches usersCache for this username when present.
+ */
+export async function findPanelUserLite(
+  username: string,
+): Promise<PanelUserRow | undefined> {
+  const uid = normalizeLoginId(username);
+  if (!appDbEnabled()) {
+    return findPanelUser(uid);
+  }
+  try {
+    const pool = await getAppPool();
+    const sql = await getAppSql();
+    const req = pool.request();
+    req.input("username", sql.NVarChar, uid);
+    const rs = await req.query(`
+      SELECT TOP 1 *
+      FROM dbo.PanelUser WITH (NOLOCK)
+      WHERE Username = @username
+    `);
+    const row = rs.recordset[0] as Record<string, unknown> | undefined;
+    if (!row) return undefined;
+    const mapped = mapUserRow(row);
+    if (usersCache) {
+      const i = usersCache.findIndex(
+        (u) => u.username.toLowerCase() === mapped.username.toLowerCase(),
+      );
+      if (i >= 0) usersCache[i] = mapped;
+      else usersCache.push(mapped);
+    }
+    return mapped;
+  } catch {
+    return findPanelUser(uid).catch(() => undefined);
+  }
+}
+
 export async function verifyPanelLocalPassword(
   username: string,
   password: string,

@@ -5,10 +5,7 @@ import {
   getEffectiveAccess,
 } from "@/lib/auth/access";
 import { getSessionUser } from "@/lib/auth/http";
-import {
-  findPanelUser,
-  refreshPanelUsersCache,
-} from "@/lib/auth/panel-store";
+import { findPanelUserLite } from "@/lib/auth/panel-store";
 import {
   encodeSession,
   SESSION_COOKIE,
@@ -27,10 +24,9 @@ export async function GET(req: Request) {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ ok: false, user: null }, { status: 401 });
 
-  // Never block nav on app-DB ODBC — refresh in background.
-  void refreshPanelUsersCache().catch(() => undefined);
+  // Single-row status check (not full PanelUser cache) — keeps shell fast after login.
+  const panel = await withTimeout(findPanelUserLite(user.username), 1200, null);
 
-  const panel = await withTimeout(findPanelUser(user.username), 2500, null);
   let accessStatus: AccessStatus = user.accessStatus || "approved";
   let role = user.role;
   let displayName = user.displayName;
@@ -59,22 +55,27 @@ export async function GET(req: Request) {
     }
   }
 
-  // Cap access lookup so a wedged SQL lock cannot freeze every page shell.
-  const access = await withTimeout(
-    getEffectiveAccess(user.username, role),
-    2500,
-    {
-      username: user.username,
-      role,
-      // Fail-open like pre-ACL: unrestricted lists so UI is not stuck blank.
-      allowedSupplyIds: null,
-      allowedMostamariIds: null,
-      canCreate: role === "admin" || role === "operator",
-      canApprove: role === "admin" || role === "operator",
-    },
-  );
-
   const pending = accessStatus === "pending";
+
+  // Pending users: skip ACL lookup entirely.
+  const access = pending
+    ? null
+    : await withTimeout(
+        getEffectiveAccess(user.username, role),
+        1500,
+        {
+          username: user.username,
+          role,
+          allowedSupplyIds: null,
+          allowedMostamariIds: null,
+          canCreate:
+            panel?.canCreate ??
+            (role === "admin" || role === "operator"),
+          canApprove:
+            panel?.canApprove ??
+            (role === "admin" || role === "operator"),
+        },
+      );
 
   const res = NextResponse.json({
     ok: true,
@@ -96,18 +97,17 @@ export async function GET(req: Request) {
           canSeeTransactions: false,
         }
       : {
-          role: access.role,
-          allowedSupplyIds: access.allowedSupplyIds,
-          allowedMostamariIds: access.allowedMostamariIds,
-          canCreate: access.canCreate,
-          canApprove: access.canApprove,
+          role: access!.role,
+          allowedSupplyIds: access!.allowedSupplyIds,
+          allowedMostamariIds: access!.allowedMostamariIds,
+          canCreate: access!.canCreate,
+          canApprove: access!.canApprove,
           canSeeSettings: canSeeSettings(role),
-          canSeeTransactions: canSeeTransactions(access),
+          canSeeTransactions: canSeeTransactions(access!),
         },
     workerMode: isLiveMode() ? "LIVE" : "dry-run",
   });
 
-  // Keep session cookie in sync after admin approve/reject (no re-login needed).
   const sessionStale =
     user.accessStatus !== accessStatus ||
     user.role !== role ||

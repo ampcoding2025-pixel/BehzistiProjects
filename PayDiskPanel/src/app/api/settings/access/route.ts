@@ -81,10 +81,26 @@ export async function PUT(req: Request) {
       canApprove: !!u.canApprove,
     }));
 
-  const saved = await writeAccessFile({
-    enforced: body.enforced !== false,
-    users,
-  });
-
-  return NextResponse.json({ ok: true, enforced: saved.enforced, users: saved.users });
+  try {
+    const saved = await writeAccessFile({
+      enforced: body.enforced !== false,
+      users,
+    });
+    return NextResponse.json({
+      ok: true,
+      enforced: saved.enforced,
+      users: saved.users,
+    });
+  } catch (err) {
+    return NextResponse.json(
+      {
+        ok: false,
+        message:
+          err instanceof Error
+            ? err.message
+            : "ذخیره دسترسی در دیتابیس پنل ناموفق بود",
+      },
+      { status: 500 },
+    );
+  }
 }

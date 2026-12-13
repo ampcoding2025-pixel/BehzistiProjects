@@ -243,9 +243,15 @@ export function AccessSettingsPanel() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username: selectedUser.username, isAdmin }),
       });
-      const data = await res.json();
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        message?: string;
+      };
       if (!res.ok || !data.ok) {
-        setError(data.message || "تغییر ادمین ناموفق");
+        setError(
+          data.message ||
+            `تغییر ادمین ناموفق (HTTP ${res.status})`,
+        );
         return;
       }
       setSelectedUser({ ...selectedUser, isAdmin, role: isAdmin ? "Admin" : "User" });
@@ -253,8 +259,12 @@ export function AccessSettingsPanel() {
         data.message ||
           (isAdmin ? "کاربر ادمین شد" : "دسترسی ادمین برداشته شد"),
       );
-    } catch {
-      setError("خطای شبکه در تغییر ادمین");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? `خطا در تغییر ادمین: ${err.message}`
+          : "خطای شبکه در تغییر ادمین",
+      );
     } finally {
       setAdminBusy(false);
     }
@@ -339,9 +349,13 @@ export function AccessSettingsPanel() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enforced: true, users: rows }),
       });
-      const data = await res.json();
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        message?: string;
+        users?: AccessRow[];
+      };
       if (!res.ok || !data.ok) {
-        setError(data.message || "ذخیره ناموفق");
+        setError(data.message || `ذخیره ناموفق (HTTP ${res.status})`);
         return;
       }
       setEnforced(true);
@@ -352,8 +366,12 @@ export function AccessSettingsPanel() {
           typeRefs: Array.isArray(u.typeRefs) ? u.typeRefs : [],
         })),
       );
-    } catch {
-      setError("خطای شبکه در ذخیره");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? `خطا در ذخیره: ${err.message}`
+          : "خطای شبکه در ذخیره",
+      );
     } finally {
       setSaving(false);
     }

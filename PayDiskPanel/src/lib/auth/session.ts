@@ -2,10 +2,15 @@ import type { UserRole } from "@/lib/types";
 
 export const SESSION_COOKIE = "paydisk_session";
 
+/** Panel access lifecycle after login. */
+export type AccessStatus = "pending" | "approved" | "rejected";
+
 export interface SessionUser {
   username: string;
   displayName: string;
   role: UserRole;
+  /** Default approved for legacy sessions missing the field. */
+  accessStatus?: AccessStatus;
 }
 
 interface SessionPayload extends SessionUser {
@@ -72,10 +77,15 @@ export async function decodeSession(token: string | undefined | null): Promise<S
     const json = new TextDecoder().decode(fromBase64Url(body));
     const payload = JSON.parse(json) as SessionPayload;
     if (!payload.exp || Date.now() > payload.exp) return null;
+    const status = payload.accessStatus;
     return {
       username: payload.username,
       displayName: payload.displayName,
       role: payload.role,
+      accessStatus:
+        status === "pending" || status === "rejected" || status === "approved"
+          ? status
+          : "approved",
     };
   } catch {
     return null;

@@ -25,10 +25,13 @@ import type { UserRole } from "@/lib/types";
 import type { AccessTypeRef } from "@/lib/auth/disk-types";
 import type { ClientInfo } from "@/lib/auth/client-info";
 
+export type AccessStatus = "pending" | "approved" | "rejected";
+
 export type PanelUserRow = AllowlistUser & {
   isEnabled: boolean;
   canCreate: boolean;
   canApprove: boolean;
+  accessStatus: AccessStatus;
   source: "app-db" | "env" | "default";
 };
 
@@ -140,6 +143,37 @@ export async function ensurePanelAuthSchema() {
   await ensureAppSchema();
   const pool = await getAppPool();
   await pool.request().query(SCHEMA_V2);
+  // v3: access approval gate (pending until admin approves)
+  await pool.request().query(`
+IF COL_LENGTH(N'dbo.PanelUser', N'AccessStatus') IS NULL
+BEGIN
+  ALTER TABLE dbo.PanelUser ADD AccessStatus nvarchar(20) NULL;
+END
+UPDATE dbo.PanelUser
+SET AccessStatus = N'approved'
+WHERE AccessStatus IS NULL OR LTRIM(RTRIM(AccessStatus)) = N'';
+IF COL_LENGTH(N'dbo.PanelUser', N'AccessStatus') IS NOT NULL
+BEGIN
+  ALTER TABLE dbo.PanelUser ALTER COLUMN AccessStatus nvarchar(20) NOT NULL;
+END
+IF NOT EXISTS (
+  SELECT 1 FROM sys.default_constraints dc
+  INNER JOIN sys.columns c ON c.default_object_id = dc.object_id
+  WHERE dc.parent_object_id = OBJECT_ID(N'dbo.PanelUser')
+    AND c.name = N'AccessStatus'
+)
+BEGIN
+  ALTER TABLE dbo.PanelUser
+    ADD CONSTRAINT DF_PanelUser_AccessStatus DEFAULT (N'approved') FOR AccessStatus;
+END
+MERGE dbo.AppSchemaVersion AS t
+USING (SELECT 1 AS Id, 3 AS Version, N'v3: PanelUser.AccessStatus pending/approved' AS Note) AS s
+  ON t.Id = s.Id
+WHEN MATCHED AND t.Version < 3 THEN
+  UPDATE SET Version = s.Version, AppliedAt = SYSUTCDATETIME(), Note = s.Note
+WHEN NOT MATCHED THEN
+  INSERT (Id, Version, Note) VALUES (s.Id, s.Version, s.Note);
+`);
   if (!seeded) {
     seeded = true;
     await seedPanelDataIfEmpty().catch(() => undefined);
@@ -156,6 +190,11 @@ function mapUserRow(r: Record<string, unknown>): PanelUserRow {
       password = "";
     }
   }
+  const rawStatus = String(r.AccessStatus || "approved").toLowerCase();
+  const accessStatus: AccessStatus =
+    rawStatus === "pending" || rawStatus === "rejected"
+      ? rawStatus
+      : "approved";
   return {
     username: String(r.Username),
     password,
@@ -166,6 +205,7 @@ function mapUserRow(r: Record<string, unknown>): PanelUserRow {
     isEnabled: !(Number(r.IsEnabled) === 0 || r.IsEnabled === false),
     canCreate: !(Number(r.CanCreate) === 0 || r.CanCreate === false),
     canApprove: !(Number(r.CanApprove) === 0 || r.CanApprove === false),
+    accessStatus,
     source: "app-db",
   };
 }
@@ -305,6 +345,10 @@ export async function upsertPanelUser(
     isEnabled?: boolean;
     canCreate?: boolean;
     canApprove?: boolean;
+    /** When set, writes AccessStatus (insert always uses this or approved). */
+    accessStatus?: AccessStatus;
+    /** If true on insert only: new users start as pending. */
+    pendingIfNew?: boolean;
   },
 ) {
   await ensurePanelAuthSchema();
@@ -312,6 +356,9 @@ export async function upsertPanelUser(
   const sql = await getAppSql();
   const username = normalizeLoginId(user.username);
   const hasLocalPwd = !!(user.password && user.password.length > 0);
+  const insertStatus: AccessStatus =
+    opts?.accessStatus ||
+    (opts?.pendingIfNew ? "pending" : "approved");
   const req = pool.request();
   req.input("username", sql.NVarChar, username);
   req.input("displayName", sql.NVarChar, user.displayName || username);
@@ -344,6 +391,12 @@ export async function upsertPanelUser(
     sql.Int,
     opts?.canApprove === false ? 0 : user.role === "finance_viewer" ? 0 : 1,
   );
+  req.input("accessStatus", sql.NVarChar, insertStatus);
+  req.input(
+    "setStatus",
+    sql.Int,
+    opts?.accessStatus != null ? 1 : 0,
+  );
   await req.query(`
     MERGE dbo.PanelUser AS t
     USING (SELECT @username AS Username) AS s
@@ -359,13 +412,14 @@ export async function upsertPanelUser(
       IsEnabled = @isEnabled,
       CanCreate = @canCreate,
       CanApprove = @canApprove,
+      AccessStatus = CASE WHEN @setStatus = 1 THEN @accessStatus ELSE t.AccessStatus END,
       UpdatedAt = SYSUTCDATETIME()
     WHEN NOT MATCHED THEN INSERT (
       Username, DisplayName, Role, AuthMode, PasswordHash, PasswordEnc,
-      HqUserId, LocalBypass, IsEnabled, CanCreate, CanApprove
+      HqUserId, LocalBypass, IsEnabled, CanCreate, CanApprove, AccessStatus
     ) VALUES (
       @username, @displayName, @role, @authMode, @passwordHash, @passwordEnc,
-      @hqUserId, @localBypass, @isEnabled, @canCreate, @canApprove
+      @hqUserId, @localBypass, @isEnabled, @canCreate, @canApprove, @accessStatus
     );
   `);
   usersCache = null;
@@ -377,6 +431,42 @@ export async function upsertPanelUser(
   });
 }
 
+export async function setPanelUserAccessStatus(
+  username: string,
+  accessStatus: AccessStatus,
+  opts?: { actor?: string; role?: UserRole },
+) {
+  await ensurePanelAuthSchema();
+  const pool = await getAppPool();
+  const sql = await getAppSql();
+  const uid = normalizeLoginId(username);
+  const req = pool.request();
+  req.input("username", sql.NVarChar, uid);
+  req.input("status", sql.NVarChar, accessStatus);
+  req.input("role", sql.NVarChar, opts?.role || null);
+  await req.query(`
+    UPDATE dbo.PanelUser
+    SET AccessStatus = @status,
+        Role = COALESCE(@role, Role),
+        IsEnabled = CASE WHEN @status = N'rejected' THEN 0 ELSE 1 END,
+        UpdatedAt = SYSUTCDATETIME()
+    WHERE Username = @username
+  `);
+  usersCache = null;
+  void writeAppAudit({
+    actor: opts?.actor,
+    action: "panel-user-access-status",
+    entity: "PanelUser",
+    entityId: uid,
+    detail: { accessStatus, role: opts?.role },
+  });
+}
+
+export async function listPendingPanelUsers(): Promise<PanelUserRow[]> {
+  const all = await loadPanelUsersFromDb();
+  return all.filter((u) => u.accessStatus === "pending");
+}
+
 export async function loadPanelUsersFromDb(): Promise<PanelUserRow[]> {
   if (!appDbEnabled()) {
     return DEFAULT_USERS.map((u) => ({
@@ -384,6 +474,7 @@ export async function loadPanelUsersFromDb(): Promise<PanelUserRow[]> {
       isEnabled: true,
       canCreate: u.role !== "finance_viewer",
       canApprove: u.role !== "finance_viewer",
+      accessStatus: "approved" as const,
       source: "default" as const,
     }));
   }
@@ -401,6 +492,7 @@ export async function loadPanelUsersFromDb(): Promise<PanelUserRow[]> {
         isEnabled: true,
         canCreate: true,
         canApprove: true,
+        accessStatus: "approved" as const,
         source: "default" as const,
       }));
     }
@@ -412,6 +504,7 @@ export async function loadPanelUsersFromDb(): Promise<PanelUserRow[]> {
       isEnabled: true,
       canCreate: true,
       canApprove: true,
+      accessStatus: "approved" as const,
       source: "default" as const,
     }));
   }
@@ -430,6 +523,7 @@ export function getCachedPanelUsers(): PanelUserRow[] {
           isEnabled: true,
           canCreate: true,
           canApprove: true,
+          accessStatus: "approved" as const,
           source: "env" as const,
         }));
       }
@@ -442,6 +536,7 @@ export function getCachedPanelUsers(): PanelUserRow[] {
     isEnabled: true,
     canCreate: true,
     canApprove: true,
+    accessStatus: "approved" as const,
     source: "default" as const,
   }));
 }

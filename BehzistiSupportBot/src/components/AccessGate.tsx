@@ -19,6 +19,7 @@ const AUTH_FLOW_PATHS = new Set([
   "/LoginSSO",
   "/VerifySSO",
   "/MockSSO",
+  "/dolatman-resume",
 ]);
 
 /**

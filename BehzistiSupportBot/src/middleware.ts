@@ -7,6 +7,7 @@ const PUBLIC_PATHS = new Set([
   "/LoginSSO",
   "/VerifySSO",
   "/MockSSO",
+  "/dolatman-resume",
 ]);
 
 /** Authenticated but pre-approval pages (cookie still required). */

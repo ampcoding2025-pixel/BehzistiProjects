@@ -12,11 +12,11 @@ const FAQS: Array<{ q: string; a: string }> = [
   },
   {
     q: "چگونه وارد شوم؟",
-    a: "با «ورود سازمانی (SSO)» وارد شوید. اگر SSO ندارید، «SSO ندارید؟» را بزنید و از فرم ورود یا ثبت‌نام استفاده کنید.",
+    a: "با «ورود از طریق درگاه دولت من» یا «ورود سازمانی (SSO)» وارد شوید. اگر SSO ندارید، «SSO ندارید؟» را بزنید و از فرم ورود یا ثبت‌نام استفاده کنید.",
   },
   {
     q: "تفاوت ورود سازمانی و ورود چیست؟",
-    a: "ورود سازمانی از طریق سامانه احراز هویت سازمان انجام می‌شود. ورود/ثبت‌نام برای کاربران پایگاه دادهٔ همین سامانه است.",
+    a: "ورود سازمانی و دولت من از طریق درگاه احراز هویت بهزیستی (و در صورت انتخاب، دولت من) انجام می‌شود. ورود/ثبت‌نام برای کاربران پایگاه دادهٔ همین سامانه است.",
   },
   {
     q: "دستیار از کجا می‌فهمد درباره سازمان چه بگوید؟",
@@ -60,9 +60,14 @@ export function LoginClient({ idpLogoutUrl }: Props) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
-  const [busy, setBusy] = useState<"local" | "sso" | "register" | null>(null);
+  const [busy, setBusy] = useState<
+    "local" | "sso" | "dolatman" | "register" | null
+  >(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  const [dolatmanResume, setDolatmanResume] = useState(false);
+
+  const DOLATMAN_PHASE_KEY = "behzisti_dolatman_phase";
 
   useEffect(() => {
     if (!ssoLogout) return;
@@ -70,6 +75,7 @@ export function LoginClient({ idpLogoutUrl }: Props) {
     // Next SSO click must force IdP login form (session was cleared).
     try {
       sessionStorage.setItem("behzisti_sso_force_login", "1");
+      sessionStorage.removeItem(DOLATMAN_PHASE_KEY);
     } catch {
       /* ignore */
     }
@@ -106,14 +112,64 @@ export function LoginClient({ idpLogoutUrl }: Props) {
     el.scrollIntoView({ behavior: "smooth", block: "start" });
   }, []);
 
-  function goSso() {
-    setFormError(null);
-    setBusy("sso");
-    // Only force prompt=login after logout; otherwise reuse IdP session (much faster).
-    let forceLogin = false;
+  // After DolatMan, IdP often lands on dargah instead of VerifySSO.
+  // When the user returns here, complete OAuth with the existing IdP session.
+  useEffect(() => {
+    if (typeof window === "undefined" || ssoLogout) return;
+    let phase: string | null = null;
     try {
-      forceLogin = sessionStorage.getItem("behzisti_sso_force_login") === "1";
-      sessionStorage.removeItem("behzisti_sso_force_login");
+      phase = sessionStorage.getItem(DOLATMAN_PHASE_KEY);
+    } catch {
+      return;
+    }
+    if (phase !== "awaiting_idp") return;
+    setDolatmanResume(true);
+    const forceResume = params.get("dolatman_resume") === "1";
+    if (!forceResume) return;
+    try {
+      sessionStorage.removeItem(DOLATMAN_PHASE_KEY);
+    } catch {
+      /* ignore */
+    }
+    setBusy("dolatman");
+    window.location.href = "/LoginSSO";
+  }, [ssoLogout, params]);
+
+  function completeDolatmanIntoApp() {
+    setFormError(null);
+    setBusy("dolatman");
+    try {
+      sessionStorage.removeItem(DOLATMAN_PHASE_KEY);
+      sessionStorage.removeItem("behzisti_sso_prefer_dolatman");
+    } catch {
+      /* ignore */
+    }
+    // No prompt=login: reuse IdP session established by DolatMan → VerifySSO → app.
+    window.location.href = "/LoginSSO";
+  }
+
+  function goSso(opts?: { forceLogin?: boolean; via?: "org" | "dolatman" }) {
+    setFormError(null);
+    setBusy(opts?.via === "dolatman" ? "dolatman" : "sso");
+    // Only force prompt=login after logout (or DolatMan entry); otherwise reuse IdP session.
+    let forceLogin = Boolean(opts?.forceLogin);
+    try {
+      if (sessionStorage.getItem("behzisti_sso_force_login") === "1") {
+        forceLogin = true;
+        sessionStorage.removeItem("behzisti_sso_force_login");
+      }
+      if (opts?.via === "dolatman") {
+        const phase = sessionStorage.getItem(DOLATMAN_PHASE_KEY);
+        // Second click after DolatMan: finish OAuth into our app (same as normal SSO).
+        if (phase === "awaiting_idp" || dolatmanResume) {
+          completeDolatmanIntoApp();
+          return;
+        }
+        // First click: open IdP sign-in so «ورود از طریق درگاه دولت من» is available.
+        sessionStorage.setItem(DOLATMAN_PHASE_KEY, "awaiting_idp");
+        sessionStorage.setItem("behzisti_sso_prefer_dolatman", "1");
+        forceLogin = true;
+      }
     } catch {
       /* ignore */
     }
@@ -188,32 +244,70 @@ export function LoginClient({ idpLogoutUrl }: Props) {
 
             <div id="login" className="mg-login__form-stack">
               <div
-                className="mg-login__auth-actions"
+                className="mg-login__auth-actions mg-login__auth-actions--stack"
                 role="group"
                 aria-label="روش ورود"
               >
-                <button
-                  type="button"
-                  className="mg-login__cta mg-login__cta--sso"
-                  disabled={busy !== null}
-                  onClick={goSso}
-                >
-                  {busy === "sso" ? "در حال انتقال…" : "ورود سازمانی (SSO)"}
-                </button>
-                <button
-                  type="button"
-                  className={`mg-login__cta mg-login__cta--local${
-                    showLocalPanel ? " is-active" : ""
-                  }`}
-                  disabled={busy !== null}
-                  aria-expanded={showLocalPanel}
-                  onClick={() => {
-                    setFormError(null);
-                    setShowLocalPanel((v) => !v);
-                  }}
-                >
-                  SSO ندارید؟
-                </button>
+                {dolatmanResume ? (
+                  <button
+                    type="button"
+                    className="mg-login__cta mg-login__cta--dolatman mg-login__cta--full"
+                    disabled={busy !== null}
+                    onClick={completeDolatmanIntoApp}
+                  >
+                    {busy === "dolatman"
+                      ? "در حال ورود به دستیار…"
+                      : "تکمیل ورود به دستیار (پس از دولت من)"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="mg-login__cta mg-login__cta--dolatman mg-login__cta--full"
+                    disabled={busy !== null}
+                    onClick={() => goSso({ via: "dolatman", forceLogin: true })}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src="https://my.behzisti.gov.ir/dargah/assets/dolatMan-UC3BYVMv.png"
+                      alt=""
+                      className="mg-login__dolatman-icon"
+                      width={20}
+                      height={20}
+                    />
+                    {busy === "dolatman"
+                      ? "در حال انتقال به دولت من…"
+                      : "ورود از طریق درگاه دولت من"}
+                  </button>
+                )}
+                <div className="mg-login__auth-actions mg-login__auth-actions--row">
+                  <button
+                    type="button"
+                    className="mg-login__cta mg-login__cta--sso"
+                    disabled={busy !== null}
+                    onClick={() => goSso({ via: "org" })}
+                  >
+                    {busy === "sso" ? "در حال انتقال…" : "ورود سازمانی (SSO)"}
+                  </button>
+                  <button
+                    type="button"
+                    className={`mg-login__cta mg-login__cta--local${
+                      showLocalPanel ? " is-active" : ""
+                    }`}
+                    disabled={busy !== null}
+                    aria-expanded={showLocalPanel}
+                    onClick={() => {
+                      setFormError(null);
+                      setShowLocalPanel((v) => !v);
+                    }}
+                  >
+                    SSO ندارید؟
+                  </button>
+                </div>
+                <p className="mg-login__auth-note">
+                  {dolatmanResume
+                    ? "ورود دولت من انجام شده. «تکمیل ورود» را بزنید تا مثل ورود سازمانی وارد دستیار شوید."
+                    : "پس از ورود با دولت من، اگر به صفحهٔ سامانه‌های درگاه رفتید، به همین صفحه برگردید و دوباره دکمه را بزنید تا وارد دستیار شوید."}
+                </p>
               </div>
 
               {showLocalPanel ? (

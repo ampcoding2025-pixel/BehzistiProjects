@@ -86,6 +86,7 @@ Do **not** register `http://10.0.28.31:3030/VerifySSO` as the primary redirect_u
   - IdP logout runs in a hidden iframe on `/login?sso_logout=1` (IdP does not honor `returnUrl`)
   - Pass `?federated=0` to skip the IdP iframe hint
   - Login CTA uses `/LoginSSO?prompt=login` to force the IdP sign-in UI
+  - **دولت من:** first click opens IdP with `prompt=login` so the DolatMan button is available. After DolatMan the IdP often returns to `dargah/systems` instead of `VerifySSO`. Second click (or `/dolatman-resume` / `/LoginSSO` without prompt) reuses the IdP session and completes login into the app via VerifySSO → `SSO_POST_LOGIN_PATH` (same as normal SSO).
 
 ## Mock mode (until ClientId/Secret arrive)
 

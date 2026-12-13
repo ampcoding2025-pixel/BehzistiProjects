@@ -44,7 +44,7 @@ SSO_BASE_URL=https://my.behzisti.gov.ir/sso-api
 SSO_CLIENT_ID=3035031206
 SSO_CLIENT_SECRET=***
 SSO_REDIRECT_URI=https://chat.behzisti.ir/VerifySSO
-SSO_POST_LOGIN_PATH=/overview
+SSO_POST_LOGIN_PATH=/knowledge
 SSO_SESSION_SECRET=long-random-string
 SSO_SCOPE=openid profile
 SSO_MOCK=false
@@ -85,8 +85,8 @@ Do **not** register `http://10.0.28.31:3030/VerifySSO` as the primary redirect_u
 - `GET|POST /api/auth/logout` — clears app session, redirects browser to **`/login`**
   - IdP logout runs in a hidden iframe on `/login?sso_logout=1` (IdP does not honor `returnUrl`)
   - Pass `?federated=0` to skip the IdP iframe hint
-  - Login CTA uses `/LoginSSO?prompt=login` to force the IdP sign-in UI
-  - **دولت من:** first click opens IdP with `prompt=login` so the DolatMan button is available. After DolatMan the IdP often returns to `dargah/systems` instead of `VerifySSO`. Second click (or `/dolatman-resume` / `/LoginSSO` without prompt) reuses the IdP session and completes login into the app via VerifySSO → `SSO_POST_LOGIN_PATH` (same as normal SSO).
+  - Login CTA opens `/LoginSSO` in a **popup** (and `?prompt=login` only after logout) so this tab can finish login into the app
+  - On the IdP page (`/dargah/user/sign-in`) users may pick national-ID login or «ورود از طریق درگاه دولت من». Normal SSO returns to `VerifySSO` → app. If دولت من abandons OAuth and lands on `dargah/systems`, the login tab detects return/focus/popup-close (or «ورود به سامانه») and calls `/LoginSSO` without prompt to reuse the IdP session → `VerifySSO` → app (same end state as local password login). Escape hatch: `/dolatman-resume` → `/LoginSSO`.
 
 ## Mock mode (until ClientId/Secret arrive)
 

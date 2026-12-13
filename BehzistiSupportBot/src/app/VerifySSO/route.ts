@@ -117,7 +117,7 @@ export async function GET(req: Request) {
       },
     }).catch(() => undefined);
 
-    let destPath = cfg.postLoginPath?.startsWith("/") ? cfg.postLoginPath : "/overview";
+    let destPath = cfg.postLoginPath?.startsWith("/") ? cfg.postLoginPath : "/knowledge";
     if (directory.approvalStatus === "pending_onboarding") {
       destPath = "/onboarding";
     } else if (directory.approvalStatus === "pending_approval") {

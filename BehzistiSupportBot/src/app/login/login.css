@@ -565,40 +565,25 @@
   gap: 0.625rem;
 }
 
-.mg-login__auth-actions--stack {
-  grid-template-columns: 1fr;
-}
-
-.mg-login__auth-actions--row {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 0.625rem;
-}
-
 @media (min-width: 480px) {
-  .mg-login__auth-actions--row {
+  .mg-login__auth-actions {
     grid-template-columns: 1fr 1fr;
   }
 }
 
-.mg-login__cta--dolatman {
-  gap: 0.5rem;
-  background: #fff;
-  color: #0d0d0d;
-  border: 1px solid #d0d0cc;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
+.mg-login__sso-wait {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.85rem 0.9rem;
+  border: 1px solid rgb(0 0 0 / 10%);
+  background: rgb(255 255 255 / 72%);
 }
 
-.mg-login__cta--dolatman:hover {
-  background: #f7f7f2;
-  border-color: #bdbdb6;
-}
-
-.mg-login__dolatman-icon {
-  width: 20px;
-  height: 20px;
-  object-fit: contain;
-  flex-shrink: 0;
+.mg-login__sso-wait-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--color-gray-950);
 }
 
 .mg-login__cta {

@@ -1,8 +1,8 @@
 import { redirect } from "next/navigation";
 
 /**
- * After «دولت من», the IdP often lands on dargah instead of VerifySSO.
- * Opening this URL (or /LoginSSO) reuses the IdP session and completes app login.
+ * Escape hatch after IdP «دولت من»: if the browser landed on dargah instead of
+ * VerifySSO, opening this URL reuses the IdP session and finishes app login.
  */
 export default function DolatManResumePage() {
   redirect("/LoginSSO");

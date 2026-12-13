@@ -4,6 +4,7 @@ import { withCors as applyCors, corsPreflight } from "@/lib/http/cors";
 import { writeAudit } from "@/lib/audit/log";
 import { invalidateKnowledgeCache } from "@/lib/knowledge";
 import {
+  buildOwnerRoleIndex,
   canTransition,
   createUpload,
   listUploads,
@@ -85,8 +86,8 @@ export async function GET(req: Request) {
       ])
     : true;
 
-  // Admins, bypass, or ACL-off users see the full catalog (same as chat RAG).
-  if (op.bypassed || op.agent?.role === "admin" || !aclOn) {
+  // فقط مدیر (و bypass) همه فایل‌ها را می‌بیند؛ بقیه بر اساس سلسله‌مراتب نقش.
+  if (op.bypassed || op.agent?.role === "admin") {
     const items = withShareColumns(await listUploads(), enrichCtx);
     return withCors(
       NextResponse.json({
@@ -97,6 +98,10 @@ export async function GET(req: Request) {
       }),
     );
   }
+
+  // Category ACL flag kept for auditing; upload visibility uses role hierarchy.
+  void aclOn;
+
   const teamIds = routing.teams
     .filter(
       (t) =>
@@ -111,6 +116,10 @@ export async function GET(req: Request) {
       .filter((t) => teamIds.includes(t.id))
       .flatMap((t) => [t.departmentId, ...(t.linkedDepartmentIds || [])]),
   ].filter(Boolean) as string[];
+  const ownerRoleByKey = await buildOwnerRoleIndex({
+    agents: routing.agents,
+    directory,
+  });
   const items = withShareColumns(
     await listUploadsVisibleTo({
       userKey: key,
@@ -119,6 +128,7 @@ export async function GET(req: Request) {
       departmentIds,
       teamIds,
       departments: routing.departments,
+      ownerRoleByKey,
     }),
     enrichCtx,
   );
@@ -193,11 +203,15 @@ async function createFromMultipart(
     );
   }
   const buf = Buffer.from(await file.arrayBuffer());
-  const extracted = await extractKnowledgeFile({
-    buffer: buf,
-    originalName: file.name || "upload.bin",
-    mimeType: file.type || undefined,
-  });
+  // Defer heavy OCR to background worker so upload returns quickly.
+  const extracted = await extractKnowledgeFile(
+    {
+      buffer: buf,
+      originalName: file.name || "upload.bin",
+      mimeType: file.type || undefined,
+    },
+    { deferOcr: true },
+  );
 
   const title =
     String(form.get("title") || "").trim() ||
@@ -207,7 +221,14 @@ async function createFromMultipart(
   const source = (String(form.get("source") || "circular") ||
     "circular") as KnowledgeSource;
 
-  // Allow needs_ocr drafts with empty text for later manual fill
+  const needsBackgroundOcr = extracted.status === "needs_ocr";
+  const pagesHint = Number(
+    (extracted.pageHints || [])
+      .find((h) => h.startsWith("total_pages:"))
+      ?.split(":")[1] || 0,
+  );
+
+  // Allow needs_ocr drafts with empty text for later OCR / manual fill
   const text =
     extracted.text ||
     (extracted.status === "needs_ocr" ? "" : String(form.get("text") || ""));
@@ -234,6 +255,14 @@ async function createFromMultipart(
       mimeType: extracted.mimeType,
       nativeText: extracted.nativeText,
       brokenPersianNative: extracted.brokenPersianNative,
+      ocrJobStatus: needsBackgroundOcr
+        ? "queued"
+        : extracted.status === "ok" || extracted.status === "ocr_ok"
+          ? "done"
+          : "idle",
+      ocrPagesTotal: pagesHint || undefined,
+      ocrMismatchPercent:
+        extracted.status === "ok" ? 0 : undefined,
     });
 
     invalidateKnowledgeCache();
@@ -248,6 +277,7 @@ async function createFromMultipart(
         extractionStatus: extracted.status,
         warning: extracted.warning ?? null,
         originalFileName: extracted.originalName,
+        ocrQueued: needsBackgroundOcr,
       },
     }).catch(() => undefined);
 
@@ -260,6 +290,16 @@ async function createFromMultipart(
       );
     }
 
+    if (needsBackgroundOcr && item.storedFileName) {
+      const { after } = await import("next/server");
+      const uploadId = item.id;
+      after(() => {
+        void import("@/lib/ingest/ocr-job").then((m) =>
+          m.runUploadOcrJob(uploadId),
+        );
+      });
+    }
+
     return withCors(
       NextResponse.json({
         ok: true,
@@ -267,6 +307,7 @@ async function createFromMultipart(
         extraction: {
           status: extracted.status,
           warning: extracted.warning,
+          ocrJobStatus: item.ocrJobStatus,
         },
       }),
     );
@@ -366,6 +407,39 @@ export async function POST(req: Request) {
     }
   }
 
+  if (action === "requeue_ocr") {
+    const id = typeof body.id === "string" ? body.id : "";
+    if (!id) {
+      return withCors(
+        NextResponse.json({ error: "id required" }, { status: 400 }),
+      );
+    }
+    const current = (await listUploads()).find((x) => x.id === id);
+    if (!current) {
+      return withCors(
+        NextResponse.json({ error: "UPLOAD_NOT_FOUND" }, { status: 404 }),
+      );
+    }
+    if (!current.storedFileName) {
+      return withCors(
+        NextResponse.json({ error: "NO_STORED_FILE" }, { status: 400 }),
+      );
+    }
+    const { patchUploadOcrFields } = await import("@/lib/knowledge-uploads");
+    const item = await patchUploadOcrFields(id, {
+      extractionStatus: "needs_ocr",
+      ocrJobStatus: "queued",
+      nativeText: current.nativeText || current.text || undefined,
+      brokenPersianNative: true,
+      text: "",
+    });
+    const { after } = await import("next/server");
+    after(() => {
+      void import("@/lib/ingest/ocr-job").then((m) => m.runUploadOcrJob(id));
+    });
+    return withCors(NextResponse.json({ ok: true, item }));
+  }
+
   if (action === "transition") {
     const id = typeof body.id === "string" ? body.id : "";
     const status = body.status as KnowledgeLifecycleStatus;
@@ -377,9 +451,36 @@ export async function POST(req: Request) {
         ),
       );
     }
+
+    const items = await listUploads();
+    const current = items.find((x) => x.id === id);
+    if (!current) {
+      return withCors(
+        NextResponse.json({ error: "UPLOAD_NOT_FOUND" }, { status: 404 }),
+      );
+    }
+
+    const user = auth.session?.user;
+    const ownerKey = (current.ownerId || "").trim().toLowerCase();
+    const viewerKeys = new Set(
+      [
+        user ? ssoAclKey(user) : "",
+        user?.id,
+        user?.userName,
+        user?.personalCode,
+        user?.nationalCode,
+        user?.email,
+        op.agent?.id,
+      ]
+        .map((v) => String(v || "").trim().toLowerCase())
+        .filter(Boolean),
+    );
+    const isOwner = Boolean(ownerKey && viewerKeys.has(ownerKey));
+
     if (status === "approved") {
       const allowed =
         op.bypassed ||
+        isOwner ||
         hasPermission(op, "knowledgeApprove") ||
         hasPermission(op, "manageSettings") ||
         op.agent?.role === "admin" ||
@@ -389,7 +490,7 @@ export async function POST(req: Request) {
           NextResponse.json(
             {
               error:
-                "مجوز تأیید ندارید — نقش سرپرست/مدیر یا permission دانش لازم است",
+                "مجوز تأیید ندارید — مالک فایل، سرپرست/مدیر یا permission دانش لازم است",
             },
             { status: 403 },
           ),
@@ -399,6 +500,7 @@ export async function POST(req: Request) {
     if (status === "published" || status === "deprecated" || status === "revoked") {
       const allowed =
         op.bypassed ||
+        isOwner ||
         hasPermission(op, "knowledgePublish") ||
         hasPermission(op, "manageSettings") ||
         op.agent?.role === "admin" ||
@@ -408,20 +510,12 @@ export async function POST(req: Request) {
           NextResponse.json(
             {
               error:
-                "مجوز انتشار/ابطال ندارید — نقش سرپرست/مدیر یا permission انتشار لازم است",
+                "مجوز انتشار/ابطال ندارید — مالک فایل، سرپرست/مدیر یا permission انتشار لازم است",
             },
             { status: 403 },
           ),
         );
       }
-    }
-
-    const items = await listUploads();
-    const current = items.find((x) => x.id === id);
-    if (!current) {
-      return withCors(
-        NextResponse.json({ error: "UPLOAD_NOT_FOUND" }, { status: 404 }),
-      );
     }
     if (!canTransition(current.governance.status, status)) {
       return withCors(

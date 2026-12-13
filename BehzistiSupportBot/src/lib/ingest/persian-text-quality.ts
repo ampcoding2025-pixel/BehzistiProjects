@@ -10,10 +10,20 @@ export function stripPdfPageMarkers(text: string): string {
     .trim();
 }
 
+/** Arabic Presentation Forms — common when PDF encodes reversed/glyph-shaped Persian. */
+const ARABIC_PRESENTATION =
+  /[\uFB50-\uFDFF\uFE70-\uFEFF]/g;
+
+export function countArabicPresentationForms(text: string): number {
+  return (text.match(ARABIC_PRESENTATION) || []).length;
+}
+
 /** Line-level heuristic for reversed / mangled Persian PDF lines. */
 export function isBrokenPersianLine(line: string): boolean {
   const t = line.trim();
   if (t.length < 8) return false;
+  const pres = countArabicPresentationForms(t);
+  if (pres >= 4) return true;
   if (/سالمت|معلوالن|سالمتطبقه/.test(t)) return true;
   if (/بندی.{0,48}طبقه/.test(t)) return true;
   if (/بندی\s*(کنگره|دیویی)/.test(t)) return true;
@@ -35,7 +45,17 @@ export function isBrokenPersianPdfText(text: string): boolean {
     (cleaned.match(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g) || []).length;
   if (control >= 8) return true;
 
+  // PDF glyph encoding (presentation forms) — e.g. «گﺮوه» instead of «گروه»
+  const presentation = countArabicPresentationForms(cleaned);
   const persianChars = cleaned.match(/[\u0600-\u06FF]/g) || [];
+  if (presentation >= 40) return true;
+  if (
+    presentation >= 12 &&
+    presentation >= Math.max(24, persianChars.length * 0.35)
+  ) {
+    return true;
+  }
+
   if (persianChars.length < 24) {
     return cleaned.length > 120;
   }
@@ -81,4 +101,27 @@ export function segmentPersianText(text: string): TextSegment[] {
     broken: isBrokenPersianLine(line),
     index,
   }));
+}
+
+/**
+ * Estimate OCR mismatch % vs native PDF text (broken-line ratio + length delta).
+ * 0 = aligned; 100 = fully OCR / heavily broken native layer.
+ */
+export function computeOcrMismatchPercent(
+  native: string,
+  ocrText: string,
+): number {
+  const n = stripPdfPageMarkers(native || "");
+  const o = stripPdfPageMarkers(ocrText || "");
+  if (!n && o) return 100;
+  if (!n && !o) return 0;
+  const segs = segmentPersianText(n).filter((s) => s.text.trim().length > 8);
+  const brokenPct = segs.length
+    ? (segs.filter((s) => s.broken).length / segs.length) * 100
+    : o
+      ? 100
+      : 0;
+  const lenDelta =
+    Math.abs(n.length - o.length) / Math.max(n.length, o.length, 1);
+  return Math.round(Math.min(100, brokenPct * 0.7 + lenDelta * 100 * 0.3));
 }

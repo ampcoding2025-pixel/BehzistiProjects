@@ -73,7 +73,7 @@ async function extractPdf(buf: Buffer): Promise<{
 }
 
 /** Render PDF pages to PNG and OCR with Persian+English (scanned PDFs). */
-async function ocrPdfPages(
+export async function ocrPdfPages(
   buf: Buffer,
   opts?: { maxPages?: number },
 ): Promise<{ text: string; pagesOcrd: number; totalPages: number; truncated: boolean }> {
@@ -167,11 +167,17 @@ async function ocrImage(buf: Buffer): Promise<string> {
  * Supports TXT, DOCX, XLSX/XLS/CSV, PDF (text layer + scanned via page OCR),
  * and images via Persian+English OCR.
  */
-export async function extractKnowledgeFile(input: {
-  buffer: Buffer;
-  originalName: string;
-  mimeType?: string;
-}): Promise<ExtractResult> {
+export async function extractKnowledgeFile(
+  input: {
+    buffer: Buffer;
+    originalName: string;
+    mimeType?: string;
+  },
+  opts?: {
+    /** Skip sync OCR; caller runs background job (queued). */
+    deferOcr?: boolean;
+  },
+): Promise<ExtractResult> {
   const originalName = input.originalName || "upload.bin";
   const ext = extOf(originalName);
   const mime =
@@ -282,8 +288,22 @@ export async function extractKnowledgeFile(input: {
         };
       }
 
-      // Scanned / empty / broken Persian BIDI → OCR for working text; keep full native for review
+      // Scanned / empty / broken Persian BIDI → OCR (sync or deferred background job)
       const nativeText = text || undefined;
+      if (opts?.deferOcr) {
+        return {
+          text: "",
+          status: "needs_ocr",
+          mimeType: mime,
+          originalName,
+          storedFileName,
+          nativeText,
+          brokenPersianNative: brokenPersian || undefined,
+          pageHints: pageCount ? [`total_pages:${pageCount}`] : undefined,
+          warning:
+            "فایل ذخیره شد — OCR در پس‌زمینه اجرا می‌شود؛ وضعیت را در جدول ببینید",
+        };
+      }
       try {
         const ocr = await ocrPdfPages(input.buffer);
         if (ocr.text) {

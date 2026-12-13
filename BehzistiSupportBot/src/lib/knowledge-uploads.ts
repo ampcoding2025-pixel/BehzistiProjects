@@ -42,6 +42,12 @@ export type UploadedKnowledgeItem = {
   brokenPersianNative?: boolean;
   /** Approved per-page OCR/corrected text keyed by page number string. */
   pageCorrections?: Record<string, string>;
+  /** Background OCR worker state */
+  ocrJobStatus?: "idle" | "queued" | "processing" | "done" | "failed";
+  /** 0–100 estimate of native vs OCR mismatch / broken layer */
+  ocrMismatchPercent?: number;
+  ocrPagesDone?: number;
+  ocrPagesTotal?: number;
   lastTransitionNote?: string;
   lastTransitionBy?: string;
   versionHistory?: KnowledgeVersionRecord[];
@@ -170,11 +176,19 @@ export async function createUpload(input: {
   mimeType?: string;
   nativeText?: string;
   brokenPersianNative?: boolean;
+  ocrJobStatus?: UploadedKnowledgeItem["ocrJobStatus"];
+  ocrMismatchPercent?: number;
+  ocrPagesDone?: number;
+  ocrPagesTotal?: number;
 }): Promise<UploadedKnowledgeItem> {
   const title = input.title.trim();
   const text = input.text.trim();
   if (!title) throw new Error("TITLE_REQUIRED");
-  if (!text && input.extractionStatus !== "needs_ocr") {
+  const allowEmptyText =
+    input.extractionStatus === "needs_ocr" ||
+    input.ocrJobStatus === "queued" ||
+    input.ocrJobStatus === "processing";
+  if (!text && !allowEmptyText) {
     throw new Error("TITLE_AND_TEXT_REQUIRED");
   }
 
@@ -209,6 +223,10 @@ export async function createUpload(input: {
     mimeType: input.mimeType,
     nativeText: input.nativeText,
     brokenPersianNative: input.brokenPersianNative,
+    ocrJobStatus: input.ocrJobStatus,
+    ocrMismatchPercent: input.ocrMismatchPercent,
+    ocrPagesDone: input.ocrPagesDone,
+    ocrPagesTotal: input.ocrPagesTotal,
     versionHistory: [],
   };
 
@@ -223,6 +241,53 @@ export async function getUploadById(
 ): Promise<UploadedKnowledgeItem | null> {
   const items = await listUploads();
   return items.find((x) => x.id === id) || null;
+}
+
+/** Patch OCR worker fields (and optional working text) on an upload. */
+export async function patchUploadOcrFields(
+  id: string,
+  patch: {
+    text?: string;
+    nativeText?: string;
+    brokenPersianNative?: boolean;
+    extractionStatus?: ExtractionStatus;
+    ocrJobStatus?: UploadedKnowledgeItem["ocrJobStatus"];
+    ocrMismatchPercent?: number;
+    ocrPagesDone?: number;
+    ocrPagesTotal?: number;
+  },
+): Promise<UploadedKnowledgeItem> {
+  const store = await loadStore();
+  const idx = store.items.findIndex((x) => x.id === id);
+  if (idx < 0) throw new Error("UPLOAD_NOT_FOUND");
+  const prev = store.items[idx];
+  store.items[idx] = {
+    ...prev,
+    text: typeof patch.text === "string" ? patch.text : prev.text,
+    nativeText:
+      typeof patch.nativeText === "string" ? patch.nativeText : prev.nativeText,
+    brokenPersianNative:
+      typeof patch.brokenPersianNative === "boolean"
+        ? patch.brokenPersianNative
+        : prev.brokenPersianNative,
+    extractionStatus: patch.extractionStatus ?? prev.extractionStatus,
+    ocrJobStatus: patch.ocrJobStatus ?? prev.ocrJobStatus,
+    ocrMismatchPercent:
+      typeof patch.ocrMismatchPercent === "number"
+        ? patch.ocrMismatchPercent
+        : prev.ocrMismatchPercent,
+    ocrPagesDone:
+      typeof patch.ocrPagesDone === "number"
+        ? patch.ocrPagesDone
+        : prev.ocrPagesDone,
+    ocrPagesTotal:
+      typeof patch.ocrPagesTotal === "number"
+        ? patch.ocrPagesTotal
+        : prev.ocrPagesTotal,
+    updatedAt: new Date().toISOString(),
+  };
+  await saveStore(store);
+  return store.items[idx];
 }
 
 export async function updateUploadText(
@@ -319,6 +384,48 @@ export async function setUploadShares(
   return store.items[idx];
 }
 
+/** Map uploader identity keys → AgentRole for hierarchy checks. */
+export async function buildOwnerRoleIndex(opts?: {
+  agents?: import("@/lib/types").LiveAgent[];
+  directory?: import("@/lib/sso/directory").SsoDirectoryUser[];
+}): Promise<Map<string, string>> {
+  const { normalizeRole, roleRank } = await import("@/lib/roles");
+  const { listSsoDirectoryUsers, ssoAclKey } = await import("@/lib/sso/directory");
+  const { getRoutingStore } = await import("@/lib/routing");
+
+  const agents = opts?.agents ?? (await getRoutingStore()).agents;
+  const directory = opts?.directory ?? (await listSsoDirectoryUsers());
+  const map = new Map<string, string>();
+
+  const put = (raw: string | null | undefined, role: string) => {
+    const k = String(raw || "")
+      .trim()
+      .toLowerCase();
+    if (!k) return;
+    const next = normalizeRole(role);
+    const prev = map.get(k);
+    if (!prev || roleRank(next) > roleRank(prev)) map.set(k, next);
+  };
+
+  for (const a of agents) {
+    const role = normalizeRole(a.role);
+    put(a.id, role);
+    put(a.name, role);
+    put(a.email, role);
+  }
+  for (const u of directory) {
+    const role = normalizeRole(u.assignedRole || u.requestedRole || "viewer");
+    put(u.key, role);
+    put(ssoAclKey(u), role);
+    put(u.id, role);
+    put(u.userName, role);
+    put(u.personalCode, role);
+    put(u.nationalCode, role);
+    put(u.email, role);
+  }
+  return map;
+}
+
 /** Uploads owned by or shared with the given principal / teams / role / depts / org nodes. */
 export async function listUploadsVisibleTo(opts: {
   userKey: string;
@@ -328,10 +435,16 @@ export async function listUploadsVisibleTo(opts: {
   teamIds?: string[];
   /** Full department records (for hierarchy-aware org_node / department shares) */
   departments?: import("@/lib/types").Department[];
+  /** Optional precomputed uploader→role map (مدیر > سرپرست > کارشناس > مشاهده‌گر). */
+  ownerRoleByKey?: Map<string, string> | Record<string, string>;
 }): Promise<UploadedKnowledgeItem[]> {
   const { departmentShareGrantsAccess, orgShareGrantsAccess } = await import(
     "@/lib/dept-hierarchy"
   );
+  const {
+    canViewUploadByOwnerRole,
+    roleShareGrantsAccess,
+  } = await import("@/lib/roles");
   const items = await listUploads();
   const teams = new Set(opts.teamIds || []);
   const depts = new Set(opts.departmentIds || []);
@@ -342,14 +455,44 @@ export async function listUploadsVisibleTo(opts: {
   );
   const deptById = new Map((opts.departments || []).map((d) => [d.id, d]));
 
+  const ownerRoles =
+    opts.ownerRoleByKey instanceof Map
+      ? opts.ownerRoleByKey
+      : opts.ownerRoleByKey
+        ? new Map(
+            Object.entries(opts.ownerRoleByKey).map(([k, v]) => [
+              k.toLowerCase(),
+              v,
+            ]),
+          )
+        : await buildOwnerRoleIndex();
+
+  const ownerRoleOf = (ownerKey: string): string | undefined => {
+    if (!ownerKey) return undefined;
+    return ownerRoles.get(ownerKey);
+  };
+
   return items.filter((item) => {
     const owner = (item.ownerId || item.createdBy || "").trim().toLowerCase();
     if (owner && userKeys.includes(owner)) return true;
+
+    // Shared with everyone
+    if ((item.shares || []).some((s) => s.type === "all")) return true;
+
+    // Hierarchical visibility by uploader role (higher sees lower/equal).
+    const ownerRole = ownerRoleOf(owner);
+    if (ownerRole && canViewUploadByOwnerRole(role || opts.role, ownerRole)) {
+      return true;
+    }
+
     for (const s of item.shares || []) {
       const id = s.id;
+      if (s.type === "all") return true;
       if (s.type === "user" && userKeys.includes(id.toLowerCase())) return true;
       if (s.type === "team" && (teams.has(s.id) || teams.has(id))) return true;
-      if (s.type === "role" && id.toLowerCase() === role) return true;
+      if (s.type === "role" && roleShareGrantsAccess(role || opts.role, id)) {
+        return true;
+      }
       if (s.type === "department") {
         if (depts.has(s.id) || depts.has(id.toLowerCase())) return true;
         const dept = deptById.get(s.id);

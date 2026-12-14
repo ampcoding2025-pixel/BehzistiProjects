@@ -14,6 +14,7 @@ import {
   persistActiveTarget,
   reloadActiveTargetFromDisk,
   targetAllowsWrites,
+  labConnectionCandidates,
   tediousConfigFor,
   tediousWriteConfigFor,
   windowsConnectionString,
@@ -228,16 +229,36 @@ async function openPool(target: DbTargetId): Promise<AnyPool> {
   const poolMax = readPoolMax(target);
 
   if (meta.auth === "windows") {
-    // LoginTimeout in the ODBC string is the real deadline — do NOT Promise.race
-    // abandon this connect (orphan ODBC opens deadlock the next attempt).
+    // Do NOT put LoginTimeout in the ODBC string (Driver 18 → Invalid attribute).
+    // connectionTimeout below is the real deadline. Try several driver strings.
     const sqlWin = d.loadWindows();
-    return new sqlWin.ConnectionPool({
-      connectionString: windowsConnectionString(),
-      connectionTimeout: 15000,
-      // Lab hosts Calculate* — default must be long; procs also set request.timeout.
-      requestTimeout: LAB_CALC_REQUEST_TIMEOUT_MS,
-      pool: { max: poolMax, min: 0, idleTimeoutMillis: 60000 },
-    }).connect();
+    const candidates = labConnectionCandidates();
+    let lastErr: unknown;
+    for (const connectionString of candidates) {
+      try {
+        const pool = await new sqlWin.ConnectionPool({
+          connectionString,
+          connectionTimeout: 15000,
+          requestTimeout: LAB_CALC_REQUEST_TIMEOUT_MS,
+          pool: { max: poolMax, min: 0, idleTimeoutMillis: 60000 },
+        }).connect();
+        await pool.request().query("SELECT 1 AS ok");
+        return pool;
+      } catch (err) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (
+          !/Invalid connection string attribute|Data source name not found|IM002|certificate|SSL Provider|Login failed/i.test(
+            msg,
+          )
+        ) {
+          throw err;
+        }
+      }
+    }
+    throw lastErr instanceof Error
+      ? lastErr
+      : new Error(String(lastErr || "lab ODBC connect failed"));
   }
 
   const sql = d.loadTedious();

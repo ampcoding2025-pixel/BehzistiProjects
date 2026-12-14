@@ -93,7 +93,34 @@ export const AMAR_DB = {
 } as const;
 
 function defaultLabConnectionString(driver: string) {
-  return `Driver={${driver}};Server=${TEST_HOST};Database=${TEST_DB_NAME};Trusted_Connection=Yes;TrustServerCertificate=Yes;LoginTimeout=10;`;
+  // Never put LoginTimeout in the ODBC string — Driver 18 rejects it as
+  // "Invalid connection string attribute". Use pool connectionTimeout instead.
+  return `Driver={${driver}};Server=${TEST_HOST};Database=${TEST_DB_NAME};Trusted_Connection=Yes;TrustServerCertificate=Yes;`;
+}
+
+/** Lab ODBC candidates (first working wins). */
+export function labConnectionCandidates(): string[] {
+  const host = TEST_HOST;
+  const db = TEST_DB_NAME;
+  const stripLoginTimeout = (cs: string) =>
+    cs
+      .replace(/;?\s*LoginTimeout\s*=\s*[^;]*/gi, "")
+      .replace(/;?\s*Timeout\s*=\s*[^;]*/gi, "")
+      .replace(/;?\s*Encrypt\s*=\s*true\s*/gi, ";Encrypt=yes")
+      .replace(/;?\s*Encrypt\s*=\s*false\s*/gi, ";Encrypt=no")
+      .replace(/;;+/g, ";")
+      .replace(/^;|;$/g, "")
+      .trim();
+
+  const list = [
+    `Driver={ODBC Driver 17 for SQL Server};Server=${host};Database=${db};Trusted_Connection=Yes;TrustServerCertificate=Yes;`,
+    `Driver={ODBC Driver 17 for SQL Server};Server=${host};Database=${db};Trusted_Connection=Yes;`,
+    `Driver={ODBC Driver 18 for SQL Server};Server=${host};Database=${db};Trusted_Connection=Yes;Encrypt=yes;TrustServerCertificate=yes;`,
+    `Driver={SQL Server};Server=${host};Database=${db};Trusted_Connection=Yes;`,
+  ];
+  const envCs = process.env.PAYDISK_TEST_SQL_CONNECTION?.trim();
+  if (envCs) list.unshift(stripLoginTimeout(envCs));
+  return [...new Set(list.map(stripLoginTimeout).filter(Boolean))];
 }
 
 /** @deprecated use DB_TARGETS.test */
@@ -101,8 +128,10 @@ export const TEST_DB = {
   host: DB_TARGETS.test.host,
   database: DB_TARGETS.test.database,
   connectionString:
-    process.env.PAYDISK_TEST_SQL_CONNECTION ||
-    // Prefer 18; this host currently ships 17 until ODBC 18 reboot finishes.
+    process.env.PAYDISK_TEST_SQL_CONNECTION?.replace(
+      /;?\s*LoginTimeout\s*=\s*[^;]*/gi,
+      "",
+    ) ||
     defaultLabConnectionString(
       process.env.PAYDISK_TEST_SQL_ODBC_DRIVER ||
         "ODBC Driver 17 for SQL Server",
@@ -298,7 +327,7 @@ export function tediousWriteConfigFor(target: DbTargetId) {
 }
 
 export function windowsConnectionString() {
-  return TEST_DB.connectionString;
+  return labConnectionCandidates()[0];
 }
 
 /** Active host/db summary used by older call sites */

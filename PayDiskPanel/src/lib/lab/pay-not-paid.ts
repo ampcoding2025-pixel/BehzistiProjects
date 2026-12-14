@@ -76,14 +76,56 @@ async function ensureColumnsOnTable(qualified: string): Promise<boolean> {
 
 let mostamariEnsured = false;
 let yaraneEnsured = false;
+let mostamariPresent: boolean | null = null;
 
-/** Ensure IsNotPaid (+ reason/reviewed) on Mostamari live + draft pay tables. */
+/**
+ * Read-only: true if IsNotPaid exists on live or draft (no ALTER).
+ * List/load paths must use this — never DDL. On 155, ALTER hits replication
+ * trigger tr_MStran_altertable → "The transaction ended in the trigger".
+ */
+export async function mostamariNotPaidColumnsPresent(): Promise<boolean> {
+  if (mostamariPresent != null) return mostamariPresent;
+  for (const t of MOSTAMARI_TABLES) {
+    if (!(await tableExists(t))) continue;
+    if (await columnExists(t, IS_NOT_PAID_COL)) {
+      mostamariPresent = true;
+      return true;
+    }
+  }
+  mostamariPresent = false;
+  return false;
+}
+
+/**
+ * Ensure IsNotPaid (+ reason/reviewed) on Mostamari live + draft pay tables.
+ * Prefer DBA-applied columns on replicated HQ — app ALTER can be aborted by
+ * MStran DDL triggers. Call only from hold write paths, not list load.
+ */
 export async function ensureMostamariNotPaidColumns(): Promise<void> {
   if (mostamariEnsured) return;
-  for (const t of MOSTAMARI_TABLES) {
-    await ensureColumnsOnTable(t);
+  if (await mostamariNotPaidColumnsPresent()) {
+    mostamariEnsured = true;
+    return;
   }
-  mostamariEnsured = true;
+  try {
+    for (const t of MOSTAMARI_TABLES) {
+      await ensureColumnsOnTable(t);
+    }
+    mostamariEnsured = true;
+    mostamariPresent = true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    // Replication / DDL trigger — do not fail read paths; writes must surface this.
+    if (/trigger|batch has been aborted|ALTER TABLE|MStran/i.test(msg)) {
+      mostamariPresent = false;
+      throw new Error(
+        `ستون IsNotPaid روی جداول پرداخت اضافه نشد (احتمالاً تریگر replication روی ALTER). ` +
+          `از DBA بخواهید ستون‌های IsNotPaid / NotPaidReason / NotPaidReviewed را اضافه کند. ` +
+          `جزئیات: ${msg}`,
+      );
+    }
+    throw err;
+  }
 }
 
 /** Same flags on Yarane pay tables (for future center-level holds). */

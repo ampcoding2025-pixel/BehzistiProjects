@@ -2,7 +2,11 @@ import { createWriteStream } from "fs";
 import { once } from "events";
 import path from "path";
 import { getReadPool, sql } from "@/lib/db/pool";
-import { ensureMostamariNotPaidColumns, sqlIsPayable } from "@/lib/lab/pay-not-paid";
+import {
+  ensureMostamariNotPaidColumns,
+  mostamariNotPaidColumnsPresent,
+  sqlIsPayable,
+} from "@/lib/lab/pay-not-paid";
 import { yaraneDisketteUncRoot } from "@/lib/lab/yarane-export";
 import type { MostamariExportIbnScope } from "@/lib/mostamari/export-formats";
 
@@ -71,9 +75,12 @@ export async function* iterateMostamariBankDiskette(
   const scope = normalizeIbnScope(ibnScope);
   const scopePred = ibnScopeSql(scope);
   const needsIbn = scope !== "all";
-  // Ensure IsNotPaid exists on 155; diskette only pays rows with flag 0.
+  // Prefer IsNotPaid=0 when the column exists. On replicated 155 the ALTER
+  // often fails (MStran trigger) — never reference a missing column in SQL
+  // (that broke diskette download while یارانه, which skips this flag, worked).
   await ensureMostamariNotPaidColumns().catch(() => undefined);
-  const payablePred = `AND ${sqlIsPayable("p")}`;
+  const hasNotPaid = await mostamariNotPaidColumnsPresent().catch(() => false);
+  const payablePred = hasNotPaid ? `AND ${sqlIsPayable("p")}` : "";
   const pool = await getReadPool();
   let afterId = 0;
 

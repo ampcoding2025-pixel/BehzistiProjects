@@ -3,8 +3,16 @@ import { resolveMostamariPayTable } from "@/lib/lab/calc-draft";
 import { getActiveMostamariHoldKeySet } from "@/lib/lab/mostamari-pay-hold";
 import {
   ensureMostamariNotPaidColumns,
+  mostamariNotPaidColumnsPresent,
   sqlIsPayable,
 } from "@/lib/lab/pay-not-paid";
+
+/** `AND ISNULL(alias.IsNotPaid,0)=0` only when the column exists on HQ. */
+async function payableAndClause(alias = "l"): Promise<string> {
+  await ensureMostamariNotPaidColumns().catch(() => undefined);
+  const ok = await mostamariNotPaidColumnsPresent().catch(() => false);
+  return ok ? `AND ${sqlIsPayable(alias)}` : "";
+}
 import {
   marhaleForMostamariTrId,
   queryMostamariOpsPayListPage,
@@ -125,6 +133,7 @@ function exportSelectSql(
   payTable: string,
   ibnSrc: IbnSource,
   ibnScope: MostamariExportIbnScope,
+  payablePred = "",
 ): string {
   const fromIbn = ibnTableSql(ibnSrc);
   const scopePred = ibnScopePred(ibnScope, ibnSrc);
@@ -171,7 +180,7 @@ function exportSelectSql(
       WHERE ix.AccountNumber = l.AccountNumber
     ) AS i
     WHERE l.TransactionId = @id
-      AND ${sqlIsPayable("l")}
+      ${payablePred}
       ${scopePred}
     ORDER BY l.Id
   `;
@@ -246,7 +255,8 @@ async function* iterateSqlStream(
     wake();
   });
 
-  const sqlText = exportSelectSql(payTable, ibnSrc, ibnScope);
+  const payablePred = await payableAndClause("l");
+  const sqlText = exportSelectSql(payTable, ibnSrc, ibnScope, payablePred);
   const queryDone = req.query(sqlText).catch((e: unknown) => {
     failure = e instanceof Error ? e : new Error(String(e));
     finished = true;
@@ -307,6 +317,7 @@ async function* iterateKeysetFallback(
   let afterId = 0;
   let first = true;
   let ibn = ibnSrc;
+  const payablePred = await payableAndClause("l");
 
   const runBatch = async (src: IbnSource, cursor: number) => {
     const req = pool.request();
@@ -361,7 +372,7 @@ async function* iterateKeysetFallback(
       ) AS i
       WHERE l.TransactionId = @id
         AND l.Id > @afterId
-        AND ${sqlIsPayable("l")}
+        ${payablePred}
         ${scopePred}
       ORDER BY l.Id
     `);
@@ -408,6 +419,7 @@ export async function countMostamariExportRows(
 ): Promise<number> {
   if (!Number.isFinite(trId) || trId <= 0) return 0;
   const payTable = await resolveMostamariPayTable(trId);
+  const payablePred = await payableAndClause("l");
   const pool = await getReadPool();
   const req = pool.request();
   req.timeout = 60_000;
@@ -419,7 +431,7 @@ export async function countMostamariExportRows(
       SELECT COUNT_BIG(*) AS cnt
       FROM ${payTable} AS l WITH (NOLOCK)
       WHERE l.TransactionId = @id
-        AND ${sqlIsPayable("l")}
+        ${payablePred}
     `);
     return Number(rs.recordset[0]?.cnt || 0);
   }
@@ -433,7 +445,7 @@ export async function countMostamariExportRows(
     LEFT JOIN ${fromIbn} AS i WITH (NOLOCK)
       ON i.AccountNumber = l.AccountNumber
     WHERE l.TransactionId = @id
-      AND ${sqlIsPayable("l")}
+      ${payablePred}
       ${scopePred}
   `);
   return Number(rs.recordset[0]?.cnt || 0);
@@ -474,8 +486,7 @@ export async function* iterateMostamariPayListExport(
   if (!Number.isFinite(trId) || trId <= 0) {
     throw new Error("TransactionId نامعتبر");
   }
-  // Exclude IsNotPaid=1 (برگشتی) from payable export streams.
-  await ensureMostamariNotPaidColumns().catch(() => undefined);
+  // Exclude IsNotPaid=1 when column exists (skipped if HQ DDL/replication blocks ALTER).
   const scope = normalizeIbnScope(ibnScope);
   const marhale = await marhaleForMostamariTrId(trId);
   const payTable = await resolveMostamariPayTable(trId);

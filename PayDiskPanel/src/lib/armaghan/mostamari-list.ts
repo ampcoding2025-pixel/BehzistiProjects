@@ -18,6 +18,11 @@ export type MostamariListFilters = {
   hasBank?: TriFilter;
   hasPeopleList?: TriFilter;
   registrar?: string | null;
+  /**
+   * Panel login — when type ACL filters by Ky, also keep this user's
+   * unapproved drafts (Ky IS NULL) visible. Create leaves Ky null until approve.
+   */
+  draftOwnerUserId?: string | null;
 };
 
 /** Name join only when search needs it — avoids COUNT inflation on MappedPersonnel. */
@@ -65,6 +70,7 @@ export async function listMostamariTransactions(opts: MostamariListFilters) {
   const dateFrom = (opts.dateFrom || "").trim() || null;
   const dateTo = (opts.dateTo || "").trim() || null;
   const registrar = (opts.registrar || "").trim() || null;
+  const draftOwnerUserId = (opts.draftOwnerUserId || "").trim() || null;
   const typeIds = [
     ...new Set((opts.typeIds || []).map((s) => String(s).trim()).filter(Boolean)),
   ];
@@ -72,7 +78,7 @@ export async function listMostamariTransactions(opts: MostamariListFilters) {
     .map((id) => MOSTAMARI_KY_BY_TYPE[id])
     .filter(Boolean) as string[];
 
-  const needsRegJoin = !!(q || registrar);
+  const needsRegJoin = !!(q || registrar || draftOwnerUserId);
 
   const clauses: string[] = ["(1=1)"];
   if (q) {
@@ -121,7 +127,19 @@ export async function listMostamariTransactions(opts: MostamariListFilters) {
   }
   if (kys.length) {
     const inList = kys.map((_, i) => `@ky${i}`).join(", ");
-    clauses.push(`t.Ky IN (${inList})`);
+    // Operators with type grants: Ky is set only on approve. Without this OR,
+    // their brand-new drafts (Ky NULL) disappear from the list (e.g. #10846).
+    if (draftOwnerUserId) {
+      clauses.push(`(
+        t.Ky IN (${inList})
+        OR (
+          t.Ky IS NULL
+          AND LOWER(LTRIM(RTRIM(ISNULL(ru.UserID, N'')))) = LOWER(@draftOwner)
+        )
+      )`);
+    } else {
+      clauses.push(`t.Ky IN (${inList})`);
+    }
   }
 
   const whereSql = clauses.join("\n      AND ");
@@ -138,6 +156,8 @@ export async function listMostamariTransactions(opts: MostamariListFilters) {
     if (dateFrom) req.input("dateFrom", types.Date, dateFrom);
     if (dateTo) req.input("dateTo", types.Date, dateTo);
     if (registrar) req.input("registrar", types.NVarChar, `%${registrar}%`);
+    if (draftOwnerUserId)
+      req.input("draftOwner", types.NVarChar, draftOwnerUserId);
     kys.forEach((ky, i) => req.input(`ky${i}`, types.NVarChar, ky));
     if (extra?.offset != null) req.input("offset", types.Int, extra.offset);
     if (extra?.pageSize != null) req.input("pageSize", types.Int, extra.pageSize);

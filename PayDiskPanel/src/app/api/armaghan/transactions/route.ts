@@ -87,6 +87,11 @@ export async function GET(req: Request) {
             return listMostamariTransactions({
               ...common,
               typeIds,
+              // Non-admin type ACL filters by Ky — keep this user's Ky=NULL drafts.
+              draftOwnerUserId:
+                Array.isArray(allowed) && allowed.length > 0
+                  ? user.username
+                  : null,
             });
           })()
         : await (() => {

@@ -60,16 +60,16 @@ export const MOSTAMARI_PAY_FILTER_FIELDS = [
   { key: "sheba", label: "شبا", placeholder: "IR…", dir: "ltr" },
   {
     key: "NIDSahebHesab",
-    label: "کد ملی صاحب حساب (ReceiverNID)",
+    label: "کد ملی صاحب حساب",
     placeholder: "کد ملی صاحب حساب",
     dir: "ltr",
   },
   { key: "Money", label: "مبلغ", placeholder: "مبلغ", dir: "ltr" },
   { key: "Marhale", label: "مرحله", placeholder: "مثلاً آذر1405" },
   { key: "mobile", label: "موبایل", placeholder: "09…", dir: "ltr" },
-  { key: "madadjotype", label: "نوع مددجو", placeholder: "SupplyLocationId", dir: "ltr" },
+  { key: "madadjotype", label: "نوع مددجو", placeholder: "نوع مددجو", dir: "ltr" },
   { key: "khanevar_dim", label: "بعد خانوار", placeholder: "بعد خانوار", dir: "ltr" },
-  { key: "PersonId", label: "شناسه شخص", placeholder: "PersonId", dir: "ltr" },
+  { key: "PersonId", label: "شناسه شخص", placeholder: "شناسه شخص", dir: "ltr" },
 ] as const satisfies ReadonlyArray<{
   key: keyof MostamariPayListFilters;
   label: string;

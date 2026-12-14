@@ -41,7 +41,7 @@ const TEXT_FIELDS: TextField[] = [
   { key: "sheba", label: "شبا", placeholder: "IR…", dir: "ltr" },
   {
     key: "NIDSahebHesab",
-    label: "کد ملی صاحب حساب (ReceiverNID)",
+    label: "کد ملی صاحب حساب",
     placeholder: "کد ملی صاحب حساب",
     dir: "ltr",
   },
@@ -51,7 +51,7 @@ const TEXT_FIELDS: TextField[] = [
   {
     key: "madadjotype",
     label: "نوع مددجو",
-    placeholder: "SupplyLocationId",
+    placeholder: "نوع مددجو",
     dir: "ltr",
   },
   {

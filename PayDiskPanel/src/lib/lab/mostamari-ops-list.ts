@@ -114,6 +114,34 @@ function isItList(list: ListSource) {
   return list === "it-new" || list === "it";
 }
 
+/** Prefer IT when populated for this TrId; else dbo (nursing supplies 37/40 skip IT sync). */
+async function resolveListSourceForTr(
+  trId: number,
+  preferDraft: boolean,
+): Promise<ListSource> {
+  if (preferDraft) return "dbo";
+  let list = await resolveListSource();
+  if (!isItList(list)) return list;
+  try {
+    const probePool = targetAllowsWrites()
+      ? await getWritePool()
+      : await getReadPool();
+    const itTable = payFromSql(list, false);
+    const probe = await probePool
+      .request()
+      .input("id", sql.Int, trId)
+      .query(`
+        SELECT CASE WHEN EXISTS (
+          SELECT 1 FROM ${itTable} WITH (NOLOCK) WHERE TransactionId = @id
+        ) THEN 1 ELSE 0 END AS ok
+      `);
+    if (Number(probe.recordset[0]?.ok) !== 1) return "dbo";
+  } catch {
+    return "dbo";
+  }
+  return list;
+}
+
 /**
  * SELECT body with ops aliases. @marhale is bound as nvarchar.
  * NIDMadadjo = Person.NID (CID مددجو)
@@ -361,19 +389,20 @@ export async function queryMostamariOpsPayListPage(opts: {
 }> {
   const payResolved = await resolveMostamariPayTable(opts.trId);
   const preferDraft = payResolved.includes("_Draft");
-  // Draft has no IT mirror — always dbo-shaped columns from draft/live Payed.
-  const list: ListSource = preferDraft ? "dbo" : await resolveListSource();
+  // Draft has no IT mirror — always dbo. Live: IT only when this TrId is synced.
+  const list = await resolveListSourceForTr(opts.trId, preferDraft);
   let ibn = await resolveIbnSource();
   const scope = opts.ibnScope || "all";
   const q = (opts.q || "").trim();
   const exclude = opts.excludeHoldKeys;
+
   // IT mirror needs write login; dbo path (ContinusPayment.ReceiverNID) works on read.
   const pool =
     isItList(list) && targetAllowsWrites()
       ? await getWritePool()
       : await getReadPool();
 
-  const run = async (ibnSrc: IbnSource) => {
+  const run = async (ibnSrc: IbnSource, listSrc: ListSource) => {
     const scopePred = ibnScopeSql(scope, ibnSrc);
     const req = pool.request();
     req.timeout = 120_000;
@@ -383,9 +412,9 @@ export async function queryMostamariOpsPayListPage(opts: {
     req.input("marhale", sql.NVarChar(40), opts.marhale || "");
     if (q) req.input("q", sql.NVarChar(80), `%${q}%`);
 
-    const fromPay = payFromSql(list, preferDraft);
+    const fromPay = payFromSql(listSrc, preferDraft);
     const fromIbn = ibnTableSql(ibnSrc);
-    const it = isItList(list);
+    const it = isItList(listSrc);
     const orderBy = it ? "l.PersonId DESC, l.AccountNumber" : "l.Id DESC";
     const cpJoin = it
       ? ""
@@ -405,7 +434,7 @@ export async function queryMostamariOpsPayListPage(opts: {
       : "";
 
     const bound = bindPayListFilters(req, opts.filters, {
-      list,
+      list: listSrc,
       ibnSrc,
       marhale: opts.marhale || "",
     });
@@ -461,7 +490,7 @@ export async function queryMostamariOpsPayListPage(opts: {
         OFFSET @offset ROWS FETCH NEXT @fetchN ROWS ONLY
       )
       SELECT
-        ${opsListSelectSql(list, ibnSrc)}
+        ${opsListSelectSql(listSrc, ibnSrc)}
       FROM page_keys pk
       INNER JOIN ${fromPay} AS l WITH (NOLOCK)
         ON ${
@@ -482,7 +511,7 @@ export async function queryMostamariOpsPayListPage(opts: {
 
   let rs;
   try {
-    rs = await run(ibn);
+    rs = await run(ibn, list);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     // Stale cache / wrong Calculate schema → fall back to IBN_AccountNumber
@@ -492,7 +521,7 @@ export async function queryMostamariOpsPayListPage(opts: {
     ) {
       cachedIbnSource = "ibn";
       ibn = "ibn";
-      rs = await run(ibn);
+      rs = await run(ibn, list);
     } else {
       throw err;
     }
@@ -539,7 +568,7 @@ export async function countMostamariOpsPayList(
 ): Promise<number> {
   const payResolved = await resolveMostamariPayTable(trId);
   const preferDraft = payResolved.includes("_Draft");
-  const list: ListSource = preferDraft ? "dbo" : await resolveListSource();
+  const list = await resolveListSourceForTr(trId, preferDraft);
   const ibn = await resolveIbnSource();
   const scopePred = ibnScopeSql(ibnScope, ibn);
   const pool =

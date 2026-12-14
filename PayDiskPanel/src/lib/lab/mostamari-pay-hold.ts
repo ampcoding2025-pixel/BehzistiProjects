@@ -8,6 +8,7 @@ import {
   IS_NOT_PAID_COL,
   NOT_PAID_REASON_COL,
   NOT_PAID_REVIEWED_COL,
+  mostamariNotPaidColumnsPresent,
   sqlIsNotPaid,
 } from "@/lib/lab/pay-not-paid";
 import { resolveMostamariPayTable } from "@/lib/lab/calc-draft";
@@ -66,9 +67,10 @@ async function payTablesForTr(trId: number): Promise<string[]> {
   return tables;
 }
 
-/** Prefer 155 pay-table flags; always this backend. */
+/** Prefer 155 pay-table flags; always this backend. Read paths: no ALTER. */
 export async function ensureMostamariPayHoldStore(): Promise<Backend> {
-  await ensureMostamariNotPaidColumns();
+  // Presence check only — DDL is reserved for explicit hold writes.
+  await mostamariNotPaidColumnsPresent();
   return "pay-table";
 }
 
@@ -90,11 +92,21 @@ export async function listMostamariPayHolds(opts: {
   pageSize: number;
   totalPages: number;
 }> {
-  await ensureMostamariNotPaidColumns();
   const page = Math.max(1, Math.floor(opts.page || 1));
   const pageSize = Math.min(200, Math.max(1, Math.floor(opts.pageSize || 20)));
   const status = opts.status || "pending";
   const q = (opts.q || "").trim();
+
+  if (!(await mostamariNotPaidColumnsPresent())) {
+    return {
+      backend: "pay-table" as const,
+      rows: [],
+      total: 0,
+      page,
+      pageSize,
+      totalPages: 1,
+    };
+  }
 
   const pool = await getReadPool();
   const payTable =
@@ -200,8 +212,9 @@ export async function listMostamariPayHolds(opts: {
 export async function getActiveMostamariHoldKeySet(
   trId: number,
 ): Promise<Set<string>> {
-  await ensureMostamariNotPaidColumns();
   const set = new Set<string>();
+  // Never ALTER here — list load must stay read-only (155 MStran DDL trigger).
+  if (!(await mostamariNotPaidColumnsPresent())) return set;
   const pool = await getReadPool();
   const payTable = await resolveMostamariPayTable(trId);
   const req = pool.request();
@@ -222,7 +235,8 @@ export async function getActiveMostamariHoldKeySet(
 }
 
 export async function countActiveMostamariHolds(trId: number): Promise<number> {
-  await ensureMostamariNotPaidColumns();
+  // Never ALTER here — same as getActiveMostamariHoldKeySet.
+  if (!(await mostamariNotPaidColumnsPresent())) return 0;
   const pool = await getReadPool();
   const payTable = await resolveMostamariPayTable(trId);
   const req = pool.request();

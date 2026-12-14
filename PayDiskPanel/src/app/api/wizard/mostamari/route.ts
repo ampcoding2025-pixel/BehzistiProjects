@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
 import { getSessionUser, unauthorized } from "@/lib/auth/http";
+import {
+  canUseMostamari,
+  filterMostamariTypesByAccess,
+  getEffectiveAccess,
+} from "@/lib/auth/access";
 import { compareMostamariCalculation } from "@/lib/armaghan/mostamari-compare";
 import { compareMostamariDraftVsLive } from "@/lib/armaghan/mostamari-draft-compare";
 import { assertNewSpVsSavedPeer } from "@/lib/armaghan/mostamari-sp-assert";
@@ -49,6 +54,16 @@ function meta() {
   };
 }
 
+function forbiddenType() {
+  return NextResponse.json(
+    {
+      ok: false,
+      message: "این نوع مستمری برای حساب شما مجاز نیست",
+    },
+    { status: 403 },
+  );
+}
+
 export async function GET(req: Request) {
   const user = await getSessionUser();
   if (!user) return unauthorized();
@@ -57,6 +72,14 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const trId = Number(url.searchParams.get("trId") || 0);
   const action = (url.searchParams.get("action") || "").toLowerCase();
+  const access = await getEffectiveAccess(user.username, user.role);
+  const allowedTypes = filterMostamariTypesByAccess(MOSTAMARI_TYPES, access);
+  const accessPayload = {
+    role: access.role,
+    allowedMostamariIds: access.allowedMostamariIds,
+    canCreate: access.canCreate,
+    canApprove: access.canApprove,
+  };
 
   try {
     if (action === "pipeline") {
@@ -64,7 +87,8 @@ export async function GET(req: Request) {
       return NextResponse.json({
         ok: true,
         ...meta(),
-        types: MOSTAMARI_TYPES,
+        types: allowedTypes,
+        access: accessPayload,
         pipeline: pipelineForType(typeId || null),
       });
     }
@@ -206,7 +230,8 @@ export async function GET(req: Request) {
       return NextResponse.json({
         ...data,
         ...meta(),
-        types: MOSTAMARI_TYPES,
+        types: allowedTypes,
+        access: accessPayload,
         pipeline: pipelineForType(typeId || null),
         ok: true,
       });
@@ -215,7 +240,8 @@ export async function GET(req: Request) {
     return NextResponse.json({
       ok: true,
       ...meta(),
-      types: MOSTAMARI_TYPES,
+      types: allowedTypes,
+      access: accessPayload,
       note: isLabDb()
         ? "lab — calculate & approve allowed"
         : "read-only — switch to lab for writes",
@@ -233,6 +259,7 @@ export async function POST(req: Request) {
   if (!user) return unauthorized();
 
   await ensureActiveTarget();
+  const access = await getEffectiveAccess(user.username, user.role);
 
   const body = (await req.json().catch(() => null)) as {
     action?: string;
@@ -333,7 +360,16 @@ export async function POST(req: Request) {
     }
 
     if (action === "create") {
+      if (!access.canCreate) {
+        return NextResponse.json(
+          { ok: false, message: "ایجاد تراکنش برای حساب شما مجاز نیست" },
+          { status: 403 },
+        );
+      }
       const typeId = body?.typeId as MostamariTypeId | undefined;
+      if (typeId && !canUseMostamari(access, typeId)) {
+        return forbiddenType();
+      }
       const result = await labCreateMostamariTransaction({
         title: String(body?.title || ""),
         date: String(body?.date || ""),
@@ -347,16 +383,43 @@ export async function POST(req: Request) {
     if (action === "calculate") {
       const trId = Number(body?.trId || 0);
       const typeId = body?.typeId as MostamariTypeId;
+      if (!canUseMostamari(access, typeId)) {
+        return forbiddenType();
+      }
+      const gate = await getMostamariTransaction(trId, { countRows: false });
+      if (gate.header.approved || gate.header.Ky === "CANCELLED") {
+        return NextResponse.json(
+          {
+            ok: false,
+            message:
+              "پس از تایید یا کنسل، محاسبه مجدد مجاز نیست — مراحل قبل قفل هستند",
+          },
+          { status: 409 },
+        );
+      }
       const result = await labCalculateMostamari(trId, typeId);
       return NextResponse.json({ ...result, ok: true });
     }
 
     if (action === "approve" || action === "cancel") {
+      const typeIdRaw =
+        action === "cancel" ? "cancelled" : String(body?.typeId || "");
+      if (
+        action !== "cancel" &&
+        typeIdRaw &&
+        !canUseMostamari(access, typeIdRaw)
+      ) {
+        return forbiddenType();
+      }
+      if (action === "approve" && !access.canApprove) {
+        return NextResponse.json(
+          { ok: false, message: "تایید برای حساب شما مجاز نیست" },
+          { status: 403 },
+        );
+      }
       const result = await labApproveMostamari({
         trId: Number(body?.trId || 0),
-        typeId: (action === "cancel"
-          ? "cancelled"
-          : body?.typeId) as MostamariTypeId | "cancelled",
+        typeId: typeIdRaw as MostamariTypeId | "cancelled",
         yearMonth: String(body?.yearMonth || ""),
         username: user.username,
         cancelled: action === "cancel" || !!body?.cancelled,

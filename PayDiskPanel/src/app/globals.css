@@ -504,6 +504,13 @@ table.data .col-actions {
   color: var(--brand-deep);
 }
 
+/* Completed + current (e.g. تایید after approve): keep active fill with ✓ */
+.stepper-item.is-active.is-done .stepper-dot {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: white;
+}
+
 .stepper-label {
   font-size: 0.75rem;
   color: var(--ink-soft);

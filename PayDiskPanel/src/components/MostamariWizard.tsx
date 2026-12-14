@@ -44,8 +44,6 @@ import {
   type MostamariExportIbnScope,
 } from "@/lib/mostamari/export-formats";
 import { defaultMostamariTxnTitle } from "@/lib/format";
-import { MostamariPayFilterPanel } from "@/components/MostamariPayFilterPanel";
-
 function todayIso() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -184,6 +182,11 @@ export function MostamariWizard() {
   const [typeId, setTypeId] = useState<MostamariTypeId | "">(
     urlType || inferredFromKy || "",
   );
+  /** ACL-filtered types from API — empty until /me or wizard meta loads. */
+  const [allowedTypes, setAllowedTypes] = useState<typeof MOSTAMARI_TYPES>([]);
+  const [typesAclReady, setTypesAclReady] = useState(false);
+  const [canCreateAccess, setCanCreateAccess] = useState(true);
+  const [canApproveAccess, setCanApproveAccess] = useState(true);
   const [title, setTitle] = useState("");
   const [date, setDate] = useState(todayIso());
   const [trId, setTrId] = useState<number | null>(urlTrId);
@@ -362,7 +365,6 @@ export function MostamariWizard() {
   /** Existing or already-calculated transactions: title/period are read-only. */
   /** Existing txn: type/title/date are fixed after create — no edit from step 1. */
   const txnCreated = !!trId;
-  const defineFieldsLocked = txnCreated || payedRows > 0;
   /** Status/copy for rows already present — draft only if this txn’s rows are in Draft. */
   const hasDraftRows = paySource === "draft";
   const hasLiveRows = paySource === "live";
@@ -370,10 +372,20 @@ export function MostamariWizard() {
     !!trId &&
     approved &&
     (payedRows > 0 || listLoaded || listTotal > 0 || hasLiveRows);
+  /** After approve, prior write steps must not re-run calc / redefine. */
+  const approvedLocked = approved || ky === "CANCELLED";
+  const defineFieldsLocked =
+    txnCreated || payedRows > 0 || approvedLocked;
   /** Draft mode + live already written → calculate runs as dry-run (no Draft write). */
   const calcIsDryRunOnly = calcDraft && hasLiveRows;
   const alreadyCalculated =
     hasDraftRows || hasLiveRows || (!calcDraft && payedRows > 0);
+  const listColumnTitlesFa: Record<string, string> = {
+    ...MOSTAMARI_OPS_LIST_COL_FA,
+    payStatus: "وضعیت پرداخت",
+    holdReason: "علت عدم پرداخت",
+    holdId: "شناسه برگشتی",
+  };
   /** Block قبلی/ادامه/stepper while any long action runs — leaving the step aborts UX mid-flight. */
   const navLocked =
     busy ||
@@ -873,6 +885,44 @@ export function MostamariWizard() {
     goNext();
   }
 
+  const applyAllowedTypes = useCallback(
+    (types: unknown, allowedIds: unknown) => {
+      if (Array.isArray(types)) {
+        const mapped = types
+          .map((t) => {
+            const id = String((t as { id?: string }).id || "") as MostamariTypeId;
+            return getMostamariType(id);
+          })
+          .filter(Boolean) as typeof MOSTAMARI_TYPES;
+        setAllowedTypes(mapped);
+        setTypesAclReady(true);
+        return;
+      }
+      if (Array.isArray(allowedIds)) {
+        const set = new Set(allowedIds.map(String));
+        setAllowedTypes(MOSTAMARI_TYPES.filter((t) => set.has(t.id)));
+        setTypesAclReady(true);
+        return;
+      }
+      // null = unrestricted (admin / pre-ACL)
+      if (allowedIds === null) {
+        setAllowedTypes([...MOSTAMARI_TYPES]);
+        setTypesAclReady(true);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!typesAclReady || txnCreated) return;
+    if (typeId && allowedTypes.length && !allowedTypes.some((t) => t.id === typeId)) {
+      setTypeId("");
+    }
+    if (!typeId && allowedTypes.length === 1) {
+      setTypeId(allowedTypes[0]!.id);
+    }
+  }, [typesAclReady, allowedTypes, typeId, txnCreated]);
+
   const loadMeta = useCallback(async () => {
     try {
       const res = await fetch("/api/wizard/mostamari");
@@ -881,11 +931,17 @@ export function MostamariWizard() {
         setLabOk(!!data.labWrites);
         if (typeof data.calcDraft === "boolean") setCalcDraft(!!data.calcDraft);
         setDb(data.dbLabel || data.mode || "");
+        applyAllowedTypes(data.types, data.access?.allowedMostamariIds);
+        if (data.access) {
+          setCanCreateAccess(!!data.access.canCreate);
+          setCanApproveAccess(!!data.access.canApprove);
+          setIsAdmin(data.access.role === "admin");
+        }
       }
     } catch {
       /* ignore */
     }
-  }, []);
+  }, [applyAllowedTypes]);
 
   useEffect(() => {
     fetch("/api/auth/me")
@@ -893,9 +949,14 @@ export function MostamariWizard() {
       .then((d) => {
         const role = d?.access?.role || d?.user?.role;
         setIsAdmin(!!d?.ok && (role === "admin" || !!d?.access?.canSeeSettings));
+        if (d?.ok && d?.access) {
+          applyAllowedTypes(undefined, d.access.allowedMostamariIds);
+          setCanCreateAccess(!!d.access.canCreate);
+          setCanApproveAccess(!!d.access.canApprove);
+        }
       })
       .catch(() => setIsAdmin(false));
-  }, []);
+  }, [applyAllowedTypes]);
 
   const loadTxn = useCallback(async (id: number) => {
     setLoadingTxn(true);
@@ -909,6 +970,12 @@ export function MostamariWizard() {
             "بارگذاری تراکنش مستمری ناموفق — هدف دیتابیس را بررسی کنید (lab/155/157)",
         );
         return;
+      }
+      applyAllowedTypes(data.types, data.access?.allowedMostamariIds);
+      if (data.access) {
+        setCanCreateAccess(!!data.access.canCreate);
+        setCanApproveAccess(!!data.access.canApprove);
+        if (data.access.role === "admin") setIsAdmin(true);
       }
       const h = data.header;
       setTrId(Number(h.Id));
@@ -977,7 +1044,7 @@ export function MostamariWizard() {
     } finally {
       setLoadingTxn(false);
     }
-  }, [urlType]);
+  }, [urlType, applyAllowedTypes]);
 
   useEffect(() => {
     void loadMeta();
@@ -1027,6 +1094,15 @@ export function MostamariWizard() {
     if (step !== "sayahMatch") return;
     setBankActionActive(null);
   }, [step]);
+
+  /** Approve step: show draft/live pay table without requiring a prior payList visit. */
+  useEffect(() => {
+    if (step !== "approve" || !trId || listLoading) return;
+    if (listLoaded && listRows.length > 0) return;
+    setListActionActive("load");
+    void loadList(trId, 1, listPageSize);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once when entering approve
+  }, [step, trId]);
 
   async function post(body: Record<string, unknown>) {
     setBusy(true);
@@ -1214,8 +1290,9 @@ export function MostamariWizard() {
   }
 
   const listColumns = useMemo(() => {
+    const hideRawEn = new Set(["ReceiverNID", "CID", "SupplyLocationId"]);
     if (listRows.length) {
-      const keys = Object.keys(listRows[0]!);
+      const keys = Object.keys(listRows[0]!).filter((k) => !hideRawEn.has(k));
       const ordered = MOSTAMARI_OPS_LIST_COLS.filter((c) => keys.includes(c));
       const extra = keys.filter(
         (k) => !(MOSTAMARI_OPS_LIST_COLS as readonly string[]).includes(k),
@@ -1249,29 +1326,83 @@ export function MostamariWizard() {
       <nav className="stepper" aria-label="مراحل مستمری">
         {pipeline.map((s, i) => {
           const active = s.id === step;
-          const done = i < idx || !!skipped[s.id];
+          /** Real progress — not only “index before current”. */
+          const progressDone = (() => {
+            switch (s.id) {
+              case "type":
+              case "define":
+                return txnCreated;
+              case "sayahMatch":
+                return (
+                  !!skipped.sayahMatch ||
+                  sayahGateOk ||
+                  alreadyCalculated ||
+                  approved
+                );
+              case "calculate":
+                return alreadyCalculated || approved || payedRows > 0;
+              case "report":
+                return (
+                  !!skipped.report ||
+                  alreadyCalculated ||
+                  approved ||
+                  i < idx
+                );
+              case "ibn":
+                return !!skipped.ibn || alreadyCalculated || approved || i < idx;
+              case "payList":
+                return (
+                  listLoaded ||
+                  listTotal > 0 ||
+                  approved ||
+                  !!skipped.payList ||
+                  i < idx
+                );
+              case "pairSync":
+                return !!skipped.pairSync || i < idx;
+              case "bankPrep":
+                return !!skipped.bankPrep || !!bankToken || i < idx;
+              case "approve":
+                return approved || ky === "CANCELLED";
+              case "postPay":
+                return !!skipped.postPay;
+              default:
+                return false;
+            }
+          })();
+          const done = progressDone || i < idx || !!skipped[s.id];
           // Created txn: type is locked — don't reopen step 1 for editing.
           const typeLocked = txnCreated && s.id === "type";
-          const stepNavBlocked = typeLocked || navLocked;
+          // After approve: block write steps (define / sayah / calculate).
+          const afterApproveWriteLocked =
+            approvedLocked &&
+            (s.id === "define" ||
+              s.id === "sayahMatch" ||
+              s.id === "calculate");
+          const stepNavBlocked =
+            typeLocked || navLocked || afterApproveWriteLocked;
+          const showDone = done || typeLocked || afterApproveWriteLocked;
           return (
             <button
               key={s.id}
               type="button"
-              className={`stepper-item ${active ? "is-active" : ""} ${done || typeLocked ? "is-done" : ""}`}
+              className={`stepper-item ${active ? "is-active" : ""} ${showDone ? "is-done" : ""}`}
               title={
                 typeLocked
                   ? "نوع تراکنش پس از ثبت قابل تغییر نیست"
-                  : navLocked
-                    ? "تا پایان عملیات جاری نمی‌توانید مرحله را عوض کنید"
-                    : s.label
+                  : afterApproveWriteLocked
+                    ? "پس از تایید، محاسبه و مراحل قبل قفل هستند"
+                    : navLocked
+                      ? "تا پایان عملیات جاری نمی‌توانید مرحله را عوض کنید"
+                      : s.label
               }
               disabled={stepNavBlocked}
               onClick={() => {
                 if (stepNavBlocked) return;
-                if (i <= idx || trId) setStep(s.id);
+                if (i <= idx || trId || done) setStep(s.id);
               }}
             >
-              <div className="stepper-dot">{done && !active ? "✓" : i + 1}</div>
+              <div className="stepper-dot">{showDone ? "✓" : i + 1}</div>
               <div className="stepper-label">
                 {s.label}
                 {s.optional ? (
@@ -1308,7 +1439,7 @@ export function MostamariWizard() {
               placeholder="یک نوع را انتخاب کنید"
               value={typeId || ""}
               disabled={txnCreated}
-              options={MOSTAMARI_TYPES.map((t) => ({
+              options={allowedTypes.map((t) => ({
                 value: t.id,
                 label: t.shortFa,
                 title: t.titleFa,
@@ -1320,6 +1451,11 @@ export function MostamariWizard() {
               }}
             />
           </div>
+          {!txnCreated && typesAclReady && !allowedTypes.length ? (
+            <p className="text-sm text-[var(--bad)]">
+              هیچ نوع مستمری برای حساب شما مجاز نیست — از ادمین در تنظیمات دسترسی بخواهید.
+            </p>
+          ) : null}
           {txnCreated ? (
             <p className="text-xs text-[var(--ink-soft)]">
               تراکنش #{trId} قبلاً ثبت شده — نوع قابل تغییر نیست. برای کار روی این تراکنش از
@@ -1328,12 +1464,26 @@ export function MostamariWizard() {
           ) : null}
           <NavButtons
             busy={navLocked}
-            nextDisabled={!typeId}
+            nextDisabled={
+              !typeId ||
+              (!txnCreated &&
+                (!canCreateAccess ||
+                  (allowedTypes.length > 0 &&
+                    !allowedTypes.some((t) => t.id === typeId))))
+            }
             nextLabel={txnCreated ? "ادامه" : undefined}
             onNext={() => {
               if (navLocked) return;
               if (txnCreated) {
                 setStep(payedRows > 0 ? "calculate" : "define");
+                return;
+              }
+              if (
+                allowedTypes.length &&
+                typeId &&
+                !allowedTypes.some((t) => t.id === typeId)
+              ) {
+                setError("این نوع مستمری برای حساب شما مجاز نیست");
                 return;
               }
               if (selectedType) {
@@ -1443,11 +1593,16 @@ export function MostamariWizard() {
 
       {step === "sayahMatch" ? (
         <div className="space-y-4">
+          {approvedLocked ? (
+            <p className="text-sm text-[#8a6d1d] bg-[#fff8e6] rounded-xl px-4 py-3">
+              این تراکنش تایید شده است — تطبیق شبا و مراحل قبل قفل هستند.
+            </p>
+          ) : null}
           <SayahMatchPanel
             scope={payedRows > 0 && trId ? "mostamari-pay" : "mostamari-ibn"}
             trId={trId}
             isAdmin={isAdmin}
-            busy={navLocked}
+            busy={navLocked || approvedLocked}
             onBusy={setPanelBusy}
             onError={setError}
             gateOk={sayahGateOk}
@@ -1458,10 +1613,12 @@ export function MostamariWizard() {
             onPrev={goPrev}
             nextLabel="ادامه به محاسبه"
             nextDisabled={
+              approvedLocked ||
               !sayahChecked ||
               (!sayahGateOk && !isAdmin && !skipped.sayahMatch)
             }
             onNext={() => {
+              if (approvedLocked) return;
               if (!sayahGateOk && isAdmin) {
                 setSkipped((s) => ({ ...s, sayahMatch: true }));
               }
@@ -1473,9 +1630,18 @@ export function MostamariWizard() {
               <button
                 type="button"
                 className={`btn ${bankActionActive === "missing-ibn" ? "btn-primary" : "btn-ghost"}`}
-                disabled={!trId || (busy && bankActionActive === "missing-ibn") || panelBusy}
+                disabled={
+                  !trId ||
+                  approvedLocked ||
+                  (busy && bankActionActive === "missing-ibn") ||
+                  panelBusy
+                }
                 title={
-                  !trId ? "ابتدا تراکنش را ثبت کنید" : "نمایش ردیف‌های فاقد شبا"
+                  approvedLocked
+                    ? "پس از تایید قفل است"
+                    : !trId
+                      ? "ابتدا تراکنش را ثبت کنید"
+                      : "نمایش ردیف‌های فاقد شبا"
                 }
                 onClick={() => {
                   setBankActionActive("missing-ibn");
@@ -1516,7 +1682,7 @@ export function MostamariWizard() {
                 ]}
                 columnTitles={{
                   NIDMadadjo: "کد ملی مددجو",
-                  ReceiverNID: "ReceiverNID صاحب حساب",
+                  ReceiverNID: "کد ملی صاحب حساب",
                   nidSame: "یکسان؟",
                   FirstName: "نام",
                   LastName: "نام خانوادگی",
@@ -1558,7 +1724,7 @@ export function MostamariWizard() {
                 نوع تراکنش مشخص نیست — یک نوع انتخاب کنید.
               </p>
               <div className="flex flex-wrap gap-2">
-                {MOSTAMARI_TYPES.map((t) => (
+                {allowedTypes.map((t) => (
                   <button
                     key={t.id}
                     type="button"
@@ -1586,7 +1752,12 @@ export function MostamariWizard() {
                   : "هنوز محاسبه نشده"}
             </strong>
           </div>
-          {payedRows > 0 && !calcRunning ? (
+          {approvedLocked ? (
+            <div className="rounded-xl bg-[#fff8e6] text-[#8a6d1d] px-4 py-3 text-sm">
+              این تراکنش تایید شده است — محاسبه مجدد ممکن نیست. برای ادامه به مراحل بعد
+              بروید.
+            </div>
+          ) : payedRows > 0 && !calcRunning ? (
             <div className="rounded-xl bg-[#e8f4ee] text-[#1f7a4d] px-4 py-3 text-sm">
               این تراکنش قبلاً محاسبه شده است. ادامه دهید یا در صورت نیاز «محاسبه مجدد» را
               بزنید.
@@ -1630,13 +1801,20 @@ export function MostamariWizard() {
           ) : null}
           <NavButtons
             onPrev={goPrev}
-            actionLabel={alreadyCalculated ? "محاسبه مجدد" : "محاسبه"}
+            actionLabel={
+              approvedLocked
+                ? "محاسبه قفل است"
+                : alreadyCalculated
+                  ? "محاسبه مجدد"
+                  : "محاسبه"
+            }
             actionPrimary
             actionDisabled={
               !trId ||
               !typeId ||
               !labOk ||
               calcRunning ||
+              approvedLocked ||
               (!sayahGateOk &&
                 !skipped.sayahMatch &&
                 !alreadyCalculated &&
@@ -1646,11 +1824,13 @@ export function MostamariWizard() {
             actionBusy={calcRunning || busy}
             onAction={async () => {
               if (!trId || !typeId) return;
+              if (approvedLocked) {
+                setError("پس از تایید نمی‌توان محاسبه را دوباره اجرا کرد.");
+                return;
+              }
               if (alreadyCalculated) {
                 const ok = window.confirm(
-                  approved
-                    ? "این تراکنش تایید شده است. محاسبه مجدد ردیف‌های فعلی را دوباره می‌سازد. ادامه؟"
-                    : "محاسبه قبلاً انجام شده. محاسبه مجدد ردیف‌ها را دوباره می‌سازد. ادامه؟",
+                  "محاسبه قبلاً انجام شده. محاسبه مجدد ردیف‌ها را دوباره می‌سازد. ادامه؟",
                 );
                 if (!ok) return;
               }
@@ -1912,8 +2092,6 @@ export function MostamariWizard() {
           </p>
           <NavButtons
             onPrev={goPrev}
-            optional
-            onSkip={skipOptional}
             actionLabel="بررسی شباهای تکراری"
             actionPrimary
             busy={navLocked}
@@ -1932,7 +2110,7 @@ export function MostamariWizard() {
           />
           {!ibnChecked ? (
             <p className="text-xs text-[var(--ink-soft)]">
-              هنوز بررسی انجام نشده — دکمهٔ بالا را بزنید یا از مرحله رد شوید.
+              هنوز بررسی انجام نشده — دکمهٔ بالا را بزنید.
             </p>
           ) : ibnRows.length === 0 ? (
             <p className="text-sm text-[var(--brand)]">حساب تکراری یافت نشد.</p>
@@ -1955,7 +2133,8 @@ export function MostamariWizard() {
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">لیست پرداخت</h2>
           <p className="text-sm text-[var(--ink-soft)] leading-7">
-            لیست مستمری‌بگیران این تراکنش را ببینید یا دانلود کنید.
+            پیش‌نمایش مستمری‌بگیران این تراکنش. دانلود فایل پس از تایید در مرحله بعد فعال
+            می‌شود.
           </p>
           <div className="flex flex-wrap items-center gap-2 w-full">
             <button
@@ -1978,23 +2157,6 @@ export function MostamariWizard() {
             >
               {listLoading ? <LoadingSpinner size="sm" inline /> : null}
               بارگذاری لیست
-            </button>
-            <button
-              type="button"
-              className={`btn ${listActionActive === "download" ? "btn-primary" : "btn-ghost"}`}
-              disabled={!canDownloadDiskette || exportBusy}
-              title={
-                canDownloadDiskette
-                  ? "انتخاب قالب و نوع لیست (با شبا / بدون شبا / همه)"
-                  : "پس از محاسبه و وجود ردیف پرداخت فعال می‌شود"
-              }
-              onClick={() => {
-                setListActionActive("download");
-                openExportModal();
-              }}
-            >
-              {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
-              دانلود لیست
             </button>
             <button
               type="button"
@@ -2030,7 +2192,7 @@ export function MostamariWizard() {
           </div>
           <FaDataTable
             columns={listColumns}
-            columnTitles={{ ...MOSTAMARI_OPS_LIST_COL_FA }}
+            columnTitles={listColumnTitlesFa}
             rows={listRows}
             empty="ردیفی نیست — «بارگذاری لیست» را بزنید"
             page={listPage}
@@ -2171,36 +2333,24 @@ export function MostamariWizard() {
       {step === "approve" ? (
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">تایید پرداخت</h2>
-          <div className="grid sm:grid-cols-2 gap-3 max-w-xl">
-            <div className="field">
-              <label htmlFor="mst-year">سال/ماه</label>
-              <input
-                id="mst-year"
-                value={yearMonth}
-                readOnly
-                disabled
-                placeholder={jalaliYearMonth()}
-                dir="ltr"
-              />
-            </div>
-            <div className="field">
-              <label>نوع تایید</label>
-              <div className="mt-2 text-sm font-semibold">
-                {selectedType?.shortFa || "—"}
-              </div>
-            </div>
-          </div>
-          {trId ? (
-            <MostamariPayFilterPanel
-              trId={trId}
-              disabled={approveRunning || ky === "CANCELLED"}
-            />
-          ) : null}
-          {approved ? (
-            <p className="text-sm text-[var(--brand)]">این تراکنش قبلاً تایید شده است.</p>
-          ) : null}
+          <p className="text-sm text-[var(--ink-soft)] leading-7">
+            همان لیست مرحله قبل را ببینید و تایید کنید. پس از تایید، دکمهٔ «دانلود دیسکت»
+            فعال می‌شود.
+            {yearMonth ? (
+              <>
+                {" "}
+                · دوره: <span dir="ltr">{yearMonth}</span>
+                {selectedType?.shortFa ? ` · ${selectedType.shortFa}` : ""}
+              </>
+            ) : null}
+          </p>
           {ky === "CANCELLED" ? (
             <p className="text-sm text-[var(--bad)]">این تراکنش کنسل‌شده علامت خورده است.</p>
+          ) : null}
+          {approved ? (
+            <p className="text-sm text-[var(--brand)]">
+              تایید شده — می‌توانید دیسکت را دانلود کنید.
+            </p>
           ) : null}
           {!approved &&
           ky !== "CANCELLED" &&
@@ -2243,119 +2393,161 @@ export function MostamariWizard() {
               </p>
             </div>
           ) : null}
-          <NavButtons
-            onPrev={goPrev}
-            actionLabel={
-              approved
-                ? "قبلا تایید شده"
-                : approveRunning
-                  ? "در حال ارتقا…"
-                  : "تایید پرداخت این تراکنش"
-            }
-            actionPrimary
-            actionDisabled={
-              !trId ||
-              !typeId ||
-              !labOk ||
-              yearMonth.length !== 6 ||
-              approved ||
-              approveRunning ||
-              ky === "CANCELLED" ||
-              (calcDraft
-                ? !hasDraftRows && !hasLiveRows
-                : payedRows <= 0)
-            }
-            busy={navLocked}
-            actionBusy={busy || approveRunning}
-            onAction={async () => {
-              if (!trId || !typeId) return;
-              if (approved || ky === "CANCELLED" || approveRunning) return;
-              if (calcDraft ? !hasDraftRows && !hasLiveRows : payedRows <= 0) {
-                setError("قبل از تایید باید محاسبه نوشته شده باشد.");
-                return;
-              }
-              const data = await post({
-                action: "approve",
-                trId,
-                typeId,
-                yearMonth,
-              });
-              if (!data) return;
-              if (data.fileName) setBankToken(String(data.fileName));
-
-              if (data.promoting) {
-                setApproveRunning(true);
-                setApprovePct(2);
-                setApproveElapsed(0);
-                setApproveRows(null);
-                setMsg(data.message || "ارتقا در پس‌زمینه شروع شد");
-                const started = Date.now();
-                const expectedSec = 180;
-                const tick = window.setInterval(() => {
-                  const elapsed = Math.floor((Date.now() - started) / 1000);
-                  setApproveElapsed(elapsed);
-                  setApprovePct((prev) => {
-                    const timePct =
-                      92 * (1 - Math.exp(-elapsed / Math.max(45, expectedSec)));
-                    return Math.max(prev, Math.min(92, timePct));
-                  });
-                }, 1000);
-                const poll = window.setInterval(() => {
+          <div className="flex flex-wrap items-center gap-2 w-full">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={navLocked}
+              onClick={goPrev}
+            >
+              قبلی
+            </button>
+            <button
+              type="button"
+              className={`btn ${listActionActive === "load" ? "btn-primary" : "btn-ghost"}`}
+              disabled={!trId || listLoading || approveRunning}
+              onClick={() => {
+                if (!trId) return;
+                setListActionActive("load");
+                void loadList(trId, 1, listPageSize);
+              }}
+            >
+              {listLoading ? <LoadingSpinner size="sm" inline /> : null}
+              بارگذاری لیست
+            </button>
+            {!approved ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={
+                  !trId ||
+                  !typeId ||
+                  !labOk ||
+                  yearMonth.length !== 6 ||
+                  approveRunning ||
+                  ky === "CANCELLED" ||
+                  (calcDraft ? !hasDraftRows && !hasLiveRows : payedRows <= 0)
+                }
+                onClick={() => {
                   void (async () => {
-                    try {
-                      const res = await fetch(
-                        `/api/wizard/mostamari?action=approve-progress&trId=${trId}`,
-                      );
-                      const prog = await res.json().catch(() => ({}));
-                      if (!res.ok || !prog.ok) return;
-                      if (prog.promotedRows != null) {
-                        setApproveRows(Number(prog.promotedRows));
-                      }
-                      if (prog.failed) {
-                        window.clearInterval(tick);
-                        window.clearInterval(poll);
-                        setApproveRunning(false);
-                        setError(
-                          prog.description ||
-                            "ارتقا پیش‌نویس ناموفق — جزئیات در Description تراکنش",
-                        );
-                        return;
-                      }
-                      if (prog.approved) {
-                        window.clearInterval(tick);
-                        window.clearInterval(poll);
-                        setApprovePct(100);
-                        setApproved(true);
-                        setKy(prog.ky || selectedType?.ky || null);
-                        setPaySource("live");
-                        setApproveRunning(false);
-                        setMsg(
-                          `تایید شد — Ky=${prog.ky || selectedType?.ky || ""}`,
-                        );
-                        goNext();
-                      } else if (prog.hasLive || prog.donePromote) {
-                        setApprovePct((p) => Math.max(p, 85));
-                      }
-                    } catch {
-                      /* ignore while promote holds locks */
+                    if (!trId || !typeId) return;
+                    if (approved || ky === "CANCELLED" || approveRunning) return;
+                    if (
+                      calcDraft ? !hasDraftRows && !hasLiveRows : payedRows <= 0
+                    ) {
+                      setError("قبل از تایید باید محاسبه نوشته شده باشد.");
+                      return;
                     }
-                  })();
-                }, 3000);
-                return;
-              }
+                    const data = await post({
+                      action: "approve",
+                      trId,
+                      typeId,
+                      yearMonth,
+                    });
+                    if (!data) return;
+                    if (data.fileName) setBankToken(String(data.fileName));
 
-              setApproved(true);
-              setKy(data.ky || selectedType?.ky || null);
-              goNext();
-            }}
-            nextLabel="ادامه"
-            nextDisabled={!approved || approveRunning}
-            onNext={goNext}
-          >
+                    if (data.promoting) {
+                      setApproveRunning(true);
+                      setApprovePct(2);
+                      setApproveElapsed(0);
+                      setApproveRows(null);
+                      setMsg(data.message || "ارتقا در پس‌زمینه شروع شد");
+                      const started = Date.now();
+                      const expectedSec = 180;
+                      const tick = window.setInterval(() => {
+                        const elapsed = Math.floor((Date.now() - started) / 1000);
+                        setApproveElapsed(elapsed);
+                        setApprovePct((prev) => {
+                          const timePct =
+                            92 *
+                            (1 - Math.exp(-elapsed / Math.max(45, expectedSec)));
+                          return Math.max(prev, Math.min(92, timePct));
+                        });
+                      }, 1000);
+                      const poll = window.setInterval(() => {
+                        void (async () => {
+                          try {
+                            const res = await fetch(
+                              `/api/wizard/mostamari?action=approve-progress&trId=${trId}`,
+                            );
+                            const prog = await res.json().catch(() => ({}));
+                            if (!res.ok || !prog.ok) return;
+                            if (prog.promotedRows != null) {
+                              setApproveRows(Number(prog.promotedRows));
+                            }
+                            if (prog.failed) {
+                              window.clearInterval(tick);
+                              window.clearInterval(poll);
+                              setApproveRunning(false);
+                              setError(
+                                prog.description ||
+                                  "ارتقا پیش‌نویس ناموفق — جزئیات در Description تراکنش",
+                              );
+                              return;
+                            }
+                            if (prog.approved) {
+                              window.clearInterval(tick);
+                              window.clearInterval(poll);
+                              setApprovePct(100);
+                              setApproved(true);
+                              setKy(prog.ky || selectedType?.ky || null);
+                              setPaySource("live");
+                              setApproveRunning(false);
+                              setMsg(
+                                `تایید شد — Ky=${prog.ky || selectedType?.ky || ""} · اکنون دانلود دیسکت فعال است`,
+                              );
+                              if (trId) void loadList(trId, 1, listPageSize);
+                            } else if (prog.hasLive || prog.donePromote) {
+                              setApprovePct((p) => Math.max(p, 85));
+                            }
+                          } catch {
+                            /* ignore while promote holds locks */
+                          }
+                        })();
+                      }, 3000);
+                      return;
+                    }
+
+                    setApproved(true);
+                    setKy(data.ky || selectedType?.ky || null);
+                    setMsg(
+                      `تایید شد — Ky=${data.ky || selectedType?.ky || ""} · اکنون دانلود دیسکت فعال است`,
+                    );
+                    if (trId) void loadList(trId, 1, listPageSize);
+                  })();
+                }}
+              >
+                {approveRunning ? <LoadingSpinner size="sm" inline /> : null}
+                {approveRunning ? "در حال ارتقا…" : "تایید"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`btn ${bankActionActive === "download" || bankModalOpen ? "btn-primary" : "btn-ghost"}`}
+                disabled={!canDownloadDiskette || exportBusy || busy}
+                title="دانلود دیسکت — CSV / اکسل / TSV / متن بانک"
+                onClick={openBankModal}
+              >
+                {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
+                دانلود دیسکت
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={!approved || approveRunning || navLocked}
+              onClick={() => {
+                setListActionActive(null);
+                goNext();
+              }}
+            >
+              ادامه
+            </button>
             <button
               type="button"
               className="btn btn-ghost text-[var(--bad)]"
-              disabled={busy || !trId || !labOk}
+              disabled={busy || !trId || !labOk || approveRunning || approved}
               onClick={async () => {
                 if (!trId) return;
                 if (
@@ -2377,7 +2569,50 @@ export function MostamariWizard() {
             >
               کنسل به‌خاطر سقف بودجه
             </button>
-          </NavButtons>
+            <label className="text-sm flex items-center gap-2 ms-auto shrink-0">
+              <span>تعداد در هر صفحه</span>
+              <select
+                className="btn btn-ghost"
+                value={listPageSize}
+                disabled={listLoading || !trId || approveRunning}
+                onChange={(e) => {
+                  const n = Number(e.target.value) || 10;
+                  setListPageSize(n);
+                  setListActionActive("load");
+                  if (trId) void loadList(trId, 1, n);
+                }}
+              >
+                {PAGE_SIZE_OPTIONS.map((n) => (
+                  <option key={n} value={n}>
+                    {n.toLocaleString("fa-IR")}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <FaDataTable
+            columns={listColumns}
+            columnTitles={listColumnTitlesFa}
+            rows={listRows}
+            empty={
+              approved
+                ? "ردیفی نیست — «بارگذاری لیست» را بزنید"
+                : "پیش‌نویس را با «بارگذاری لیست» ببینید، سپس تایید کنید"
+            }
+            page={listPage}
+            totalPages={listTotalPages}
+            total={listTotal}
+            loading={listLoading}
+            onPageChange={(p) => {
+              if (!trId) return;
+              void loadList(trId, p, listPageSize);
+            }}
+          />
+          {bankToken && approved ? (
+            <p className="text-xs text-[var(--brand)]" dir="ltr">
+              FileName: {bankToken}
+            </p>
+          ) : null}
         </div>
       ) : null}
 

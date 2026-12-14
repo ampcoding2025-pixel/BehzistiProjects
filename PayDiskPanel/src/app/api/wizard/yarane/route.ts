@@ -57,6 +57,7 @@ export async function GET(req: Request) {
     access: {
       role: access.role,
       allowedSupplyIds: access.allowedSupplyIds,
+      allowedMostamariIds: access.allowedMostamariIds,
       canCreate: access.canCreate,
       canApprove: access.canApprove,
     },

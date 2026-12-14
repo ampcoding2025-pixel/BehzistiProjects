@@ -169,6 +169,11 @@ export function YaraneWizard() {
   const [canCreate, setCanCreate] = useState(true);
   const [canApproveAccess, setCanApproveAccess] = useState(true);
   const [isAdmin, setIsAdmin] = useState(false);
+  /** null = unrestricted; [] = none; number[] = granted یارانه supplies */
+  const [allowedSupplyIds, setAllowedSupplyIds] = useState<number[] | null>(null);
+  const [allowedMostamariIds, setAllowedMostamariIds] = useState<string[] | null>(
+    null,
+  );
   const [calcDraft, setCalcDraft] = useState(false);
   const [paySource, setPaySource] = useState<"live" | "draft" | "none">("none");
   const [sayahChecked, setSayahChecked] = useState(false);
@@ -375,6 +380,20 @@ export function YaraneWizard() {
         setCanCreate(!!d.access.canCreate);
         setCanApproveAccess(!!d.access.canApprove);
         setIsAdmin(d.access.role === "admin");
+        if ("allowedSupplyIds" in d.access) {
+          setAllowedSupplyIds(
+            d.access.allowedSupplyIds == null
+              ? null
+              : (d.access.allowedSupplyIds as number[]),
+          );
+        }
+        if ("allowedMostamariIds" in d.access) {
+          setAllowedMostamariIds(
+            d.access.allowedMostamariIds == null
+              ? null
+              : (d.access.allowedMostamariIds as string[]),
+          );
+        }
       }
     } catch {
       /* keep last known labOk/db — don't flash false read-only */
@@ -834,7 +853,32 @@ export function YaraneWizard() {
         style={{ gridTemplateColumns: `repeat(${WIZARD_STEPS.length}, minmax(0, 1fr))` }}
       >
         {WIZARD_STEPS.map((s, i) => {
-          const state = i === idx ? "is-active" : i < idx ? "is-done" : "";
+          const progressDone = (() => {
+            switch (s.id) {
+              case "family":
+              case "type":
+                return !!trId;
+              case "sayahMatch":
+                return payedRows > 0 || approved;
+              case "calculate":
+                return payedRows > 0 || approved;
+              case "report":
+              case "payList":
+                return payedRows > 0 || approved || i < idx;
+              case "approve":
+                return approved;
+              default:
+                return false;
+            }
+          })();
+          const done = progressDone || i < idx;
+          const active = i === idx;
+          const state = [
+            active ? "is-active" : "",
+            done ? "is-done" : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
           return (
             <button
               key={s.id}
@@ -843,7 +887,7 @@ export function YaraneWizard() {
               onClick={() => goToStep(s.id)}
               title={s.optional ? `${s.label} (اختیاری)` : s.label}
             >
-              <div className="stepper-dot">{i < idx ? "✓" : i + 1}</div>
+              <div className="stepper-dot">{done ? "✓" : i + 1}</div>
               <div className="stepper-label">
                 <div>{s.label}</div>
                 {s.optional ? (
@@ -881,36 +925,61 @@ export function YaraneWizard() {
             </>
           ) : (
             <>
-              <div className="grid sm:grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  className={`type-card text-right ${family === "yarane" ? "is-selected" : ""}`}
-                  onClick={() => setFamily("yarane")}
-                >
-                  <div className="font-semibold">یارانه مراکز</div>
-                </button>
-                <button
-                  type="button"
-                  className={`type-card text-right ${family === "mostamari" ? "is-selected" : ""}`}
-                  onClick={() => setFamily("mostamari")}
-                >
-                  <div className="font-semibold">مستمری</div>
-                </button>
-              </div>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={!family}
-                onClick={() => {
-                  if (family === "mostamari") {
-                    router.push("/request/new?family=mostamari");
-                    return;
-                  }
-                  setStep("type");
-                }}
-              >
-                ادامه
-              </button>
+              {(() => {
+                const canYarane =
+                  allowedSupplyIds === null || allowedSupplyIds.length > 0;
+                const canMostamari =
+                  allowedMostamariIds === null ||
+                  allowedMostamariIds.length > 0;
+                return (
+                  <>
+                    {!canYarane && !canMostamari ? (
+                      <p className="text-sm text-[var(--bad)]">
+                        هیچ نوع دیسکت برای حساب شما مجاز نیست — از ادمین در تنظیمات
+                        دسترسی بخواهید.
+                      </p>
+                    ) : null}
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      {canYarane ? (
+                        <button
+                          type="button"
+                          className={`type-card text-right ${family === "yarane" ? "is-selected" : ""}`}
+                          onClick={() => setFamily("yarane")}
+                        >
+                          <div className="font-semibold">یارانه مراکز</div>
+                        </button>
+                      ) : null}
+                      {canMostamari ? (
+                        <button
+                          type="button"
+                          className={`type-card text-right ${family === "mostamari" ? "is-selected" : ""}`}
+                          onClick={() => setFamily("mostamari")}
+                        >
+                          <div className="font-semibold">مستمری</div>
+                        </button>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      disabled={
+                        !family ||
+                        (family === "yarane" && !canYarane) ||
+                        (family === "mostamari" && !canMostamari)
+                      }
+                      onClick={() => {
+                        if (family === "mostamari") {
+                          router.push("/request/new?family=mostamari");
+                          return;
+                        }
+                        setStep("type");
+                      }}
+                    >
+                      ادامه
+                    </button>
+                  </>
+                );
+              })()}
             </>
           )}
         </div>

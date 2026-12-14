@@ -152,7 +152,7 @@ export function SayahMatchPanel(props: Props) {
       <p className="text-sm text-[var(--ink-soft)] leading-7">
         {props.hint || (
           <>
-            قبل از محاسبه، تعلق شبا به شناسه صاحب حساب (ReceiverNID) در سامانه سیاح بانک مرکزی
+            قبل از محاسبه، تعلق شبا به شناسه صاحب حساب در سامانه سیاح بانک مرکزی
             بررسی می‌شود تا دیسکت با عدم تطابق صادر نشود.
           </>
         )}

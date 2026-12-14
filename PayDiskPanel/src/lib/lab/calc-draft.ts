@@ -22,6 +22,13 @@ const DRAFT_PROC: Record<string, string> = {
   CalculateEmdad: "CalculateEmdad_Draft",
   CalculateHaghParastari: "CalculateHaghParastari_Draft",
   CalculateHaghParastariFamily: "CalculateHaghParastariFamily_Draft",
+  CalculateNegahdariBio: "CalculateNegahdariBio_Draft",
+  CalculateNegahdariJad: "CalculateNegahdariJad_Draft",
+  CalculateNegahdariJaygozin: "CalculateNegahdariJaygozin_Draft",
+  CalculateMade27: "CalculateMade27_Draft",
+  CalculateLavazembehdashti: "CalculateLavazembehdashti_Draft",
+  CalculateHaghParastariHessi: "CalculateHaghParastariHessi_Draft",
+  CalculateHaghParastariOtism: "CalculateHaghParastariOtism_Draft",
   CalculateMarakezYarane: "CalculateMarakezYarane_Draft",
 };
 

@@ -6,7 +6,21 @@ export type MostamariTypeId =
   | "mst-hadafmandi"
   | "mst-hagh-family"
   | "mst-hagh-spinal"
-  | "mst-emdad";
+  | "mst-emdad"
+  /** ContinusPaymentSupplyLocation 51 — پدر/مادر زیستی */
+  | "mst-negahdari-bio"
+  /** ContinusPaymentSupplyLocation 52 — جد پدری */
+  | "mst-negahdari-jad"
+  /** ContinusPaymentSupplyLocation 53 — خانواده جایگزین / فرزندان مستقل */
+  | "mst-negahdari-jaygozin"
+  /** ContinusPaymentSupplyLocation 39 — ماده ۲۷ */
+  | "mst-made27"
+  /** ContinusPaymentSupplyLocation 41 — لوازم بهداشتی */
+  | "mst-lavazem"
+  /** ContinusPaymentSupplyLocation 43 — حق پرستاری حسی/چندگانه */
+  | "mst-hagh-hessi"
+  /** ContinusPaymentSupplyLocation 54 — حق پرستاری اتیسم */
+  | "mst-hagh-otism";
 
 /**
  * Logical ops steps from «مراحل تهیه دیسکت مستمری».
@@ -68,7 +82,6 @@ export const MOSTAMARI_STEP_CATALOG: Record<MostamariStepId, MostamariStepDef> =
     id: "ibn",
     label: "شبا تکراری",
     labelEn: "IBN duplicates",
-    optional: true,
   },
   payList: {
     id: "payList",
@@ -215,6 +228,147 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     ],
     note: "همان مسیر تعریف؛ شبا تکراری و به‌روزرسانی شبای مددجویان جدید.",
   },
+  {
+    id: "mst-negahdari-bio",
+    shortFa: "نگهداری فرزندان — زیستی",
+    titleFa: "کمک هزینه نگهداری از فرزندان تحت سرپرستی پدر یا مادر زیستی",
+    ky: MOSTAMARI_KY_BY_TYPE["mst-negahdari-bio"],
+    proc: "CalculateNegahdariBio",
+    pipeline: [
+      "type",
+      "define",
+      "sayahMatch",
+      "calculate",
+      "report",
+      "ibn",
+      "payList",
+      "approve",
+      "bankPrep",
+      "postPay",
+    ],
+    note: "ContinusPaymentSupplyLocationId=51",
+  },
+  {
+    id: "mst-negahdari-jad",
+    shortFa: "نگهداری فرزندان — جد پدری",
+    titleFa: "کمک هزینه نگهداری از فرزندان تحت سرپرستی پدر بزرگ (جد پدری)",
+    ky: MOSTAMARI_KY_BY_TYPE["mst-negahdari-jad"],
+    proc: "CalculateNegahdariJad",
+    pipeline: [
+      "type",
+      "define",
+      "sayahMatch",
+      "calculate",
+      "report",
+      "ibn",
+      "payList",
+      "approve",
+      "bankPrep",
+      "postPay",
+    ],
+    note: "ContinusPaymentSupplyLocationId=52",
+  },
+  {
+    id: "mst-negahdari-jaygozin",
+    shortFa: "نگهداری فرزندان — جایگزین",
+    titleFa:
+      "کمک هزینه نگهداری از فرزندان تحت سرپرستی در خانواده جایگزین و فرزندان مستقل",
+    ky: MOSTAMARI_KY_BY_TYPE["mst-negahdari-jaygozin"],
+    proc: "CalculateNegahdariJaygozin",
+    pipeline: [
+      "type",
+      "define",
+      "sayahMatch",
+      "calculate",
+      "report",
+      "ibn",
+      "payList",
+      "approve",
+      "bankPrep",
+      "postPay",
+    ],
+    note: "ContinusPaymentSupplyLocationId=53",
+  },
+  {
+    id: "mst-made27",
+    shortFa: "ماده ۲۷",
+    titleFa: "کمک هزینه معیشت ماده ۲۷ قانون حمایت از معلولین",
+    ky: MOSTAMARI_KY_BY_TYPE["mst-made27"],
+    proc: "CalculateMade27",
+    pipeline: [
+      "type",
+      "define",
+      "sayahMatch",
+      "calculate",
+      "report",
+      "ibn",
+      "payList",
+      "approve",
+      "bankPrep",
+      "postPay",
+    ],
+    note: "ContinusPaymentSupplyLocationId=39 · Ky=MADE27",
+  },
+  {
+    id: "mst-lavazem",
+    shortFa: "لوازم بهداشتی",
+    titleFa: "کمک هزینه تامین لوازم بهداشتی",
+    ky: MOSTAMARI_KY_BY_TYPE["mst-lavazem"],
+    proc: "CalculateLavazembehdashti",
+    pipeline: [
+      "type",
+      "define",
+      "sayahMatch",
+      "calculate",
+      "report",
+      "ibn",
+      "payList",
+      "approve",
+      "bankPrep",
+      "postPay",
+    ],
+    note: "ContinusPaymentSupplyLocationId=41 · Ky=Behdashti",
+  },
+  {
+    id: "mst-hagh-hessi",
+    shortFa: "حق پرستاری حسی/چندگانه",
+    titleFa: "حق پرستاری افراد دارای معلولیت‌های حسی و چندگانه",
+    ky: MOSTAMARI_KY_BY_TYPE["mst-hagh-hessi"],
+    proc: "CalculateHaghParastariHessi",
+    pipeline: [
+      "type",
+      "define",
+      "sayahMatch",
+      "calculate",
+      "report",
+      "ibn",
+      "payList",
+      "approve",
+      "bankPrep",
+      "postPay",
+    ],
+    note: "ContinusPaymentSupplyLocationId=43 · Ky=Mst_H_PRSTRI",
+  },
+  {
+    id: "mst-hagh-otism",
+    shortFa: "حق پرستاری اتیسم",
+    titleFa: "حق پرستاری افراد دارای اختلال طیف اتیسم",
+    ky: MOSTAMARI_KY_BY_TYPE["mst-hagh-otism"],
+    proc: "CalculateHaghParastariOtism",
+    pipeline: [
+      "type",
+      "define",
+      "sayahMatch",
+      "calculate",
+      "report",
+      "ibn",
+      "payList",
+      "approve",
+      "bankPrep",
+      "postPay",
+    ],
+    note: "ContinusPaymentSupplyLocationId=54 · Ky=Mst_O_PARASTARI",
+  },
 ];
 
 /** Fallback stepper before a type is chosen. */
@@ -243,15 +397,27 @@ export function normalizeFaText(text: string) {
 
 /**
  * Guess panel type from title/description when Ky is null (common on older txns).
- * Autism nursing → spinal pipeline (same CalculateHaghParastari family in ops).
  */
 export function inferMostamariTypeFromTitle(
   text: string | null | undefined,
 ): MostamariTypeId | null {
   const t = normalizeFaText(String(text || ""));
   if (!t.trim()) return null;
+  // Negahdari farzandan — check before generic «خانواده» / nursing.
+  if (/زیست|پدر\s*یا\s*مادر|neg_bio|negahdari.?bio/.test(t)) {
+    return "mst-negahdari-bio";
+  }
+  if (/جد\s*پدر|پدر\s*بزرگ|neg_jad|negahdari.?jad/.test(t)) {
+    return "mst-negahdari-jad";
+  }
+  if (/جایگزین|جايگزين|فرزندان\s*مستقل|neg_jay|negahdari.?jay/.test(t)) {
+    return "mst-negahdari-jaygozin";
+  }
+  if (/ماده\s*27|ماده\s*۲۷|made\s*27|made27/.test(t)) return "mst-made27";
+  if (/لوازم\s*بهداشت|behdasht|lavazem/.test(t)) return "mst-lavazem";
   if (/خانواده|family|f_prstri|f-prstri/.test(t)) return "mst-hagh-family";
-  if (/اتیسم|اوتيسم|اوتیسم|autism|otesm/.test(t)) return "mst-hagh-spinal";
+  if (/اتیسم|اوتيسم|اوتیسم|autism|otesm|otism/.test(t)) return "mst-hagh-otism";
+  if (/حسی|حسي|چندگانه|hessi|h_prstri/.test(t)) return "mst-hagh-hessi";
   if (/نخاع|spinal|پرستاری|پرستاري|parastari|hagh/.test(t)) return "mst-hagh-spinal";
   if (/امداد|emdad/.test(t)) return "mst-emdad";
   if (/هدفمند|hadaf|افزایش|افزايش/.test(t)) return "mst-hadafmandi";

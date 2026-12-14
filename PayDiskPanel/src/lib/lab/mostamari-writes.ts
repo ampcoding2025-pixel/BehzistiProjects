@@ -266,6 +266,20 @@ function mostamariSupplySql(typeId: MostamariTypeId): string {
       return `(37)`;
     case "mst-hagh-family":
       return `(40)`;
+    case "mst-negahdari-bio":
+      return `(51)`;
+    case "mst-negahdari-jad":
+      return `(52)`;
+    case "mst-negahdari-jaygozin":
+      return `(53)`;
+    case "mst-made27":
+      return `(39)`;
+    case "mst-lavazem":
+      return `(41)`;
+    case "mst-hagh-hessi":
+      return `(43)`;
+    case "mst-hagh-otism":
+      return `(54)`;
     case "mst-base":
     default:
       return `(1,2,3,4,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,38)`;
@@ -850,7 +864,9 @@ export async function mostamariPaymentList(
     marhale,
     listSource,
     ibnSource,
-    holdCount: holdCount || (await countActiveMostamariHolds(trId)),
+    holdCount:
+      holdCount ||
+      (await countActiveMostamariHolds(trId).catch(() => 0)),
     payScope,
     q,
     filters,
@@ -1469,6 +1485,8 @@ export async function labApproveMostamari(opts: {
 const IT_RECEIVER_SUPPLY_IDS = [
   1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
   26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 38,
+  /* نگهداری فرزندان تحت سرپرستی */
+  51, 52, 53,
 ];
 
 const itSyncInflight = new Set<number>();

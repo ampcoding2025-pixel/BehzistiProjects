@@ -596,12 +596,38 @@ export async function listAllAccessUsers(): Promise<
 export async function replaceUserGrants(
   username: string,
   typeRefs: AccessTypeRef[],
-  opts?: { canCreate?: boolean; canApprove?: boolean; actor?: string },
+  opts?: {
+    canCreate?: boolean;
+    canApprove?: boolean;
+    actor?: string;
+    displayName?: string;
+    hqUserId?: string | null;
+  },
 ) {
   await ensurePanelAuthSchema();
+  const uid = normalizeLoginId(username);
+  // Grants live in App DB (PayDiskPanel) — independent of prod/lab/replica switch.
+  const existing = await findPanelUser(uid);
+  if (!existing) {
+    await upsertPanelUser(
+      {
+        username: uid,
+        displayName: opts?.displayName || uid,
+        role: "operator",
+        hqUserId: opts?.hqUserId || uid,
+        localBypass: false,
+      },
+      {
+        actor: opts?.actor || "settings",
+        canCreate: opts?.canCreate !== false,
+        canApprove: opts?.canApprove !== false,
+        isEnabled: true,
+      },
+    );
+  }
+
   const pool = await getAppPool();
   const sql = await getAppSql();
-  const uid = normalizeLoginId(username);
   const del = pool.request();
   del.input("username", sql.NVarChar, uid);
   await del.query(`DELETE FROM dbo.PanelUserTypeGrant WHERE Username = @username`);

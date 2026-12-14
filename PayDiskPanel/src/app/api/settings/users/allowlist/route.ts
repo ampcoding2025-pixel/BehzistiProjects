@@ -2,16 +2,32 @@ import { NextResponse } from "next/server";
 import { getSessionUser, unauthorized } from "@/lib/auth/http";
 import { lookupDbUsersByUsernames } from "@/lib/auth/db-users";
 import { loadUsers } from "@/lib/auth/users";
+import { refreshPanelUsersCache } from "@/lib/auth/panel-store";
 
 export async function GET() {
   const user = await getSessionUser();
   if (!user) return unauthorized();
 
   try {
+    // Always re-read PanelUser from App DB — sync cache often stays on DEFAULT_USERS
+    // when NSSM failed App DB earlier, so granted users (e.g. farajolah) were missing.
+    await Promise.race([
+      refreshPanelUsersCache().then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 6000)),
+    ]);
+
     const allowlist = loadUsers();
-    const dbHits = await lookupDbUsersByUsernames(
-      allowlist.map((u) => u.username),
-    );
+    let dbHits: Awaited<ReturnType<typeof lookupDbUsersByUsernames>> = {};
+    try {
+      dbHits = await Promise.race([
+        lookupDbUsersByUsernames(allowlist.map((u) => u.username)),
+        new Promise<typeof dbHits>((resolve) =>
+          setTimeout(() => resolve({}), 5000),
+        ),
+      ]);
+    } catch {
+      dbHits = {};
+    }
 
     const users = allowlist.map((u) => {
       const key = u.username.toLowerCase();
@@ -46,7 +62,7 @@ export async function GET() {
     return NextResponse.json({
       ok: true,
       noteFa:
-        "فقط این کاربران می‌توانند وارد پنل شوند. کاربران دیتابیسی باید در ۱۵۵ یا ۱۵۷ فعال باشند؛ ادمین محلی بدون عضویت در DB مجاز است.",
+        "کاربران ذخیره‌شده در دیتابیس پنل (PanelUser). کاربران HQ باید در ۱۵۵/۱۵۷ فعال باشند؛ ادمین محلی بدون عضویت در DB مجاز است.",
       users,
     });
   } catch (err) {

@@ -76,9 +76,13 @@ export function AccessSettingsPanel() {
   const loadAccess = useCallback(async () => {
     setLoading(true);
     setError(null);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 12000);
     try {
-      const res = await fetch("/api/settings/access?family=yarane");
-      const data = await res.json();
+      const res = await fetch("/api/settings/access?family=yarane", {
+        signal: ctrl.signal,
+      });
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
         setError(data.message || "بارگذاری دسترسی‌ها ناموفق");
         return;
@@ -95,9 +99,16 @@ export function AccessSettingsPanel() {
         })),
       );
       setTypeOptions(data.typeOptions || []);
-    } catch {
-      setError("خطای شبکه");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setError(
+          "بارگذاری دسترسی طول کشید — دیتابیس پنل (App DB) در دسترس نیست. دوباره تلاش کنید.",
+        );
+      } else {
+        setError("خطای شبکه");
+      }
     } finally {
+      clearTimeout(timer);
       setLoading(false);
     }
   }, []);
@@ -318,31 +329,51 @@ export function AccessSettingsPanel() {
 
   async function save() {
     if (!canEdit) return;
+    const target =
+      current ||
+      (selectedUser ? blankRow(selectedUser) : null) ||
+      rows[0] ||
+      null;
+    if (!target?.username) {
+      setError("ابتدا یک کاربر انتخاب کنید");
+      return;
+    }
     setSaving(true);
     setError(null);
     setMsg(null);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 20000);
     try {
+      // Save only the selected user into App DB — works on prod/lab/replica.
       const res = await fetch("/api/settings/access", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enforced: true, users: rows }),
+        signal: ctrl.signal,
+        body: JSON.stringify({ enforced: true, user: target }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
         setError(data.message || "ذخیره ناموفق");
         return;
       }
       setEnforced(true);
-      setMsg("دسترسی‌ها ذخیره شد");
+      setMsg(`دسترسی‌های «${target.username}» ذخیره شد`);
       setRows(
         (data.users || []).map((u: AccessRow) => ({
           ...u,
           typeRefs: Array.isArray(u.typeRefs) ? u.typeRefs : [],
         })),
       );
-    } catch {
-      setError("خطای شبکه در ذخیره");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setError(
+          "ذخیره طول کشید — اتصال دیتابیس پنل (App DB) را بررسی کنید و دوباره تلاش کنید",
+        );
+      } else {
+        setError("خطای شبکه در ذخیره");
+      }
     } finally {
+      clearTimeout(timer);
       setSaving(false);
     }
   }

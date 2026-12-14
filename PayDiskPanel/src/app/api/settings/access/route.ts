@@ -4,6 +4,7 @@ import {
   catalogTypeOptions,
   readAccessFile,
   writeAccessFile,
+  writeOneUserAccess,
   type UserSupplyAccess,
 } from "@/lib/auth/access";
 import { resolveDbUserDisplayNames } from "@/lib/auth/db-users";
@@ -63,28 +64,61 @@ export async function PUT(req: Request) {
 
   const body = (await req.json().catch(() => null)) as {
     enforced?: boolean;
+    /** When set, only this user is written (preferred — works on any HQ DB). */
+    user?: UserSupplyAccess;
     users?: UserSupplyAccess[];
   } | null;
 
-  if (!body || !Array.isArray(body.users)) {
+  if (!body) {
     return NextResponse.json({ ok: false, message: "بدنه نامعتبر" }, { status: 400 });
   }
 
-  const users = body.users
-    .filter((u) => String(u.username || "").trim())
-    .map((u) => ({
+  try {
+    const mapUser = (u: UserSupplyAccess) => ({
       username: String(u.username).trim(),
       dbUserId: u.dbUserId ?? null,
       displayName: u.displayName,
       typeRefs: Array.isArray(u.typeRefs) ? u.typeRefs : [],
       canCreate: !!u.canCreate,
       canApprove: !!u.canApprove,
-    }));
+    });
 
-  const saved = await writeAccessFile({
-    enforced: body.enforced !== false,
-    users,
-  });
+    let saved;
+    if (body.user && String(body.user.username || "").trim()) {
+      saved = await writeOneUserAccess(
+        mapUser(body.user),
+        body.enforced !== false,
+      );
+    } else if (Array.isArray(body.users)) {
+      const users = body.users
+        .filter((u) => String(u.username || "").trim())
+        .map(mapUser);
+      saved = await writeAccessFile({
+        enforced: body.enforced !== false,
+        users,
+      });
+    } else {
+      return NextResponse.json(
+        { ok: false, message: "بدنه نامعتبر" },
+        { status: 400 },
+      );
+    }
 
-  return NextResponse.json({ ok: true, enforced: saved.enforced, users: saved.users });
+    return NextResponse.json({
+      ok: true,
+      enforced: saved.enforced,
+      users: saved.users,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return NextResponse.json(
+      {
+        ok: false,
+        message: message.includes("اتصال")
+          ? message
+          : `ذخیره دسترسی در دیتابیس پنل ناموفق بود — ${message}`,
+      },
+      { status: 500 },
+    );
+  }
 }

@@ -6,7 +6,7 @@
  */
 import { join } from "path";
 import { pathToFileURL } from "url";
-import { readFileSync } from "fs";
+import { appendFileSync, mkdirSync, readFileSync } from "fs";
 
 type AnyRequest = {
   timeout?: number;
@@ -59,21 +59,66 @@ export function appDbEnabled() {
   return process.env.PAYDISK_APP_SQL_DISABLED !== "true";
 }
 
-function defaultConnectionString() {
-  const driver =
-    process.env.PAYDISK_TEST_SQL_ODBC_DRIVER ||
-    "ODBC Driver 17 for SQL Server";
+/** Normalize ODBC attrs so Driver 17/18 both accept the string. */
+function sanitizeOdbcCs(cs: string) {
+  return cs
+    .replace(/;?\s*Encrypt\s*=\s*true\s*/gi, ";Encrypt=yes")
+    .replace(/;?\s*Encrypt\s*=\s*false\s*/gi, ";Encrypt=no")
+    .replace(/;?\s*trustedConnection\s*=\s*[^;]*/gi, ";")
+    .replace(/;;+/g, ";")
+    .replace(/^;|;$/g, "")
+    .trim();
+}
+
+/** Known-good App DB strings (tried in order). Independent of lab/prod switch. */
+function appConnectionCandidates(): string[] {
   const host = appDbHost();
   const db = appDbName();
-  if (process.env.PAYDISK_APP_SQL_CONNECTION?.trim()) {
-    return process.env.PAYDISK_APP_SQL_CONNECTION.trim();
+  // Never include LoginTimeout — Driver 18 rejects it as Invalid attribute.
+  const hardcoded = [
+    `Driver={ODBC Driver 17 for SQL Server};Server=${host};Database=${db};Trusted_Connection=Yes;TrustServerCertificate=Yes;`,
+    `Driver={ODBC Driver 17 for SQL Server};Server=${host};Database=${db};Trusted_Connection=Yes;`,
+    `Driver={ODBC Driver 18 for SQL Server};Server=${host};Database=${db};Trusted_Connection=Yes;Encrypt=yes;TrustServerCertificate=yes;`,
+    `Driver={SQL Server};Server=${host};Database=${db};Trusted_Connection=Yes;`,
+  ];
+  const fromEnv: string[] = [];
+  const pushEnv = (cs?: string | null) => {
+    const s = cs?.trim();
+    if (!s) return;
+    if (/Driver\s*=\s*;/i.test(s) || /Driver\s*=\s*Server=/i.test(s)) return;
+    fromEnv.push(
+      sanitizeOdbcCs(s).replace(/;?\s*LoginTimeout\s*=\s*[^;]*/gi, ""),
+    );
+  };
+  pushEnv(process.env.PAYDISK_APP_SQL_CONNECTION);
+  // Prefer SQL-auth env (works under NSSM LocalSystem) before Windows-auth hardcoded.
+  const sqlAuth = fromEnv.filter((s) => /;Uid=/i.test(s) || /;User Id=/i.test(s));
+  const restEnv = fromEnv.filter((s) => !/;Uid=/i.test(s) && !/;User Id=/i.test(s));
+  return [
+    ...new Set(
+      [...sqlAuth, ...hardcoded, ...restEnv].map((s) =>
+        s.replace(/;;+/g, ";").replace(/^;|;$/g, ""),
+      ),
+    ),
+  ];
+}
+
+function defaultConnectionString() {
+  return appConnectionCandidates()[0];
+}
+
+function logAppOdbc(line: string) {
+  try {
+    const dir = join(process.cwd(), "data");
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(
+      join(dir, "app-odbc.log"),
+      `[${new Date().toISOString()}] ${line}\n`,
+      "utf8",
+    );
+  } catch {
+    /* ignore */
   }
-  if (process.env.PAYDISK_TEST_SQL_CONNECTION?.trim()) {
-    return process.env.PAYDISK_TEST_SQL_CONNECTION.trim()
-      .replace(/Database=[^;]+/i, `Database=${db}`)
-      .replace(/Initial Catalog=[^;]+/i, `Initial Catalog=${db}`);
-  }
-  return `Driver={${driver}};Server=${host};Database=${db};Trusted_Connection=Yes;TrustServerCertificate=Yes;LoginTimeout=15;`;
 }
 
 async function getDriversApi(): Promise<DriversApi> {
@@ -142,6 +187,25 @@ export async function getAppSql() {
   return loadWindowsSql();
 }
 
+function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(
+      () => reject(new Error(`${label} timed out after ${ms}ms`)),
+      ms,
+    );
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(t);
+        reject(e);
+      },
+    );
+  });
+}
+
 export async function getAppPool(): Promise<AnyPool> {
   if (!appDbEnabled()) {
     throw new Error("دیتابیس برنامه PayDiskPanel غیرفعال است (PAYDISK_APP_SQL_DISABLED)");
@@ -152,25 +216,44 @@ export async function getAppPool(): Promise<AnyPool> {
   }
   if (inflight) return inflight;
   inflight = (async () => {
-    try {
-      const sql = await loadWindowsSql();
-      const connectionString = defaultConnectionString();
-      // Prefer ConnectionPool (same as lab ops pool) so shared.driver stays msnodesqlv8.
-      const raw = await new sql.ConnectionPool({
-        connectionString,
-        options: { trustedConnection: true },
-        connectionTimeout: 15_000,
-        requestTimeout: 120_000,
-        pool: { max: 5, min: 0, idleTimeoutMillis: 60_000 },
-      }).connect();
-      await raw.request().query("SELECT 1 AS ok");
-      await loadWindowsSql();
-      pool = wrapAppPool(raw);
-      return pool;
-    } catch (err) {
-      pool = null;
-      throw friendlyAppDbError(err);
+    // Rebind AFTER any 155/Tedious use — App DB is always Windows/ODBC.
+    const sql = await loadWindowsSql();
+    let candidates = appConnectionCandidates();
+    // Under NSSM LocalSystem, Windows-auth candidates hang/fail — if SQL auth
+    // is configured, only try those (avoids wedging inflight for minutes).
+    const sqlOnly = candidates.filter(
+      (s) => /;Uid=/i.test(s) || /;User Id=/i.test(s),
+    );
+    if (sqlOnly.length) candidates = sqlOnly;
+
+    let lastErr: unknown;
+    for (const connectionString of candidates) {
+      try {
+        logAppOdbc(`try ${connectionString.replace(/Pwd=[^;]+/gi, "Pwd=***")}`);
+        const connectP = new sql.ConnectionPool({
+          connectionString,
+          connectionTimeout: 8_000,
+          requestTimeout: 30_000,
+        }).connect();
+        const raw = await withTimeout(connectP, 10_000, "App DB connect");
+        await withTimeout(
+          raw.request().query("SELECT 1 AS ok"),
+          8_000,
+          "App DB ping",
+        );
+        await loadWindowsSql();
+        pool = wrapAppPool(raw);
+        logAppOdbc(`ok ${connectionString.replace(/Pwd=[^;]+/gi, "Pwd=***")}`);
+        return pool;
+      } catch (err) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        logAppOdbc(`fail ${msg}`);
+        // Always try next candidate (login failed, timeout, bad attr, …)
+      }
     }
+    pool = null;
+    throw friendlyAppDbError(lastErr);
   })().finally(() => {
     inflight = null;
   });

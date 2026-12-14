@@ -70,7 +70,8 @@ function defaultFile(): AccessFile {
 }
 
 export async function readAccessFile(): Promise<AccessFile> {
-  try {
+  // App DB (ODBC) can hang under NSSM — never block the access page forever.
+  const load = (async (): Promise<AccessFile> => {
     const enforced = await getAccessEnforced();
     const users = await listAllAccessUsers();
     return {
@@ -85,6 +86,15 @@ export async function readAccessFile(): Promise<AccessFile> {
         canApprove: u.canApprove,
       })),
     };
+  })();
+
+  try {
+    return await Promise.race([
+      load,
+      new Promise<AccessFile>((resolve) =>
+        setTimeout(() => resolve(defaultFile()), 8000),
+      ),
+    ]);
   } catch {
     return defaultFile();
   }
@@ -100,8 +110,27 @@ export async function writeAccessFile(file: {
       canCreate: !!u.canCreate,
       canApprove: !!u.canApprove,
       actor: "settings",
+      displayName: u.displayName,
+      hqUserId: u.username.trim(),
     });
   }
+  return readAccessFile();
+}
+
+/** Save one user only (App DB) — safe from any HQ target. */
+export async function writeOneUserAccess(user: UserSupplyAccess, enforced = true) {
+  await setAccessEnforced(!!enforced, "settings");
+  await replaceUserGrants(
+    user.username.trim(),
+    dedupeRefs(user.typeRefs || []),
+    {
+      canCreate: !!user.canCreate,
+      canApprove: !!user.canApprove,
+      actor: "settings",
+      displayName: user.displayName,
+      hqUserId: user.username.trim(),
+    },
+  );
   return readAccessFile();
 }
 
@@ -143,12 +172,21 @@ export async function getEffectiveAccess(
     };
   }
 
-  // App-DB (ODBC) can hang — fail open to pre-ACL behavior after a short wait.
-  const fallback = {
+  // App-DB (ODBC) can hang — for non-admins fail closed (empty grants), not open.
+  const lockedOut: EffectiveAccess = {
     username,
     role,
-    allowedSupplyIds: null as number[] | null,
-    allowedMostamariIds: null as string[] | null,
+    allowedSupplyIds: [],
+    allowedMostamariIds: [],
+    canCreate: false,
+    canApprove: false,
+  };
+  /** Pre-ACL compat only when enforcement is off and user has no grant rows. */
+  const unrestrictedCompat: EffectiveAccess = {
+    username,
+    role,
+    allowedSupplyIds: null,
+    allowedMostamariIds: null,
     canCreate: role === "operator",
     canApprove: role === "operator",
   };
@@ -162,17 +200,12 @@ export async function getEffectiveAccess(
           () => [] as AccessTypeRef[],
         );
 
-        if (!enforced && typeRefs.length === 0) return fallback;
+        if (!enforced && typeRefs.length === 0 && !panel) {
+          return unrestrictedCompat;
+        }
 
         if (typeRefs.length === 0 && !panel) {
-          return {
-            username,
-            role,
-            allowedSupplyIds: [] as number[],
-            allowedMostamariIds: [] as string[],
-            canCreate: false,
-            canApprove: false,
-          };
+          return lockedOut;
         }
 
         const yarane = typeRefs
@@ -182,6 +215,18 @@ export async function getEffectiveAccess(
         const mostamari = typeRefs
           .filter((t) => t.family === "mostamari")
           .map((t) => t.typeId);
+
+        // Panel user with no type grants → see nothing until admin assigns.
+        if (panel && typeRefs.length === 0) {
+          return {
+            username,
+            role,
+            allowedSupplyIds: [],
+            allowedMostamariIds: [],
+            canCreate: false,
+            canApprove: false,
+          };
+        }
 
         return {
           username,
@@ -203,12 +248,12 @@ export async function getEffectiveAccess(
         };
       })(),
       new Promise<EffectiveAccess>((resolve) =>
-        setTimeout(() => resolve(fallback), 2000),
+        setTimeout(() => resolve(lockedOut), 4000),
       ),
     ]);
     return await timed;
   } catch {
-    return fallback;
+    return lockedOut;
   }
 }
 
@@ -252,6 +297,16 @@ export function filterTypesByAccess<T extends { supplyLocationId: number }>(
   if (access.allowedSupplyIds === null) return types;
   const set = new Set(access.allowedSupplyIds);
   return types.filter((t) => set.has(t.supplyLocationId));
+}
+
+/** Filter مستمری catalog by PanelUserTypeGrant (typeId = mst-…). */
+export function filterMostamariTypesByAccess<T extends { id: string }>(
+  types: T[],
+  access: EffectiveAccess,
+): T[] {
+  if (access.allowedMostamariIds === null) return types;
+  const set = new Set(access.allowedMostamariIds);
+  return types.filter((t) => set.has(t.id));
 }
 
 export function catalogTypeOptions(family: DiskFamily, q = ""): AccessTypeRef[] {

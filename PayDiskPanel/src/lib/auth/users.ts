@@ -21,6 +21,7 @@ export function loadUsers(): AllowlistUser[] {
     role: u.role,
     localBypass: u.localBypass,
     hqUserId: u.hqUserId,
+    department: u.department,
   }));
 }
 
@@ -37,6 +38,7 @@ export function findAllowlistEntry(username: string): AllowlistUser | undefined 
     role: row.role,
     localBypass: row.localBypass,
     hqUserId: row.hqUserId,
+    department: row.department,
   };
 }
 

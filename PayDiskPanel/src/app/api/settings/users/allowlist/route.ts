@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { getSessionUser, unauthorized } from "@/lib/auth/http";
-import { lookupDbUsersByUsernames } from "@/lib/auth/db-users";
+import {
+  bestPersonName,
+  lookupDbUsersByUsernames,
+} from "@/lib/auth/db-users";
 import { loadUsers } from "@/lib/auth/users";
 import { refreshPanelUsersCache } from "@/lib/auth/panel-store";
 
@@ -35,7 +38,10 @@ export async function GET() {
       const authMode = u.localBypass ? ("local" as const) : ("db" as const);
       return {
         username: u.username,
-        displayName: db?.displayName || u.displayName || u.username,
+        displayName:
+          bestPersonName(u.username, db?.displayName, u.displayName) ||
+          u.username,
+        department: (u.department || db?.department || "").trim(),
         role: u.role,
         authMode,
         authModeFa:

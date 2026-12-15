@@ -4,27 +4,51 @@ import {
   canSeeTransactions,
   getEffectiveAccess,
 } from "@/lib/auth/access";
+import { bestPersonName } from "@/lib/auth/db-users";
 import { getSessionUser } from "@/lib/auth/http";
-import { refreshPanelUsersCache } from "@/lib/auth/panel-store";
+import {
+  findPanelUser,
+  refreshPanelUsersCache,
+} from "@/lib/auth/panel-store";
 import { isLiveMode } from "@/lib/worker/whitelist";
 
 export async function GET() {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ ok: false, user: null }, { status: 401 });
 
-  // Never block nav on app-DB ODBC — refresh in background.
-  void refreshPanelUsersCache().catch(() => undefined);
+  // Prefer App DB display name / department over stale session cookie.
+  let displayName = user.displayName;
+  let department = user.department || "";
+  try {
+    await refreshPanelUsersCache().catch(() => undefined);
+    const panel = await findPanelUser(user.username);
+    if (panel) {
+      displayName =
+        bestPersonName(user.username, panel.displayName, user.displayName) ||
+        user.username;
+      department = (panel.department || user.department || "").trim();
+    }
+  } catch {
+    /* keep session fields */
+  }
 
   const access = await getEffectiveAccess(user.username, user.role);
   return NextResponse.json({
     ok: true,
-    user,
+    user: {
+      username: user.username,
+      displayName,
+      role: user.role,
+      department,
+    },
     access: {
       role: access.role,
       allowedSupplyIds: access.allowedSupplyIds,
       allowedMostamariIds: access.allowedMostamariIds,
       canCreate: access.canCreate,
       canApprove: access.canApprove,
+      canDownloadDiskette: access.canDownloadDiskette,
+      canObserve: access.canObserve,
       canSeeSettings: canSeeSettings(user.role),
       canSeeTransactions: canSeeTransactions(access),
     },

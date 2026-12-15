@@ -29,6 +29,8 @@ export async function GET() {
         isEnabled: u.isEnabled,
         canCreate: u.canCreate,
         canApprove: u.canApprove,
+        canDownloadDiskette: u.canDownloadDiskette !== false,
+        canObserve: !!u.canObserve,
         hasLocalPassword: !!u.password,
         source: u.source,
       })),

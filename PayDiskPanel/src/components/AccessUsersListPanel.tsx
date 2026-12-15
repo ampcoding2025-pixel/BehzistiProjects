@@ -27,12 +27,31 @@ const COLUMN_TITLES: Record<string, string> = {
   dbStatus: "وضعیت در DB",
   dbUserId: "شناسه DB",
   canLoginFa: "اجازه ورود",
+  actions: "عملیات",
 };
+
+function EditIcon() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </svg>
+  );
+}
 
 export function AccessUsersListPanel() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [noteFa, setNoteFa] = useState<string | null>(null);
   const [users, setUsers] = useState<AllowlistRow[]>([]);
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
@@ -48,7 +67,6 @@ export function AccessUsersListPanel() {
         setError(data.message || "بارگذاری ناموفق");
         return;
       }
-      setNoteFa(data.noteFa || null);
       setUsers(data.users || []);
     } catch {
       setError("خطای شبکه");
@@ -95,6 +113,7 @@ export function AccessUsersListPanel() {
             : `فعال · ${u.dbSourceFa || "DB"}`,
     dbUserId: u.dbUserId != null ? u.dbUserId : "—",
     canLoginFa: u.canLogin ? "بله" : "خیر",
+    actions: u.username,
     _user: u,
   }));
 
@@ -110,10 +129,6 @@ export function AccessUsersListPanel() {
             <h1 className="font-[family-name:var(--font-display)] text-xl">
               کاربران مجاز ورود به پنل
             </h1>
-            <p className="text-sm text-[var(--ink-soft)] mt-1 leading-7">
-              {noteFa ||
-                "فقط این فهرست می‌تواند وارد شود؛ بقیه «حق دسترسی ندارید» می‌گیرند."}
-            </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn btn-ghost text-xs" onClick={() => void load()}>
@@ -158,6 +173,7 @@ export function AccessUsersListPanel() {
             "dbStatus",
             "dbUserId",
             "canLoginFa",
+            "actions",
           ]}
           columnTitles={COLUMN_TITLES}
           rows={pageRows}
@@ -168,6 +184,39 @@ export function AccessUsersListPanel() {
           onPageChange={setPage}
           rowKey={(row) => String(row.username)}
           renderCell={(column, row) => {
+            if (column === "actions") {
+              const username = String(row.username || "");
+              const displayName = String(row.displayName || "").trim();
+              const qs = new URLSearchParams({ user: username });
+              if (
+                displayName &&
+                displayName.toLowerCase() !== username.toLowerCase()
+              ) {
+                qs.set("name", displayName);
+              }
+              return (
+                <Link
+                  href={`/settings/access?${qs.toString()}`}
+                  className="btn btn-ghost text-xs inline-flex items-center gap-1.5"
+                  title="ویرایش انواع دیسکت، ایجاد و تایید"
+                  aria-label={`ویرایش دسترسی ${displayName || username}`}
+                >
+                  <EditIcon />
+                  ویرایش دسترسی
+                </Link>
+              );
+            }
+            if (column === "displayName") {
+              const name = String(row.displayName || "").trim();
+              const username = String(row.username || "");
+              const hasPerson =
+                !!name && name.toLowerCase() !== username.toLowerCase();
+              return (
+                <span className={hasPerson ? "font-semibold" : undefined}>
+                  {hasPerson ? name : "—"}
+                </span>
+              );
+            }
             if (column === "canLoginFa") {
               const ok = (row._user as AllowlistRow | undefined)?.canLogin;
               return (

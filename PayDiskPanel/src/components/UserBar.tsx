@@ -7,6 +7,7 @@ interface Me {
   displayName: string;
   username: string;
   role: string;
+  department?: string;
 }
 
 const ROLE_FA: Record<string, string> = {
@@ -70,6 +71,20 @@ export function UserBar() {
   }
 
   const isAdmin = me.role === "admin";
+  const person =
+    me.displayName?.trim() &&
+    me.displayName.trim().toLowerCase() !== me.username.toLowerCase()
+      ? me.displayName.trim()
+      : me.username;
+  const dept = (me.department || "").trim();
+  // Header: name · department only — role (اپراتور/ادمین) stays on admin access page.
+  const chip = dept ? `${person} · ${dept}` : person;
+  const tip = [
+    me.username,
+    ROLE_FA[me.role] ?? me.role,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <div className="flex items-center gap-2 flex-wrap justify-end">
@@ -83,8 +98,11 @@ export function UserBar() {
           {writable ? " · W" : " · R"}
         </span>
       ) : null}
-      <span className="text-xs rounded-full border border-[var(--line)] px-3 py-1">
-        {me.username} · {me.displayName} · {ROLE_FA[me.role] ?? me.role}
+      <span
+        className="text-xs rounded-full border border-[var(--line)] px-3 py-1"
+        title={tip}
+      >
+        {chip}
       </span>
       <button type="button" className="btn btn-ghost text-xs" onClick={logout}>
         خروج

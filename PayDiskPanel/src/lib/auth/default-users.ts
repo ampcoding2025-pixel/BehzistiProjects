@@ -16,6 +16,8 @@ export interface AllowlistUser {
   role: UserRole;
   localBypass?: boolean;
   hqUserId?: string;
+  /** Optional org unit (e.g. مالی) — from HQ when known, else set on grant */
+  department?: string;
 }
 
 /** Seeded into PayDiskPanel.dbo.PanelUser on first boot. */

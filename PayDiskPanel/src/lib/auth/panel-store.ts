@@ -29,6 +29,10 @@ export type PanelUserRow = AllowlistUser & {
   isEnabled: boolean;
   canCreate: boolean;
   canApprove: boolean;
+  /** Download bank/yarane diskette (bankPrep / diskette step). */
+  canDownloadDiskette: boolean;
+  /** See all transactions (bypass type ACL for list/view). */
+  canObserve: boolean;
   source: "app-db" | "env" | "default";
 };
 
@@ -41,6 +45,8 @@ type AccessFileShape = {
     typeRefs?: AccessTypeRef[];
     canCreate?: boolean;
     canApprove?: boolean;
+    canDownloadDiskette?: boolean;
+    canObserve?: boolean;
   }>;
 };
 
@@ -135,11 +141,67 @@ WHEN NOT MATCHED THEN
   INSERT (Id, Version, Note) VALUES (s.Id, s.Version, s.Note);
 `;
 
+/** v3: diskette-download-only permission (ALTER, idempotent). */
+const SCHEMA_V3 = `
+IF COL_LENGTH(N'dbo.PanelUser', N'CanDownloadDiskette') IS NULL
+BEGIN
+  ALTER TABLE dbo.PanelUser ADD
+    CanDownloadDiskette bit NOT NULL
+      CONSTRAINT DF_PanelUser_CanDownloadDiskette DEFAULT (1);
+END
+
+MERGE dbo.AppSchemaVersion AS t
+USING (SELECT 1 AS Id, 3 AS Version, N'v3: CanDownloadDiskette' AS Note) AS s
+  ON t.Id = s.Id
+WHEN MATCHED AND t.Version < 3 THEN
+  UPDATE SET Version = s.Version, AppliedAt = SYSUTCDATETIME(), Note = s.Note
+WHEN NOT MATCHED THEN
+  INSERT (Id, Version, Note) VALUES (s.Id, s.Version, s.Note);
+`;
+
+/** v4: observe-all-transactions permission (ALTER, idempotent). */
+const SCHEMA_V4 = `
+IF COL_LENGTH(N'dbo.PanelUser', N'CanObserve') IS NULL
+BEGIN
+  ALTER TABLE dbo.PanelUser ADD
+    CanObserve bit NOT NULL
+      CONSTRAINT DF_PanelUser_CanObserve DEFAULT (0);
+END
+
+MERGE dbo.AppSchemaVersion AS t
+USING (SELECT 1 AS Id, 4 AS Version, N'v4: CanObserve' AS Note) AS s
+  ON t.Id = s.Id
+WHEN MATCHED AND t.Version < 4 THEN
+  UPDATE SET Version = s.Version, AppliedAt = SYSUTCDATETIME(), Note = s.Note
+WHEN NOT MATCHED THEN
+  INSERT (Id, Version, Note) VALUES (s.Id, s.Version, s.Note);
+`;
+
+/** v5: optional department / org unit label. */
+const SCHEMA_V5 = `
+IF COL_LENGTH(N'dbo.PanelUser', N'Department') IS NULL
+BEGIN
+  ALTER TABLE dbo.PanelUser ADD
+    Department nvarchar(100) NULL;
+END
+
+MERGE dbo.AppSchemaVersion AS t
+USING (SELECT 1 AS Id, 5 AS Version, N'v5: Department' AS Note) AS s
+  ON t.Id = s.Id
+WHEN MATCHED AND t.Version < 5 THEN
+  UPDATE SET Version = s.Version, AppliedAt = SYSUTCDATETIME(), Note = s.Note
+WHEN NOT MATCHED THEN
+  INSERT (Id, Version, Note) VALUES (s.Id, s.Version, s.Note);
+`;
+
 export async function ensurePanelAuthSchema() {
   if (!appDbEnabled()) return;
   await ensureAppSchema();
   const pool = await getAppPool();
   await pool.request().query(SCHEMA_V2);
+  await pool.request().query(SCHEMA_V3);
+  await pool.request().query(SCHEMA_V4);
+  await pool.request().query(SCHEMA_V5);
   if (!seeded) {
     seeded = true;
     await seedPanelDataIfEmpty().catch(() => undefined);
@@ -156,6 +218,7 @@ function mapUserRow(r: Record<string, unknown>): PanelUserRow {
       password = "";
     }
   }
+  const dept = r.Department != null ? String(r.Department).trim() : "";
   return {
     username: String(r.Username),
     password,
@@ -163,9 +226,16 @@ function mapUserRow(r: Record<string, unknown>): PanelUserRow {
     role: (String(r.Role) as UserRole) || "operator",
     localBypass,
     hqUserId: r.HqUserId ? String(r.HqUserId) : undefined,
+    department: dept || undefined,
     isEnabled: !(Number(r.IsEnabled) === 0 || r.IsEnabled === false),
     canCreate: !(Number(r.CanCreate) === 0 || r.CanCreate === false),
     canApprove: !(Number(r.CanApprove) === 0 || r.CanApprove === false),
+    // Missing column / null → allow (backward compatible with pre-v3).
+    canDownloadDiskette: !(
+      Number(r.CanDownloadDiskette) === 0 || r.CanDownloadDiskette === false
+    ),
+    // Missing column / null → deny (opt-in observe-all).
+    canObserve: Number(r.CanObserve) === 1 || r.CanObserve === true,
     source: "app-db",
   };
 }
@@ -196,6 +266,8 @@ async function seedPanelDataIfEmpty() {
           {
             canCreate: row.canCreate !== false,
             canApprove: row.canApprove !== false,
+            canDownloadDiskette: row.canDownloadDiskette !== false,
+            canObserve: row.canObserve === true,
             actor: "seed",
           },
         );
@@ -305,6 +377,10 @@ export async function upsertPanelUser(
     isEnabled?: boolean;
     canCreate?: boolean;
     canApprove?: boolean;
+    canDownloadDiskette?: boolean;
+    canObserve?: boolean;
+    /** When set (including ""), write Department; omit to leave existing. */
+    department?: string | null;
   },
 ) {
   await ensurePanelAuthSchema();
@@ -312,6 +388,13 @@ export async function upsertPanelUser(
   const sql = await getAppSql();
   const username = normalizeLoginId(user.username);
   const hasLocalPwd = !!(user.password && user.password.length > 0);
+  const dept =
+    opts?.department !== undefined
+      ? String(opts.department || "").trim().slice(0, 100) || null
+      : user.department != null
+        ? String(user.department).trim().slice(0, 100) || null
+        : null;
+  const writeDept = opts?.department !== undefined || user.department != null;
   const req = pool.request();
   req.input("username", sql.NVarChar, username);
   req.input("displayName", sql.NVarChar, user.displayName || username);
@@ -344,6 +427,14 @@ export async function upsertPanelUser(
     sql.Int,
     opts?.canApprove === false ? 0 : user.role === "finance_viewer" ? 0 : 1,
   );
+  req.input(
+    "canDownloadDiskette",
+    sql.Int,
+    opts?.canDownloadDiskette === false ? 0 : 1,
+  );
+  req.input("canObserve", sql.Int, opts?.canObserve === true ? 1 : 0);
+  req.input("department", sql.NVarChar, dept);
+  req.input("writeDept", sql.Int, writeDept ? 1 : 0);
   await req.query(`
     MERGE dbo.PanelUser AS t
     USING (SELECT @username AS Username) AS s
@@ -359,13 +450,16 @@ export async function upsertPanelUser(
       IsEnabled = @isEnabled,
       CanCreate = @canCreate,
       CanApprove = @canApprove,
+      CanDownloadDiskette = @canDownloadDiskette,
+      CanObserve = @canObserve,
+      Department = CASE WHEN @writeDept = 1 THEN @department ELSE t.Department END,
       UpdatedAt = SYSUTCDATETIME()
     WHEN NOT MATCHED THEN INSERT (
       Username, DisplayName, Role, AuthMode, PasswordHash, PasswordEnc,
-      HqUserId, LocalBypass, IsEnabled, CanCreate, CanApprove
+      HqUserId, LocalBypass, IsEnabled, CanCreate, CanApprove, CanDownloadDiskette, CanObserve, Department
     ) VALUES (
       @username, @displayName, @role, @authMode, @passwordHash, @passwordEnc,
-      @hqUserId, @localBypass, @isEnabled, @canCreate, @canApprove
+      @hqUserId, @localBypass, @isEnabled, @canCreate, @canApprove, @canDownloadDiskette, @canObserve, @department
     );
   `);
   usersCache = null;
@@ -384,6 +478,8 @@ export async function loadPanelUsersFromDb(): Promise<PanelUserRow[]> {
       isEnabled: true,
       canCreate: u.role !== "finance_viewer",
       canApprove: u.role !== "finance_viewer",
+      canDownloadDiskette: true,
+      canObserve: false,
       source: "default" as const,
     }));
   }
@@ -401,6 +497,8 @@ export async function loadPanelUsersFromDb(): Promise<PanelUserRow[]> {
         isEnabled: true,
         canCreate: true,
         canApprove: true,
+        canDownloadDiskette: true,
+        canObserve: false,
         source: "default" as const,
       }));
     }
@@ -412,6 +510,8 @@ export async function loadPanelUsersFromDb(): Promise<PanelUserRow[]> {
       isEnabled: true,
       canCreate: true,
       canApprove: true,
+      canDownloadDiskette: true,
+      canObserve: false,
       source: "default" as const,
     }));
   }
@@ -430,6 +530,8 @@ export function getCachedPanelUsers(): PanelUserRow[] {
           isEnabled: true,
           canCreate: true,
           canApprove: true,
+          canDownloadDiskette: true,
+          canObserve: false,
           source: "env" as const,
         }));
       }
@@ -442,6 +544,8 @@ export function getCachedPanelUsers(): PanelUserRow[] {
     isEnabled: true,
     canCreate: true,
     canApprove: true,
+    canDownloadDiskette: true,
+    canObserve: false,
     source: "default" as const,
   }));
 }
@@ -459,6 +563,56 @@ export async function findPanelUser(
     await refreshPanelUsersCache();
   }
   return getCachedPanelUsers().find((u) => u.username.toLowerCase() === uid);
+}
+
+/** Set PayDiskPanel role (admin/operator/…) — independent of HQ IsAdministrator. */
+export async function setPanelUserRole(
+  username: string,
+  role: UserRole,
+  opts?: { actor?: string; displayName?: string },
+) {
+  await ensurePanelAuthSchema();
+  const uid = normalizeLoginId(username);
+  const existing = await findPanelUser(uid);
+  if (!existing) {
+    await upsertPanelUser(
+      {
+        username: uid,
+        displayName: opts?.displayName || uid,
+        role,
+        hqUserId: uid,
+        localBypass: false,
+      },
+      {
+        actor: opts?.actor || "settings",
+        isEnabled: true,
+        canCreate: role === "admin" || role === "operator",
+        canApprove: role === "admin" || role === "operator",
+        canDownloadDiskette: true,
+      },
+    );
+  } else {
+    const pool = await getAppPool();
+    const sql = await getAppSql();
+    const req = pool.request();
+    req.input("username", sql.NVarChar, uid);
+    req.input("role", sql.NVarChar, role);
+    await req.query(`
+      UPDATE dbo.PanelUser
+      SET Role = @role, UpdatedAt = SYSUTCDATETIME()
+      WHERE LOWER(LTRIM(RTRIM(Username))) = LOWER(LTRIM(RTRIM(@username)))
+    `);
+    usersCache = null;
+    void writeAppAudit({
+      actor: opts?.actor,
+      action: "panel-user-role",
+      entity: "PanelUser",
+      entityId: uid,
+      detail: { role },
+    });
+  }
+  await refreshPanelUsersCache().catch(() => undefined);
+  return { username: uid, role };
 }
 
 export async function verifyPanelLocalPassword(
@@ -556,10 +710,13 @@ export async function listAllAccessUsers(): Promise<
   Array<{
     username: string;
     displayName?: string;
+    department?: string;
     dbUserId?: number | null;
     typeRefs: AccessTypeRef[];
     canCreate: boolean;
     canApprove: boolean;
+    canDownloadDiskette: boolean;
+    canObserve: boolean;
   }>
 > {
   const users = await loadPanelUsersFromDb();
@@ -586,10 +743,13 @@ export async function listAllAccessUsers(): Promise<
     .map((u) => ({
       username: u.username,
       displayName: u.displayName,
+      department: u.department,
       dbUserId: null,
       typeRefs: byUser.get(u.username) || [],
       canCreate: u.canCreate,
       canApprove: u.canApprove,
+      canDownloadDiskette: u.canDownloadDiskette !== false,
+      canObserve: !!u.canObserve,
     }));
 }
 
@@ -599,9 +759,13 @@ export async function replaceUserGrants(
   opts?: {
     canCreate?: boolean;
     canApprove?: boolean;
+    canDownloadDiskette?: boolean;
+    canObserve?: boolean;
     actor?: string;
     displayName?: string;
     hqUserId?: string | null;
+    /** Optional; empty string clears. Undefined = leave unchanged. */
+    department?: string | null;
   },
 ) {
   await ensurePanelAuthSchema();
@@ -616,12 +780,16 @@ export async function replaceUserGrants(
         role: "operator",
         hqUserId: opts?.hqUserId || uid,
         localBypass: false,
+        department: opts?.department?.trim() || undefined,
       },
       {
         actor: opts?.actor || "settings",
         canCreate: opts?.canCreate !== false,
         canApprove: opts?.canApprove !== false,
+        canDownloadDiskette: opts?.canDownloadDiskette !== false,
+        canObserve: opts?.canObserve === true,
         isEnabled: true,
+        department: opts?.department ?? null,
       },
     );
   }
@@ -642,15 +810,67 @@ export async function replaceUserGrants(
       VALUES (@username, @family, @typeId, @label)
     `);
   }
-  if (opts?.canCreate != null || opts?.canApprove != null) {
+  if (
+    opts?.canCreate != null ||
+    opts?.canApprove != null ||
+    opts?.canDownloadDiskette != null ||
+    opts?.canObserve != null ||
+    opts?.displayName != null ||
+    opts?.department !== undefined
+  ) {
     const req = pool.request();
     req.input("username", sql.NVarChar, uid);
-    req.input("canCreate", sql.Int, opts.canCreate === false ? 0 : 1);
-    req.input("canApprove", sql.Int, opts.canApprove === false ? 0 : 1);
+    req.input(
+      "canCreate",
+      sql.Int,
+      opts.canCreate == null ? null : opts.canCreate === false ? 0 : 1,
+    );
+    req.input(
+      "canApprove",
+      sql.Int,
+      opts.canApprove == null ? null : opts.canApprove === false ? 0 : 1,
+    );
+    req.input(
+      "canDownloadDiskette",
+      sql.Int,
+      opts.canDownloadDiskette == null
+        ? null
+        : opts.canDownloadDiskette === false
+          ? 0
+          : 1,
+    );
+    req.input(
+      "canObserve",
+      sql.Int,
+      opts.canObserve == null ? null : opts.canObserve === true ? 1 : 0,
+    );
+    req.input(
+      "displayName",
+      sql.NVarChar,
+      (opts.displayName || "").trim() || null,
+    );
+    req.input(
+      "department",
+      sql.NVarChar,
+      opts.department !== undefined
+        ? String(opts.department || "").trim().slice(0, 100) || null
+        : null,
+    );
+    req.input("writeDept", sql.Int, opts.department !== undefined ? 1 : 0);
+    req.input("writeName", sql.Int, opts.displayName != null ? 1 : 0);
     await req.query(`
       UPDATE dbo.PanelUser
-      SET CanCreate = @canCreate, CanApprove = @canApprove, UpdatedAt = SYSUTCDATETIME()
-      WHERE Username = @username
+      SET CanCreate = COALESCE(@canCreate, CanCreate),
+          CanApprove = COALESCE(@canApprove, CanApprove),
+          CanDownloadDiskette = COALESCE(@canDownloadDiskette, CanDownloadDiskette),
+          CanObserve = COALESCE(@canObserve, CanObserve),
+          DisplayName = CASE
+            WHEN @writeName = 1 AND @displayName IS NOT NULL THEN @displayName
+            ELSE DisplayName
+          END,
+          Department = CASE WHEN @writeDept = 1 THEN @department ELSE Department END,
+          UpdatedAt = SYSUTCDATETIME()
+      WHERE LOWER(LTRIM(RTRIM(Username))) = LOWER(LTRIM(RTRIM(@username)))
     `);
   }
   usersCache = null;

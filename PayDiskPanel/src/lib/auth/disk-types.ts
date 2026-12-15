@@ -7,67 +7,67 @@ export type AccessTypeRef = {
   label: string;
 };
 
-/** مستمری types available for ACL (aligned with catalog). */
+/** مستمری types available for ACL (aligned with catalog / MOSTAMARI_TYPES). */
 export const MOSTAMARI_ACCESS_TYPES: AccessTypeRef[] = [
   {
     family: "mostamari",
     typeId: "mst-base",
-    label: "مستمری (اعتبارات سازمان) · Ky=Mst_131500",
+    label: "Mst_131500 · مستمری (اعتبارات سازمان)",
   },
   {
     family: "mostamari",
     typeId: "mst-hadafmandi",
-    label: "افزایش مستمری (هدفمندی) · Ky=Mst_HDF",
-  },
-  {
-    family: "mostamari",
-    typeId: "mst-hagh-family",
-    label: "حق پرستاری خانواده محور · Ky=Mst_F_PRSTRI",
-  },
-  {
-    family: "mostamari",
-    typeId: "mst-hagh-spinal",
-    label: "حق پرستاری ضایعه نخاعی · Ky=Mst_PARASTARI",
+    label: "Mst_HDF · افزایش مستمری (هدفمندی)",
   },
   {
     family: "mostamari",
     typeId: "mst-emdad",
-    label: "کمک هزینه امداد · Ky=Mst_Emdad",
+    label: "#8 · کمک هزینه امداد",
   },
   {
     family: "mostamari",
-    typeId: "mst-negahdari-bio",
-    label: "نگهداری فرزندان — پدر/مادر زیستی (#51) · Ky=Mst_Neg_BIO",
-  },
-  {
-    family: "mostamari",
-    typeId: "mst-negahdari-jad",
-    label: "نگهداری فرزندان — جد پدری (#52) · Ky=Mst_Neg_JAD",
-  },
-  {
-    family: "mostamari",
-    typeId: "mst-negahdari-jaygozin",
-    label: "نگهداری فرزندان — جایگزین (#53) · Ky=Mst_Neg_JAY",
+    typeId: "mst-hagh-spinal",
+    label: "#37 · حق پرستاری ضایعه نخاعی",
   },
   {
     family: "mostamari",
     typeId: "mst-made27",
-    label: "ماده ۲۷ (#39) · Ky=MADE27",
+    label: "#39 · ماده ۲۷",
+  },
+  {
+    family: "mostamari",
+    typeId: "mst-hagh-family",
+    label: "#40 · حق پرستاری خانواده محور",
   },
   {
     family: "mostamari",
     typeId: "mst-lavazem",
-    label: "لوازم بهداشتی (#41) · Ky=Behdashti",
+    label: "#41 · لوازم بهداشتی",
   },
   {
     family: "mostamari",
     typeId: "mst-hagh-hessi",
-    label: "حق پرستاری حسی/چندگانه (#43) · Ky=Mst_H_PRSTRI",
+    label: "#43 · حق پرستاری حسی/چندگانه",
+  },
+  {
+    family: "mostamari",
+    typeId: "mst-negahdari-bio",
+    label: "#51 · نگهداری فرزندان — پدر/مادر زیستی",
+  },
+  {
+    family: "mostamari",
+    typeId: "mst-negahdari-jad",
+    label: "#52 · نگهداری فرزندان — جد پدری",
+  },
+  {
+    family: "mostamari",
+    typeId: "mst-negahdari-jaygozin",
+    label: "#53 · نگهداری فرزندان — جایگزین",
   },
   {
     family: "mostamari",
     typeId: "mst-hagh-otism",
-    label: "حق پرستاری اتیسم (#54) · Ky=Mst_O_PARASTARI",
+    label: "#54 · حق پرستاری اتیسم",
   },
 ];
 
@@ -90,7 +90,7 @@ export const MOSTAMARI_KY_BY_TYPE: Record<string, string> = {
 export function mostamariTypeOptions() {
   return MOSTAMARI_ACCESS_TYPES.map((t) => ({
     value: t.typeId,
-    label: t.label.split("·")[0]?.trim() || t.label,
+    label: t.label,
     title: t.label,
   }));
 }

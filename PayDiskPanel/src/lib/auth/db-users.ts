@@ -18,6 +18,11 @@ export type DbUserHit = {
   role: string;
   isAdmin: boolean;
   centerId: number;
+  /**
+   * Optional org unit from HQ CenterPersonnel / legacy Personnel —
+   * often blank for ستاد users (no «مالی» row); panel can set manually.
+   */
+  department: string;
 };
 
 function md5Upper(text: string) {
@@ -28,14 +33,30 @@ const PERSONNEL_NAME_EXPR = `
   NULLIF(LTRIM(RTRIM(ISNULL(p.FirstName, N'') + N' ' + ISNULL(p.LastName, N''))), N'')
 `;
 
+/** Free-text dept when CenterPersonnel exists; never CenterTitle (too coarse). */
+const DEPARTMENT_EXPR = `
+  COALESCE(
+    NULLIF(LTRIM(RTRIM(cp.Department)), N''),
+    NULLIF(LTRIM(RTRIM(cp.UnitTitle)), N''),
+    NULLIF(LTRIM(RTRIM(p.oldDepartmentTitle)), N''),
+    NULLIF(LTRIM(RTRIM(p.oldUnitName)), N'')
+  )
+`;
+
 const USER_PERSONNEL_JOINS = `
   LEFT JOIN dbo.MappedPersonnel mp ON mp.UserId = u.ID
   LEFT JOIN dbo.Personnel p ON p.Id = mp.PersonnelId
+  OUTER APPLY (
+    SELECT TOP 1 cp0.Department, cp0.UnitTitle
+    FROM dbo.CenterPersonnel cp0 WITH (NOLOCK)
+    WHERE cp0.PersonnelId = p.Id
+  ) cp
 `;
 
 function mapHit(r: Record<string, unknown>): DbUserHit {
   const username = String(r.username || "");
   const name = r.displayName ? String(r.displayName).trim() : "";
+  const department = r.department ? String(r.department).trim() : "";
   return {
     id: Number(r.id),
     username,
@@ -43,8 +64,14 @@ function mapHit(r: Record<string, unknown>): DbUserHit {
     role: String(r.role || ""),
     isAdmin: Number(r.isAdmin) === 1,
     centerId: Number(r.centerId || 0),
+    department,
   };
 }
+
+const USER_PERSONNEL_JOINS_BASIC = `
+  LEFT JOIN dbo.MappedPersonnel mp ON mp.UserId = u.ID
+  LEFT JOIN dbo.Personnel p ON p.Id = mp.PersonnelId
+`;
 
 /** Search dbo.[User] (Armaghan / AmarDB) by UserID or personnel name. */
 export async function searchDbUsers(q: string, limit = 25): Promise<DbUserHit[]> {
@@ -52,35 +79,64 @@ export async function searchDbUsers(q: string, limit = 25): Promise<DbUserHit[]>
   if (needle.length < 1) return [];
 
   const pool = await getReadPool();
-  const req = pool.request();
-  req.input("q", sql.NVarChar, `%${needle}%`);
-  req.input("limit", sql.Int, Math.min(50, Math.max(1, limit)));
+  const run = async (withDept: boolean) => {
+    const req = pool.request();
+    req.input("q", sql.NVarChar, `%${needle}%`);
+    req.input("limit", sql.Int, Math.min(50, Math.max(1, limit)));
+    const joins = withDept ? USER_PERSONNEL_JOINS : USER_PERSONNEL_JOINS_BASIC;
+    const deptCol = withDept
+      ? `(${DEPARTMENT_EXPR}) AS department`
+      : `CAST(NULL AS nvarchar(100)) AS department`;
+    return req.query(`
+      SELECT TOP (@limit)
+        u.ID AS id,
+        u.UserID AS username,
+        (${PERSONNEL_NAME_EXPR}) AS displayName,
+        ${deptCol},
+        u.Role AS role,
+        CAST(u.IsAdministrator AS int) AS isAdmin,
+        u.CenterID AS centerId
+      FROM dbo.[User] u
+      ${joins}
+      WHERE u.IsEnabled = 1
+        AND u.IsSystem = 0
+        AND (
+          u.UserID LIKE @q
+          OR ISNULL(u.Role, N'') LIKE @q
+          OR ISNULL(p.FirstName, N'') LIKE @q
+          OR ISNULL(p.LastName, N'') LIKE @q
+          OR (${PERSONNEL_NAME_EXPR}) LIKE @q
+        )
+      ORDER BY
+        CASE WHEN (${PERSONNEL_NAME_EXPR}) IS NOT NULL THEN 0 ELSE 1 END,
+        u.UserID
+    `);
+  };
 
-  const rs = await req.query(`
-    SELECT TOP (@limit)
-      u.ID AS id,
-      u.UserID AS username,
-      (${PERSONNEL_NAME_EXPR}) AS displayName,
-      u.Role AS role,
-      CAST(u.IsAdministrator AS int) AS isAdmin,
-      u.CenterID AS centerId
-    FROM dbo.[User] u
-    ${USER_PERSONNEL_JOINS}
-    WHERE u.IsEnabled = 1
-      AND u.IsSystem = 0
-      AND (
-        u.UserID LIKE @q
-        OR ISNULL(u.Role, N'') LIKE @q
-        OR ISNULL(p.FirstName, N'') LIKE @q
-        OR ISNULL(p.LastName, N'') LIKE @q
-        OR (${PERSONNEL_NAME_EXPR}) LIKE @q
-      )
-    ORDER BY
-      CASE WHEN (${PERSONNEL_NAME_EXPR}) IS NOT NULL THEN 0 ELSE 1 END,
-      u.UserID
-  `);
+  let rs;
+  try {
+    rs = await run(true);
+  } catch {
+    rs = await run(false);
+  }
 
   return (rs.recordset || []).map((r) => mapHit(r as Record<string, unknown>));
+}
+
+/**
+ * Prefer a real person name over UserID. Skips blanks and values that are
+ * just the username (common when Personnel mapping is missing).
+ */
+export function bestPersonName(
+  username: string,
+  ...candidates: Array<string | null | undefined>
+): string {
+  const u = username.trim().toLowerCase();
+  for (const c of candidates) {
+    const s = (c || "").trim();
+    if (s && s.toLowerCase() !== u) return s;
+  }
+  return "";
 }
 
 /** Resolve First+Last names for a set of UserIDs. */
@@ -90,7 +146,8 @@ export async function resolveDbUserDisplayNames(
   const hits = await lookupDbUsersByUsernames(usernames);
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(hits)) {
-    if (v.displayName) out[k] = v.displayName;
+    const name = bestPersonName(v.username || k, v.displayName);
+    if (name) out[k] = name;
   }
   return out;
 }
@@ -98,6 +155,7 @@ export async function resolveDbUserDisplayNames(
 export type DbUserLookup = {
   username: string;
   displayName: string;
+  department: string;
   dbUserId: number | null;
   isEnabled: boolean;
   found: boolean;
@@ -121,6 +179,7 @@ export async function lookupDbUsersByUsernames(
     out[id] = {
       username: id,
       displayName: "",
+      department: "",
       dbUserId: null,
       isEnabled: false,
       found: false,
@@ -138,25 +197,46 @@ export async function lookupDbUsersByUsernames(
       const req = pool.request();
       const params = missing.map((_, i) => `@u${i}`);
       missing.forEach((id, i) => req.input(`u${i}`, sql.NVarChar, id));
-      const rs = await req.query(`
-        SELECT
-          u.ID AS id,
-          u.UserID AS username,
-          CAST(u.IsEnabled AS int) AS isEnabled,
-          (${PERSONNEL_NAME_EXPR}) AS displayName
-        FROM dbo.[User] u
-        ${USER_PERSONNEL_JOINS}
-        WHERE LOWER(LTRIM(RTRIM(u.UserID))) IN (${params.join(",")})
-          AND u.IsSystem = 0
-      `);
+      let rs;
+      try {
+        rs = await req.query(`
+          SELECT
+            u.ID AS id,
+            u.UserID AS username,
+            CAST(u.IsEnabled AS int) AS isEnabled,
+            (${PERSONNEL_NAME_EXPR}) AS displayName,
+            (${DEPARTMENT_EXPR}) AS department
+          FROM dbo.[User] u
+          ${USER_PERSONNEL_JOINS}
+          WHERE LOWER(LTRIM(RTRIM(u.UserID))) IN (${params.join(",")})
+            AND u.IsSystem = 0
+        `);
+      } catch {
+        const req2 = pool.request();
+        missing.forEach((id, i) => req2.input(`u${i}`, sql.NVarChar, id));
+        rs = await req2.query(`
+          SELECT
+            u.ID AS id,
+            u.UserID AS username,
+            CAST(u.IsEnabled AS int) AS isEnabled,
+            (${PERSONNEL_NAME_EXPR}) AS displayName,
+            CAST(NULL AS nvarchar(100)) AS department
+          FROM dbo.[User] u
+          ${USER_PERSONNEL_JOINS_BASIC}
+          WHERE LOWER(LTRIM(RTRIM(u.UserID))) IN (${params.join(",")})
+            AND u.IsSystem = 0
+        `);
+      }
       for (const r of rs.recordset || []) {
         const username = String(r.username || "").trim();
         const key = username.toLowerCase();
         if (!key || out[key]?.found) continue;
         const name = r.displayName ? String(r.displayName).trim() : "";
+        const department = r.department ? String(r.department).trim() : "";
         out[key] = {
           username,
           displayName: name || username,
+          department,
           dbUserId: Number(r.id) || null,
           isEnabled: Number(r.isEnabled) === 1,
           found: true,
@@ -173,6 +253,7 @@ export async function lookupDbUsersByUsernames(
 type DbAuthOk = {
   username: string;
   displayName: string;
+  department: string;
   role: UserRole;
   dbUserId: number;
 };
@@ -183,21 +264,34 @@ async function authenticateOnTarget(
   pwd: string,
 ): Promise<DbAuthOk | null> {
   const pool = await getPoolForTarget(target);
-  const req = pool.request();
-  req.input("uid", sql.NVarChar, uid);
-  const rs = await req.query(`
-    SELECT TOP 1
-      u.ID AS id,
-      u.UserID AS username,
-      u.Password AS password,
-      u.Role AS role,
-      CAST(u.IsAdministrator AS int) AS isAdmin,
-      CAST(u.IsEnabled AS int) AS isEnabled,
-      (${PERSONNEL_NAME_EXPR}) AS displayName
-    FROM dbo.[User] u
-    ${USER_PERSONNEL_JOINS}
-    WHERE LOWER(LTRIM(RTRIM(u.UserID))) = LOWER(@uid) AND u.IsSystem = 0
-  `);
+  const runAuth = async (withDept: boolean) => {
+    const req = pool.request();
+    req.input("uid", sql.NVarChar, uid);
+    const joins = withDept ? USER_PERSONNEL_JOINS : USER_PERSONNEL_JOINS_BASIC;
+    const deptCol = withDept
+      ? `(${DEPARTMENT_EXPR}) AS department`
+      : `CAST(NULL AS nvarchar(100)) AS department`;
+    return req.query(`
+      SELECT TOP 1
+        u.ID AS id,
+        u.UserID AS username,
+        u.Password AS password,
+        u.Role AS role,
+        CAST(u.IsAdministrator AS int) AS isAdmin,
+        CAST(u.IsEnabled AS int) AS isEnabled,
+        (${PERSONNEL_NAME_EXPR}) AS displayName,
+        ${deptCol}
+      FROM dbo.[User] u
+      ${joins}
+      WHERE LOWER(LTRIM(RTRIM(u.UserID))) = LOWER(@uid) AND u.IsSystem = 0
+    `);
+  };
+  let rs;
+  try {
+    rs = await runAuth(true);
+  } catch {
+    rs = await runAuth(false);
+  }
   const row = rs.recordset[0];
   if (!row || Number(row.isEnabled) !== 1) return null;
 
@@ -210,12 +304,15 @@ async function authenticateOnTarget(
 
   const uname = String(row.username);
   const personName = row.displayName ? String(row.displayName).trim() : "";
+  const hqDept = row.department ? String(row.department).trim() : "";
 
   // Prefer allowlist role; never elevate unknown allowlist gaps to admin.
   const entry = findAllowlistEntry(uname);
   return {
     username: uname,
-    displayName: entry?.displayName || personName || uname,
+    displayName:
+      bestPersonName(uname, personName, entry?.displayName) || uname,
+    department: (entry?.department || hqDept || "").trim(),
     role: entry?.role || "operator",
     dbUserId: Number(row.id),
   };

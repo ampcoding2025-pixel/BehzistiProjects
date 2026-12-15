@@ -7,6 +7,7 @@
 import { join } from "path";
 import { pathToFileURL } from "url";
 import { appendFileSync, mkdirSync, readFileSync } from "fs";
+import { DB_TARGETS, peekActiveTarget } from "@/lib/db/config";
 
 type AnyRequest = {
   timeout?: number;
@@ -36,6 +37,20 @@ type DriversApi = {
   loadWindows: () => SqlModule;
   loadTedious?: () => unknown;
 };
+
+/**
+ * After App DB binds msnodesqlv8, put HQ Tedious back so the next prod
+ * pool.request() does not hit «connection.queryRaw is not a function».
+ */
+function restoreHqDriverAfterAppDb() {
+  try {
+    const active = peekActiveTarget();
+    if (DB_TARGETS[active]?.auth === "windows") return;
+    driversApi?.loadTedious?.();
+  } catch {
+    /* ignore */
+  }
+}
 
 let pool: AnyPool | null = null;
 let inflight: Promise<AnyPool> | null = null;
@@ -159,7 +174,10 @@ function wrapAppPool(raw: AnyPool): AnyPool {
       }
       // Rebind before every request (ops pools may have switched to Tedious).
       driversApi.loadWindows();
-      return raw.request();
+      const req = raw.request();
+      // Request is already bound to msnodesqlv8 — restore HQ driver for peers.
+      restoreHqDriverAfterAppDb();
+      return req;
     },
     close: () => raw.close(),
   };
@@ -212,6 +230,8 @@ export async function getAppPool(): Promise<AnyPool> {
   }
   if (pool) {
     await loadWindowsSql();
+    // Do not leave msnodesqlv8 bound — first HQ query after login races this.
+    restoreHqDriverAfterAppDb();
     return pool;
   }
   if (inflight) return inflight;
@@ -236,13 +256,14 @@ export async function getAppPool(): Promise<AnyPool> {
           requestTimeout: 30_000,
         }).connect();
         const raw = await withTimeout(connectP, 10_000, "App DB connect");
-        await withTimeout(
-          raw.request().query("SELECT 1 AS ok"),
-          8_000,
-          "App DB ping",
-        );
+        // Rebind after await — prod Tedious may have flipped shared.driver.
+        await loadWindowsSql();
+        const pingReq = raw.request();
+        restoreHqDriverAfterAppDb();
+        await withTimeout(pingReq.query("SELECT 1 AS ok"), 8_000, "App DB ping");
         await loadWindowsSql();
         pool = wrapAppPool(raw);
+        restoreHqDriverAfterAppDb();
         logAppOdbc(`ok ${connectionString.replace(/Pwd=[^;]+/gi, "Pwd=***")}`);
         return pool;
       } catch (err) {

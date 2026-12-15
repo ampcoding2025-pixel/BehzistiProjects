@@ -9,8 +9,12 @@ type DbUserHit = {
   id: number;
   username: string;
   displayName?: string;
+  department?: string;
   role: string;
+  /** PayDiskPanel admin (PanelUser.role) — locks type/flag edits */
   isAdmin: boolean;
+  /** HQ dbo.User.IsAdministrator — display only; does not lock panel ACL */
+  hqAdmin?: boolean;
   centerId: number;
 };
 
@@ -30,9 +34,13 @@ type AccessRow = {
   username: string;
   dbUserId?: number | null;
   displayName?: string;
+  /** Optional — واحد سازمانی (مثلاً مالی) */
+  department?: string;
   typeRefs: AccessTypeRef[];
   canCreate: boolean;
   canApprove: boolean;
+  canDownloadDiskette: boolean;
+  canObserve: boolean;
 };
 
 function sameUser(a: string, b: string) {
@@ -44,9 +52,12 @@ function blankRow(hit: DbUserHit): AccessRow {
     username: hit.username,
     dbUserId: hit.id || null,
     displayName: userLabel(hit),
+    department: (hit.department || "").trim(),
     typeRefs: [],
     canCreate: true,
     canApprove: true,
+    canDownloadDiskette: true,
+    canObserve: false,
   };
 }
 
@@ -59,7 +70,6 @@ export function AccessSettingsPanel() {
   const [canEdit, setCanEdit] = useState(false);
   const [canManageAdmins, setCanManageAdmins] = useState(false);
   const [adminBusy, setAdminBusy] = useState(false);
-  const [enforced, setEnforced] = useState(false);
   const [rows, setRows] = useState<AccessRow[]>([]);
   const [preselectDone, setPreselectDone] = useState(false);
 
@@ -67,6 +77,10 @@ export function AccessSettingsPanel() {
   const [userHits, setUserHits] = useState<DbUserHit[]>([]);
   const [userSearching, setUserSearching] = useState(false);
   const [selectedUser, setSelectedUser] = useState<DbUserHit | null>(null);
+  /** PanelUser.role === admin keyed by lowercased username */
+  const [panelAdminByUser, setPanelAdminByUser] = useState<
+    Record<string, boolean>
+  >({});
 
   const [family, setFamily] = useState<DiskFamily>("yarane");
   const [typeQ, setTypeQ] = useState("");
@@ -89,13 +103,14 @@ export function AccessSettingsPanel() {
       }
       setCanEdit(!!data.canEdit);
       setCanManageAdmins(!!data.canManageAdmins);
-      setEnforced(!!data.enforced);
       setRows(
         (data.users || []).map((u: AccessRow) => ({
           ...u,
           typeRefs: Array.isArray(u.typeRefs) ? u.typeRefs : [],
-          canCreate: u.canCreate !== false,
-          canApprove: u.canApprove !== false,
+          canCreate: !!u.canCreate,
+          canApprove: !!u.canApprove,
+          canDownloadDiskette: u.canDownloadDiskette !== false,
+          canObserve: !!u.canObserve,
         })),
       );
       setTypeOptions(data.typeOptions || []);
@@ -113,9 +128,27 @@ export function AccessSettingsPanel() {
     }
   }, []);
 
+  const loadPanelAdmins = useCallback(async () => {
+    try {
+      const res = await fetch("/api/settings/users/allowlist");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) return;
+      const map: Record<string, boolean> = {};
+      for (const u of data.users || []) {
+        const name = String(u.username || "").toLowerCase();
+        if (!name) continue;
+        map[name] = String(u.role || "").toLowerCase() === "admin";
+      }
+      setPanelAdminByUser(map);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
   useEffect(() => {
     void loadAccess();
-  }, [loadAccess]);
+    void loadPanelAdmins();
+  }, [loadAccess, loadPanelAdmins]);
 
   useEffect(() => {
     const t = setTimeout(async () => {
@@ -133,8 +166,15 @@ export function AccessSettingsPanel() {
       try {
         const res = await fetch(`/api/settings/users?q=${encodeURIComponent(q)}`);
         const data = await res.json();
-        if (res.ok && data.ok) setUserHits(data.users || []);
-        else setUserHits([]);
+        if (res.ok && data.ok) {
+          setUserHits(
+            (data.users || []).map((u: DbUserHit) => ({
+              ...u,
+              hqAdmin: !!u.isAdmin,
+              isAdmin: !!panelAdminByUser[String(u.username || "").toLowerCase()],
+            })),
+          );
+        } else setUserHits([]);
       } catch {
         setUserHits([]);
       } finally {
@@ -142,7 +182,7 @@ export function AccessSettingsPanel() {
       }
     }, 280);
     return () => clearTimeout(t);
-  }, [userQ, selectedUser]);
+  }, [userQ, selectedUser, panelAdminByUser]);
 
   useEffect(() => {
     const t = setTimeout(async () => {
@@ -192,7 +232,21 @@ export function AccessSettingsPanel() {
   }
 
   function selectDbUser(hit: DbUserHit) {
-    setSelectedUser(hit);
+    const key = hit.username.toLowerCase();
+    // Prefer explicit role from caller (enrichment / admin toggle); else PanelUser map.
+    const panelAdmin =
+      hit.role === "admin"
+        ? true
+        : hit.role === "operator"
+          ? false
+          : !!panelAdminByUser[key];
+    const nextHit: DbUserHit = {
+      ...hit,
+      isAdmin: panelAdmin,
+      hqAdmin: !!hit.hqAdmin,
+      role: panelAdmin ? "admin" : "operator",
+    };
+    setSelectedUser(nextHit);
     setUserQ(hit.username);
     setUserHits([]);
     setMsg(null);
@@ -200,36 +254,127 @@ export function AccessSettingsPanel() {
     // Ensure a mutable ACL row exists (defaults: create+approve on)
     setRows((prev) => {
       const i = prev.findIndex((r) => sameUser(r.username, hit.username));
-      if (i < 0) return [...prev, blankRow(hit)];
-      const name = userLabel(hit);
-      if (prev[i]!.displayName === name) return prev;
+      if (i < 0) return [...prev, blankRow(nextHit)];
+      const name = userLabel(nextHit);
+      const hqDept = (hit.department || "").trim();
       const next = [...prev];
-      next[i] = { ...next[i]!, displayName: name, dbUserId: hit.id || next[i]!.dbUserId };
+      next[i] = {
+        ...next[i]!,
+        displayName: name || next[i]!.displayName,
+        dbUserId: hit.id || next[i]!.dbUserId,
+        // Prefer existing panel dept; else HQ hint when present.
+        department: (next[i]!.department || hqDept || "").trim(),
+      };
       return next;
     });
   }
 
+  function setDepartment(value: string) {
+    if (!selectedUser || !canEdit) return;
+    upsertSelected(selectedUser, (row) => ({
+      ...row,
+      department: value.trim().slice(0, 100),
+    }));
+  }
+
   useEffect(() => {
     if (loading || preselectDone) return;
-    const u = searchParams.get("user");
+    const u = (searchParams.get("user") || "").trim();
     if (!u) {
       setPreselectDone(true);
       return;
     }
+    const nameFromUrl = (searchParams.get("name") || "").trim();
     const hit = rows.find((r) => sameUser(r.username, u));
+    const initialName =
+      [nameFromUrl, hit?.displayName].find(
+        (n) => n && n.toLowerCase() !== u.toLowerCase(),
+      ) || u;
+
     selectDbUser({
       id: Number(hit?.dbUserId || 0),
       username: hit?.username || u,
-      displayName: hit?.displayName || hit?.username || u,
+      displayName: initialName,
       role: "",
       isAdmin: false,
       centerId: 0,
     });
-    setPreselectDone(true);
+
+    const needsName = initialName.toLowerCase() === u.toLowerCase();
+    if (!needsName) {
+      setPreselectDone(true);
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        // Enrich from HQ search + allowlist when URL/ACL only has UserID.
+        const [searchRes, allowRes] = await Promise.all([
+          fetch(`/api/settings/users?q=${encodeURIComponent(u)}`),
+          fetch("/api/settings/users/allowlist"),
+        ]);
+        const searchData = await searchRes.json().catch(() => ({}));
+        const allowData = await allowRes.json().catch(() => ({}));
+        if (cancelled) return;
+        const fromSearch = (searchData.users || []).find((x: DbUserHit) =>
+          sameUser(x.username, u),
+        ) as DbUserHit | undefined;
+        const fromAllow = (allowData.users || []).find(
+          (x: { username: string; displayName?: string; dbUserId?: number }) =>
+            sameUser(x.username, u),
+        ) as
+          | { username: string; displayName?: string; dbUserId?: number }
+          | undefined;
+        const person = [fromSearch?.displayName, fromAllow?.displayName].find(
+          (n) => n && n.toLowerCase() !== u.toLowerCase(),
+        );
+        if (fromAllow?.role) {
+          const isPanelAdmin =
+            String(fromAllow.role).toLowerCase() === "admin";
+          setPanelAdminByUser((prev) => ({
+            ...prev,
+            [u.toLowerCase()]: isPanelAdmin,
+          }));
+        }
+        if (person || fromSearch || fromAllow) {
+          const uname = fromSearch?.username || fromAllow?.username || u;
+          const isPanelAdmin =
+            String(fromAllow?.role || "").toLowerCase() === "admin" ||
+            !!panelAdminByUser[uname.toLowerCase()];
+          selectDbUser({
+            id: Number(
+              fromSearch?.id || fromAllow?.dbUserId || hit?.dbUserId || 0,
+            ),
+            username: uname,
+            displayName: person || initialName,
+            department:
+              (hit as AccessRow | undefined)?.department ||
+              fromSearch?.department ||
+              "",
+            role: isPanelAdmin ? "admin" : "operator",
+            isAdmin: isPanelAdmin,
+            hqAdmin: !!fromSearch?.isAdmin,
+            centerId: fromSearch?.centerId || 0,
+          });
+        }
+      } catch {
+        /* keep initial */
+      } finally {
+        if (!cancelled) setPreselectDone(true);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot from URL
   }, [loading, rows, searchParams, preselectDone]);
 
-  function setFlag(field: "canCreate" | "canApprove", value: boolean) {
+  function setFlag(
+    field: "canCreate" | "canApprove" | "canDownloadDiskette" | "canObserve",
+    value: boolean,
+  ) {
     if (!selectedUser || !canEdit) return;
     upsertSelected(selectedUser, (row) => ({ ...row, [field]: value }));
   }
@@ -250,8 +395,19 @@ export function AccessSettingsPanel() {
         setError(data.message || "تغییر ادمین ناموفق");
         return;
       }
-      setSelectedUser({ ...selectedUser, isAdmin, role: isAdmin ? "Admin" : "User" });
-      setMsg(isAdmin ? "کاربر ادمین شد" : "دسترسی ادمین برداشته شد");
+      const key = selectedUser.username.toLowerCase();
+      setPanelAdminByUser((prev) => ({ ...prev, [key]: isAdmin }));
+      setSelectedUser({
+        ...selectedUser,
+        isAdmin,
+        role: isAdmin ? "admin" : "operator",
+      });
+      setMsg(
+        isAdmin
+          ? "کاربر ادمین پنل شد"
+          : "ادمین پنل برداشته شد — می‌توانید ایجاد/تایید/دیسکت را تنظیم کنید",
+      );
+      await loadPanelAdmins();
     } catch {
       setError("خطای شبکه در تغییر ادمین");
     } finally {
@@ -349,28 +505,60 @@ export function AccessSettingsPanel() {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         signal: ctrl.signal,
-        body: JSON.stringify({ enforced: true, user: target }),
+        body: JSON.stringify({
+          enforced: true,
+          user: target,
+          // Saving ACL for a non–panel-admin always demotes Role=admin → operator
+          // so ایجاد/تایید/دیسکت flags are honored at login.
+          panelAdmin: !!selectedUser?.isAdmin,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
         setError(data.message || "ذخیره ناموفق");
         return;
       }
-      setEnforced(true);
       setMsg(`دسترسی‌های «${target.username}» ذخیره شد`);
-      setRows(
-        (data.users || []).map((u: AccessRow) => ({
+      // Keep the exact flags we just saved — never let a stale/default payload
+      // re-check ایجاد/تایید after a successful write.
+      const saved: AccessRow = {
+        ...target,
+        typeRefs: Array.isArray(target.typeRefs) ? target.typeRefs : [],
+        canCreate: !!target.canCreate,
+        canApprove: !!target.canApprove,
+        canDownloadDiskette: target.canDownloadDiskette !== false,
+        canObserve: !!target.canObserve,
+      };
+      setRows((prev) => {
+        const server = Array.isArray(data.users) ? data.users : [];
+        const mapped = server.map((u: AccessRow) => ({
           ...u,
           typeRefs: Array.isArray(u.typeRefs) ? u.typeRefs : [],
-        })),
-      );
+          canCreate: !!u.canCreate,
+          canApprove: !!u.canApprove,
+          canDownloadDiskette: u.canDownloadDiskette !== false,
+          canObserve: !!u.canObserve,
+        }));
+        const base = mapped.length ? mapped : prev;
+        const i = base.findIndex((r) => sameUser(r.username, saved.username));
+        if (i < 0) return [...base, saved];
+        const next = [...base];
+        next[i] = {
+          ...next[i]!,
+          ...saved,
+          typeRefs: saved.typeRefs,
+        };
+        return next;
+      });
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         setError(
           "ذخیره طول کشید — اتصال دیتابیس پنل (App DB) را بررسی کنید و دوباره تلاش کنید",
         );
       } else {
-        setError("خطای شبکه در ذخیره");
+        const detail =
+          err instanceof Error && err.message ? ` — ${err.message}` : "";
+        setError(`خطا در ذخیره${detail}`);
       }
     } finally {
       clearTimeout(timer);
@@ -386,14 +574,9 @@ export function AccessSettingsPanel() {
     <div className="space-y-4">
       <div className="panel p-4 space-y-2">
         <h2 className="font-semibold text-lg">دسترسی انواع تراکنش</h2>
-        <p className="text-sm text-[var(--ink-soft)] leading-7">
-          کاربر را از دیتابیس جستجو کنید، خانواده دیسکت را انتخاب کنید، سپس نوع را پیدا و تیک بزنید.
-          {enforced ? " · محدودیت فعال است." : " · تا اولین ذخیره، محدودیت اعمال نمی‌شود."}
-        </p>
         {!canEdit ? (
           <div className="rounded-xl bg-[#fff1db] text-[#a15c00] px-3 py-2 text-sm">
-            حساب شما اجازه ویرایش ندارد. با کاربر{" "}
-            <strong>setad.admin</strong> وارد شوید تا بتوانید ایجاد/تایید و انواع را تنظیم کنید.
+            حساب شما اجازه ویرایش ندارد.
           </div>
         ) : null}
         {error ? (
@@ -432,7 +615,8 @@ export function AccessSettingsPanel() {
                     <span className="font-semibold">{userLabel(u)}</span>
                     <span className="text-[11px] text-[var(--ink-soft)] ms-2">
                       {u.username}
-                      {u.isAdmin ? " · ادمین" : ""}
+                      {u.isAdmin ? " · ادمین پنل" : ""}
+                      {u.hqAdmin && !u.isAdmin ? " · ادمین HQ" : ""}
                       {u.centerId ? ` · مرکز ${u.centerId}` : ""}
                     </span>
                   </button>
@@ -451,14 +635,24 @@ export function AccessSettingsPanel() {
                 <span className="text-[var(--ink-soft)] text-xs ms-2">
                   {selectedUser.username}
                   {selectedUser.id ? ` · #${selectedUser.id}` : ""}
-                  {selectedUser.isAdmin ? " · ادمین" : ""}
+                  {" · "}
+                  {selectedUser.isAdmin ? "ادمین" : "اپراتور"}
+                  {selectedUser.hqAdmin && !selectedUser.isAdmin
+                    ? " · ادمین HQ"
+                    : ""}
                 </span>
               </div>
-              <div className="flex flex-wrap gap-4 text-xs">
+              <div className="flex flex-wrap gap-3 text-xs items-center">
                 <label className="inline-flex items-center gap-2" title="اجازه ساخت تراکنش جدید در ویزارد">
                   <input
                     type="checkbox"
-                    checked={selectedUser.isAdmin ? true : (current?.canCreate ?? true)}
+                    checked={
+                      selectedUser.isAdmin
+                        ? true
+                        : current
+                          ? !!current.canCreate
+                          : true
+                    }
                     disabled={!canEdit || selectedUser.isAdmin}
                     onChange={(e) => setFlag("canCreate", e.target.checked)}
                   />
@@ -467,39 +661,94 @@ export function AccessSettingsPanel() {
                 <label className="inline-flex items-center gap-2" title="اجازه تایید نهایی تراکنش در ویزارد">
                   <input
                     type="checkbox"
-                    checked={selectedUser.isAdmin ? true : (current?.canApprove ?? true)}
+                    checked={
+                      selectedUser.isAdmin
+                        ? true
+                        : current
+                          ? !!current.canApprove
+                          : true
+                    }
                     disabled={!canEdit || selectedUser.isAdmin}
                     onChange={(e) => setFlag("canApprove", e.target.checked)}
                   />
                   تایید
                 </label>
+                <label
+                  className="inline-flex items-center gap-2"
+                  title="اجازه دانلود دیسکت بانک / یارانه (بدون نیاز به ایجاد یا تایید)"
+                >
+                  <input
+                    type="checkbox"
+                    checked={
+                      selectedUser.isAdmin
+                        ? true
+                        : current
+                          ? current.canDownloadDiskette !== false
+                          : true
+                    }
+                    disabled={!canEdit || selectedUser.isAdmin}
+                    onChange={(e) =>
+                      setFlag("canDownloadDiskette", e.target.checked)
+                    }
+                  />
+                  دانلود دیسکت
+                </label>
+                <label
+                  className="inline-flex items-center gap-2"
+                  title="مشاهده همه تراکنش‌ها (بدون محدودیت نوع)"
+                >
+                  <input
+                    type="checkbox"
+                    checked={
+                      selectedUser.isAdmin
+                        ? true
+                        : current
+                          ? !!current.canObserve
+                          : false
+                    }
+                    disabled={!canEdit || selectedUser.isAdmin}
+                    onChange={(e) => setFlag("canObserve", e.target.checked)}
+                  />
+                  مشاهده
+                </label>
                 {canManageAdmins ? (
-                  <label className="inline-flex items-center gap-2" title="ادمین پنل — همه انواع تراکنش">
+                  <label
+                    className="inline-flex items-center gap-2"
+                    title="ادمین پنل دیسکت (نه ادمین HQ ارمغان)"
+                  >
                     <input
                       type="checkbox"
                       checked={!!selectedUser.isAdmin}
                       disabled={adminBusy}
                       onChange={(e) => void setDbAdmin(e.target.checked)}
                     />
-                    ادمین سیستم
+                    ادمین پنل
                   </label>
                 ) : null}
               </div>
             </div>
             {selectedUser.isAdmin ? (
               <div className="text-xs rounded-lg bg-[#e8f6f4] text-[var(--brand)] px-3 py-2 leading-6">
-                این کاربر <strong>ادمین</strong> است — همه انواع تیک‌خورده نمایش داده می‌شوند و قابل تغییر نیستند.
+                این کاربر <strong>ادمین</strong> است — انواع قابل تغییر نیستند.
               </div>
-            ) : (
-              <div className="text-[11px] text-[var(--ink-soft)] leading-6">
-                <strong>ایجاد</strong> = ساخت تراکنش · <strong>تایید</strong> = تایید نهایی ·
-                انواع زیر را تیک بزنید یا با «انتخاب همه نتایج» همهٔ لیست/جستجو را یکجا بدهید.
-              </div>
-            )}
+            ) : null}
+            <div className="field max-w-sm">
+              <label htmlFor="acl-dept">واحد سازمانی (اختیاری)</label>
+              <input
+                id="acl-dept"
+                value={current?.department || ""}
+                onChange={(e) => setDepartment(e.target.value)}
+                placeholder="مثلاً مالی — اگر در ۱۵۵ نبود خالی بگذارید"
+                disabled={!canEdit}
+                autoComplete="off"
+              />
+              <p className="text-[11px] text-[var(--ink-soft)] mt-1 leading-5">
+                از HQ فقط وقتی پر می‌شود که در CenterPersonnel ثبت شده باشد؛ وگرنه اینجا
+                دستی وارد کنید.
+              </p>
+            </div>
           </div>
-        ) : (
-          <div className="text-xs text-[var(--ink-soft)]">ابتدا یک کاربر را از نتایج انتخاب کنید.</div>
-        )}
+        ) : null}
 
         <div className="field">
           <label>۲. خانواده دیسکت</label>

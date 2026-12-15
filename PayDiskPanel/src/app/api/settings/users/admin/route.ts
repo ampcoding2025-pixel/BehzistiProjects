@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { setDbUserAdmin } from "@/lib/auth/db-users";
+import { setPanelUserRole } from "@/lib/auth/panel-store";
 import { canManageAdmins } from "@/lib/auth/users";
 import { forbidden, getSessionUser, unauthorized } from "@/lib/auth/http";
 
-/** POST { username, isAdmin } — promote/demote DB administrator (lab only). */
+/** POST { username, isAdmin } — panel admin role (App DB), not HQ IsAdministrator. */
 export async function POST(req: Request) {
   const user = await getSessionUser();
   if (!user) return unauthorized();
@@ -28,8 +28,19 @@ export async function POST(req: Request) {
   }
 
   try {
-    const result = await setDbUserAdmin(username, !!body?.isAdmin);
-    return NextResponse.json({ ...result, by: user.username });
+    const isAdmin = !!body?.isAdmin;
+    const result = await setPanelUserRole(
+      username,
+      isAdmin ? "admin" : "operator",
+      { actor: user.username },
+    );
+    return NextResponse.json({
+      ok: true,
+      username: result.username,
+      isAdmin,
+      role: result.role,
+      by: user.username,
+    });
   } catch (err) {
     return NextResponse.json(
       { ok: false, message: err instanceof Error ? err.message : String(err) },

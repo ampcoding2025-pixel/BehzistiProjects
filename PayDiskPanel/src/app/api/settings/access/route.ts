@@ -7,7 +7,10 @@ import {
   writeOneUserAccess,
   type UserSupplyAccess,
 } from "@/lib/auth/access";
-import { resolveDbUserDisplayNames } from "@/lib/auth/db-users";
+import {
+  bestPersonName,
+  resolveDbUserDisplayNames,
+} from "@/lib/auth/db-users";
 import type { DiskFamily } from "@/lib/types";
 
 export async function GET(req: Request) {
@@ -29,12 +32,11 @@ export async function GET(req: Request) {
     );
     users = file.users.map((u) => {
       const fromDb = names[u.username.toLowerCase()];
-      const stored = (u.displayName || "").trim();
-      const looksLikeUsername =
-        !stored || stored.toLowerCase() === u.username.toLowerCase();
+      const person = bestPersonName(u.username, fromDb, u.displayName);
       return {
         ...u,
-        displayName: fromDb || (!looksLikeUsername ? stored : u.username),
+        displayName: person || u.username,
+        department: (u.department || "").trim(),
       };
     });
   } catch {
@@ -67,6 +69,8 @@ export async function PUT(req: Request) {
     /** When set, only this user is written (preferred — works on any HQ DB). */
     user?: UserSupplyAccess;
     users?: UserSupplyAccess[];
+    /** PayDiskPanel admin role for this user (not HQ IsAdministrator). */
+    panelAdmin?: boolean;
   } | null;
 
   if (!body) {
@@ -78,9 +82,13 @@ export async function PUT(req: Request) {
       username: String(u.username).trim(),
       dbUserId: u.dbUserId ?? null,
       displayName: u.displayName,
+      department:
+        u.department != null ? String(u.department).trim().slice(0, 100) : "",
       typeRefs: Array.isArray(u.typeRefs) ? u.typeRefs : [],
       canCreate: !!u.canCreate,
       canApprove: !!u.canApprove,
+      canDownloadDiskette: u.canDownloadDiskette !== false,
+      canObserve: !!u.canObserve,
     });
 
     let saved;
@@ -88,6 +96,7 @@ export async function PUT(req: Request) {
       saved = await writeOneUserAccess(
         mapUser(body.user),
         body.enforced !== false,
+        { panelAdmin: !!body.panelAdmin },
       );
     } else if (Array.isArray(body.users)) {
       const users = body.users

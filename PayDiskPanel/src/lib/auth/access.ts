@@ -14,6 +14,7 @@ import {
   listUserGrants,
   replaceUserGrants,
   setAccessEnforced,
+  setPanelUserRole,
   findPanelUser,
 } from "@/lib/auth/panel-store";
 
@@ -23,11 +24,17 @@ export type UserSupplyAccess = {
   username: string;
   dbUserId?: number | null;
   displayName?: string;
+  /** Optional org unit (e.g. مالی) — blank if unknown */
+  department?: string;
   /** @deprecated v1 — migrated into typeRefs */
   supplyLocationIds?: number[];
   typeRefs: AccessTypeRef[];
   canCreate: boolean;
   canApprove: boolean;
+  /** Download bank / یارانه diskette files */
+  canDownloadDiskette: boolean;
+  /** See all transactions (bypass type ACL for list/view) */
+  canObserve: boolean;
 };
 
 type AccessFile = {
@@ -65,30 +72,42 @@ function defaultFile(): AccessFile {
         typeRefs: [...yarane],
         canCreate: u.role === "operator",
         canApprove: u.role === "operator",
+        canDownloadDiskette: u.role === "operator" || u.role === "finance_viewer",
+        canObserve: false,
       })),
   };
 }
 
-export async function readAccessFile(): Promise<AccessFile> {
+async function loadAccessFileFromDb(): Promise<AccessFile> {
+  const enforced = await getAccessEnforced();
+  const users = await listAllAccessUsers();
+  return {
+    version: 2,
+    enforced,
+    users: users.map((u) => ({
+      username: u.username,
+      displayName: u.displayName,
+      department: u.department,
+      dbUserId: u.dbUserId ?? null,
+      typeRefs: u.typeRefs,
+      canCreate: !!u.canCreate,
+      canApprove: !!u.canApprove,
+      canDownloadDiskette: u.canDownloadDiskette !== false,
+      canObserve: !!u.canObserve,
+    })),
+  };
+}
+
+export async function readAccessFile(opts?: {
+  /** When true (default for GET), hang → defaults. Writes must pass false. */
+  allowFallback?: boolean;
+}): Promise<AccessFile> {
+  const allowFallback = opts?.allowFallback !== false;
   // App DB (ODBC) can hang under NSSM — never block the access page forever.
-  const load = (async (): Promise<AccessFile> => {
-    const enforced = await getAccessEnforced();
-    const users = await listAllAccessUsers();
-    return {
-      version: 2,
-      enforced,
-      users: users.map((u) => ({
-        username: u.username,
-        displayName: u.displayName,
-        dbUserId: u.dbUserId ?? null,
-        typeRefs: u.typeRefs,
-        canCreate: u.canCreate,
-        canApprove: u.canApprove,
-      })),
-    };
-  })();
+  const load = loadAccessFileFromDb();
 
   try {
+    if (!allowFallback) return await load;
     return await Promise.race([
       load,
       new Promise<AccessFile>((resolve) =>
@@ -96,6 +115,7 @@ export async function readAccessFile(): Promise<AccessFile> {
       ),
     ]);
   } catch {
+    if (!allowFallback) throw new Error("خواندن دسترسی از دیتابیس پنل ناموفق بود");
     return defaultFile();
   }
 }
@@ -109,29 +129,53 @@ export async function writeAccessFile(file: {
     await replaceUserGrants(u.username.trim(), dedupeRefs(u.typeRefs || []), {
       canCreate: !!u.canCreate,
       canApprove: !!u.canApprove,
+      canDownloadDiskette: u.canDownloadDiskette !== false,
+      canObserve: !!u.canObserve,
       actor: "settings",
       displayName: u.displayName,
+      department: u.department ?? "",
       hqUserId: u.username.trim(),
     });
   }
-  return readAccessFile();
+  // Never fall back to defaultFile after write — that re-checks create/approve.
+  return readAccessFile({ allowFallback: false });
 }
 
 /** Save one user only (App DB) — safe from any HQ target. */
-export async function writeOneUserAccess(user: UserSupplyAccess, enforced = true) {
+export async function writeOneUserAccess(
+  user: UserSupplyAccess,
+  enforced = true,
+  opts?: { panelAdmin?: boolean },
+) {
   await setAccessEnforced(!!enforced, "settings");
+  // ACL editor is for operators; keep role in sync so flags are not ignored at login.
+  if (opts?.panelAdmin === true) {
+    await setPanelUserRole(user.username.trim(), "admin", {
+      actor: "settings",
+      displayName: user.displayName,
+    });
+  } else {
+    await setPanelUserRole(user.username.trim(), "operator", {
+      actor: "settings",
+      displayName: user.displayName,
+    });
+  }
   await replaceUserGrants(
     user.username.trim(),
     dedupeRefs(user.typeRefs || []),
     {
       canCreate: !!user.canCreate,
       canApprove: !!user.canApprove,
+      canDownloadDiskette: user.canDownloadDiskette !== false,
+      canObserve: !!user.canObserve,
       actor: "settings",
       displayName: user.displayName,
+      department: user.department ?? "",
       hqUserId: user.username.trim(),
     },
   );
-  return readAccessFile();
+  // Never fall back to defaultFile after write — that re-checks create/approve.
+  return readAccessFile({ allowFallback: false });
 }
 
 function dedupeRefs(refs: AccessTypeRef[]): AccessTypeRef[] {
@@ -155,6 +199,8 @@ export type EffectiveAccess = {
   allowedMostamariIds: string[] | null;
   canCreate: boolean;
   canApprove: boolean;
+  canDownloadDiskette: boolean;
+  canObserve: boolean;
 };
 
 export async function getEffectiveAccess(
@@ -169,6 +215,8 @@ export async function getEffectiveAccess(
       allowedMostamariIds: null,
       canCreate: true,
       canApprove: true,
+      canDownloadDiskette: true,
+      canObserve: true,
     };
   }
 
@@ -180,6 +228,8 @@ export async function getEffectiveAccess(
     allowedMostamariIds: [],
     canCreate: false,
     canApprove: false,
+    canDownloadDiskette: false,
+    canObserve: false,
   };
   /** Pre-ACL compat only when enforcement is off and user has no grant rows. */
   const unrestrictedCompat: EffectiveAccess = {
@@ -189,6 +239,8 @@ export async function getEffectiveAccess(
     allowedMostamariIds: null,
     canCreate: role === "operator",
     canApprove: role === "operator",
+    canDownloadDiskette: role === "operator" || role === "finance_viewer",
+    canObserve: false,
   };
 
   try {
@@ -216,23 +268,8 @@ export async function getEffectiveAccess(
           .filter((t) => t.family === "mostamari")
           .map((t) => t.typeId);
 
-        // Panel user with no type grants → see nothing until admin assigns.
-        if (panel && typeRefs.length === 0) {
-          return {
-            username,
-            role,
-            allowedSupplyIds: [],
-            allowedMostamariIds: [],
-            canCreate: false,
-            canApprove: false,
-          };
-        }
-
-        return {
-          username,
-          role,
-          allowedSupplyIds: yarane,
-          allowedMostamariIds: mostamari,
+        // Honor PanelUser flags even when no type grants yet (diskette-only setup).
+        const flags = {
           canCreate:
             role === "finance_viewer"
               ? false
@@ -245,6 +282,40 @@ export async function getEffectiveAccess(
               : panel
                 ? !!panel.canApprove
                 : false,
+          canDownloadDiskette: panel
+            ? panel.canDownloadDiskette !== false
+            : false,
+          canObserve: panel ? !!panel.canObserve : false,
+        };
+
+        // Observable users see all transaction types (null = unrestricted).
+        if (flags.canObserve) {
+          return {
+            username,
+            role,
+            allowedSupplyIds: null,
+            allowedMostamariIds: null,
+            ...flags,
+          };
+        }
+
+        // Panel user with no type grants → no types visible until admin assigns.
+        if (panel && typeRefs.length === 0) {
+          return {
+            username,
+            role,
+            allowedSupplyIds: [],
+            allowedMostamariIds: [],
+            ...flags,
+          };
+        }
+
+        return {
+          username,
+          role,
+          allowedSupplyIds: yarane,
+          allowedMostamariIds: mostamari,
+          ...flags,
         };
       })(),
       new Promise<EffectiveAccess>((resolve) =>
@@ -267,7 +338,7 @@ export function canSeeSettings(role: UserRole) {
  * Unrestricted null (pre-ACL) does not count as granted for non-admins.
  */
 export function canSeeTransactions(access: EffectiveAccess) {
-  if (access.role === "admin") return true;
+  if (access.role === "admin" || access.canObserve) return true;
   const yarane = access.allowedSupplyIds;
   const mostamari = access.allowedMostamariIds;
   if (yarane === null || mostamari === null) return false;

@@ -6,6 +6,8 @@ export interface SessionUser {
   username: string;
   displayName: string;
   role: UserRole;
+  /** Optional — واحد سازمانی (مثلاً مالی) */
+  department?: string;
 }
 
 interface SessionPayload extends SessionUser {
@@ -76,6 +78,7 @@ export async function decodeSession(token: string | undefined | null): Promise<S
       username: payload.username,
       displayName: payload.displayName,
       role: payload.role,
+      department: payload.department ? String(payload.department) : undefined,
     };
   } catch {
     return null;

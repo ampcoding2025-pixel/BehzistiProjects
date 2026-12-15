@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
-import { authenticateDbUser } from "@/lib/auth/db-users";
+import {
+  authenticateDbUser,
+  bestPersonName,
+} from "@/lib/auth/db-users";
 import {
   findAllowlistEntry,
   findUser,
@@ -100,8 +103,11 @@ export async function POST(req: Request) {
         user = {
           username: db.username,
           password: "",
-          displayName: entry?.displayName || db.displayName,
+          displayName:
+            bestPersonName(db.username, db.displayName, entry?.displayName) ||
+            db.username,
           role: entry?.role || db.role,
+          department: entry?.department || db.department || undefined,
         };
       }
     } catch {
@@ -126,10 +132,20 @@ export async function POST(req: Request) {
     );
   }
 
+  const entry = findAllowlistEntry(user.username);
+  const displayName =
+    bestPersonName(user.username, user.displayName, entry?.displayName) ||
+    user.username;
+  const department =
+    (user as { department?: string }).department ||
+    entry?.department ||
+    undefined;
+
   const token = await encodeSession({
     username: user.username,
-    displayName: user.displayName,
+    displayName,
     role: user.role,
+    department,
   });
 
   audit({
@@ -143,8 +159,9 @@ export async function POST(req: Request) {
     ok: true,
     user: {
       username: user.username,
-      displayName: user.displayName,
+      displayName,
       role: user.role,
+      department: department || "",
     },
   });
   // Secure cookies are dropped by browsers on plain HTTP (LAN deploy).

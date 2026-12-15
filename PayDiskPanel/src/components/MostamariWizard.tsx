@@ -192,6 +192,8 @@ export function MostamariWizard() {
   /** ACL: تنظیمات دسترسی → دانلود دیسکت */
   const [canDownloadDisketteAccess, setCanDownloadDisketteAccess] =
     useState(true);
+  /** ACL: تنظیمات دسترسی → دانلود پیش‌نویس (دیسکت قبل از تایید) */
+  const [canDownloadDraftAccess, setCanDownloadDraftAccess] = useState(false);
   const [title, setTitle] = useState("");
   const [date, setDate] = useState(todayIso());
   const [trId, setTrId] = useState<number | null>(urlTrId);
@@ -364,10 +366,14 @@ export function MostamariWizard() {
   /** Status/copy for rows already present — draft only if this txn’s rows are in Draft. */
   const hasDraftRows = paySource === "draft";
   const hasLiveRows = paySource === "live";
-  // After approve, PC download streams live rows — do not require FileName/Key3
-  // or a pre-loaded payedRows count (header load can lag).
+  // After approve: need دانلود دیسکت. Before approve (پیش‌نویس): need دانلود پیش‌نویس.
+  // Export resolves draft vs live pay tables automatically when CALC_DRAFT is on.
   const canDownloadDiskette =
-    canDownloadDisketteAccess && !!trId && approved;
+    !!trId &&
+    (approved
+      ? canDownloadDisketteAccess
+      : canDownloadDraftAccess &&
+        (hasDraftRows || hasLiveRows || payedRows > 0));
   /** After approve, prior write steps must not re-run calc / redefine. */
   const approvedLocked = approved || ky === "CANCELLED";
   const defineFieldsLocked =
@@ -876,6 +882,7 @@ export function MostamariWizard() {
           setCanCreateAccess(!!data.access.canCreate);
           setCanApproveAccess(!!data.access.canApprove);
           setCanDownloadDisketteAccess(data.access.canDownloadDiskette !== false);
+          setCanDownloadDraftAccess(!!data.access.canDownloadDraft);
           setIsAdmin(data.access.role === "admin");
         }
       }
@@ -895,6 +902,7 @@ export function MostamariWizard() {
           setCanCreateAccess(!!d.access.canCreate);
           setCanApproveAccess(!!d.access.canApprove);
           setCanDownloadDisketteAccess(d.access.canDownloadDiskette !== false);
+          setCanDownloadDraftAccess(!!d.access.canDownloadDraft);
         }
       })
       .catch(() => setIsAdmin(false));
@@ -918,6 +926,7 @@ export function MostamariWizard() {
         setCanCreateAccess(!!data.access.canCreate);
         setCanApproveAccess(!!data.access.canApprove);
         setCanDownloadDisketteAccess(data.access.canDownloadDiskette !== false);
+        setCanDownloadDraftAccess(!!data.access.canDownloadDraft);
         if (data.access.role === "admin") setIsAdmin(true);
       }
       const h = data.header;
@@ -2283,9 +2292,16 @@ export function MostamariWizard() {
           <p className="text-sm text-[var(--ink-soft)] leading-7">
             دانلود دیسکت روی رایانه (CSV، اکسل، TSV یا متن بانک).
           </p>
-          {!approved ? (
+          {!approved && !canDownloadDraftAccess ? (
             <p className="text-sm text-[#8a6d1d] bg-[#fff8e6] rounded-xl px-4 py-3">
-              هنوز تایید نشده — ابتدا مرحلهٔ «تایید» را کامل کنید.
+              هنوز تایید نشده — ابتدا مرحلهٔ «تایید» را کامل کنید، یا در تنظیمات
+              دسترسی «دانلود پیش‌نویس» را فعال کنید.
+            </p>
+          ) : null}
+          {!approved && canDownloadDraftAccess ? (
+            <p className="text-sm text-[var(--brand)] bg-[#e8f6f4] rounded-xl px-4 py-3">
+              پیش‌نویس — با دسترسی «دانلود پیش‌نویس» می‌توانید دیسکت را از ردیف‌های
+              پیش‌نویس دانلود کنید.
             </p>
           ) : null}
           <div className="flex flex-wrap items-center gap-2">
@@ -2341,8 +2357,8 @@ export function MostamariWizard() {
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">تایید پرداخت</h2>
           <p className="text-sm text-[var(--ink-soft)] leading-7">
-            همان لیست مرحله قبل را ببینید و تایید کنید. پس از تایید، دکمهٔ «دانلود دیسکت»
-            فعال می‌شود.
+            همان لیست مرحله قبل را ببینید و تایید کنید. پس از تایید، دانلود دیسکت برای
+            همهٔ دارندگان «دانلود دیسکت» فعال است؛ قبل از تایید فقط با «دانلود پیش‌نویس».
             {yearMonth ? (
               <>
                 {" "}

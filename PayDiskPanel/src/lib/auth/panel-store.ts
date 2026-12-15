@@ -31,7 +31,7 @@ export type PanelUserRow = AllowlistUser & {
   canApprove: boolean;
   /** Download bank/yarane diskette (bankPrep / diskette step). */
   canDownloadDiskette: boolean;
-  /** Download BankReturn draft / برگشتی فایل (mostamari/returns). */
+  /** Download diskette while txn is پیش‌نویس (+ BankReturn draft). */
   canDownloadDraft: boolean;
   /** See all transactions (bypass type ACL for list/view). */
   canObserve: boolean;
@@ -215,6 +215,22 @@ WHEN NOT MATCHED THEN
   INSERT (Id, Version, Note) VALUES (s.Id, s.Version, s.Note);
 `;
 
+/** v7: all panel admins get CanDownloadDraft. */
+const SCHEMA_V7 = `
+UPDATE dbo.PanelUser
+SET CanDownloadDraft = 1,
+    UpdatedAt = SYSUTCDATETIME()
+WHERE Role = N'admin' AND ISNULL(CanDownloadDraft, 0) = 0;
+
+MERGE dbo.AppSchemaVersion AS t
+USING (SELECT 1 AS Id, 7 AS Version, N'v7: admins CanDownloadDraft' AS Note) AS s
+  ON t.Id = s.Id
+WHEN MATCHED AND t.Version < 7 THEN
+  UPDATE SET Version = s.Version, AppliedAt = SYSUTCDATETIME(), Note = s.Note
+WHEN NOT MATCHED THEN
+  INSERT (Id, Version, Note) VALUES (s.Id, s.Version, s.Note);
+`;
+
 export async function ensurePanelAuthSchema() {
   if (!appDbEnabled()) return;
   await ensureAppSchema();
@@ -224,6 +240,7 @@ export async function ensurePanelAuthSchema() {
   await pool.request().query(SCHEMA_V4);
   await pool.request().query(SCHEMA_V5);
   await pool.request().query(SCHEMA_V6);
+  await pool.request().query(SCHEMA_V7);
   if (!seeded) {
     seeded = true;
     await seedPanelDataIfEmpty().catch(() => undefined);
@@ -626,6 +643,7 @@ export async function setPanelUserRole(
         canCreate: role === "admin" || role === "operator",
         canApprove: role === "admin" || role === "operator",
         canDownloadDiskette: true,
+        canDownloadDraft: role === "admin",
       },
     );
   } else {
@@ -636,7 +654,9 @@ export async function setPanelUserRole(
     req.input("role", sql.NVarChar, role);
     await req.query(`
       UPDATE dbo.PanelUser
-      SET Role = @role, UpdatedAt = SYSUTCDATETIME()
+      SET Role = @role,
+          CanDownloadDraft = CASE WHEN @role = N'admin' THEN 1 ELSE CanDownloadDraft END,
+          UpdatedAt = SYSUTCDATETIME()
       WHERE LOWER(LTRIM(RTRIM(Username))) = LOWER(LTRIM(RTRIM(@username)))
     `);
     usersCache = null;

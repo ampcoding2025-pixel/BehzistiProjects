@@ -74,6 +74,7 @@ export function ApprovedTransactionsPanel() {
   const isAdmin = useIsAdmin();
   const urlFamily = familyFromSearch(searchParams.get("family"));
   const [canDownloadDiskette, setCanDownloadDiskette] = useState(false);
+  const [canDownloadDraft, setCanDownloadDraft] = useState(false);
   /** Same diskette prompt as the wizard stepper (mostamari or yarane). */
   const [disketteTrId, setDisketteTrId] = useState<number | null>(null);
   const [disketteMsg, setDisketteMsg] = useState<string | null>(null);
@@ -118,6 +119,7 @@ export function ApprovedTransactionsPanel() {
       .then((d) => {
         if (cancelled || !d?.ok) return;
         setCanDownloadDiskette(d.access?.canDownloadDiskette !== false);
+        setCanDownloadDraft(!!d.access?.canDownloadDraft);
       })
       .catch(() => undefined);
     return () => {
@@ -259,10 +261,16 @@ export function ApprovedTransactionsPanel() {
   }
 
   function openDiskettePrompt(trId: number) {
-    if (!canDownloadDiskette) return;
     const item = items.find((x) => x.Id === trId);
-    if (isDraftTxn(item)) {
-      setError("این تراکنش در وضعیت پیش‌نویس است و دیسکت آن قابل دانلود نیست");
+    const draft = isDraftTxn(item);
+    if (draft) {
+      if (!canDownloadDraft) {
+        setError(
+          "این تراکنش پیش‌نویس است — برای دانلود، «دانلود پیش‌نویس» را در تنظیمات دسترسی فعال کنید",
+        );
+        return;
+      }
+    } else if (!canDownloadDiskette) {
       return;
     }
     setError(null);
@@ -399,41 +407,44 @@ export function ApprovedTransactionsPanel() {
                 const item = items.find((x) => x.Id === id);
                 const isDraftRow = isDraftTxn(item);
 
-                if (canDownloadDiskette) {
-                  // Draft: show download icon but block with a clear message.
-                  if (isDraftRow) {
-                    return (
-                      <button
-                        type="button"
-                        className="inline-flex items-center justify-center rounded-lg p-1.5 text-[var(--ink-soft)] opacity-40 cursor-not-allowed"
-                        title="پیش‌نویس — دانلود ممکن نیست"
-                        aria-label={`دانلود دیسکت تراکنش ${id} (پیش‌نویس)`}
-                        aria-disabled="true"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setError(
-                            "این تراکنش در وضعیت پیش‌نویس است و دیسکت آن قابل دانلود نیست",
-                          );
-                        }}
-                      >
-                        <DownloadDisketteIcon />
-                      </button>
-                    );
-                  }
-                  // Approved: open the same diskette prompt as the wizard step.
+                if (
+                  (isDraftRow && canDownloadDraft) ||
+                  (!isDraftRow && canDownloadDiskette)
+                ) {
                   return (
                     <button
                       type="button"
                       className="inline-flex items-center justify-center rounded-lg p-1.5 text-[var(--brand)] hover:bg-[#e8f6f4]"
                       title={
-                        fileOnShare
-                          ? "دانلود دیسکت (فایل ارمغان هم ثبت شده)"
-                          : "دانلود دیسکت — انتخاب قالب"
+                        isDraftRow
+                          ? "دانلود دیسکت پیش‌نویس"
+                          : fileOnShare
+                            ? "دانلود دیسکت (فایل ارمغان هم ثبت شده)"
+                            : "دانلود دیسکت — انتخاب قالب"
                       }
-                      aria-label={`دانلود دیسکت تراکنش ${id}`}
+                      aria-label={`دانلود دیسکت تراکنش ${id}${isDraftRow ? " (پیش‌نویس)" : ""}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         openDiskettePrompt(id);
+                      }}
+                    >
+                      <DownloadDisketteIcon />
+                    </button>
+                  );
+                }
+                if (isDraftRow && canDownloadDiskette && !canDownloadDraft) {
+                  return (
+                    <button
+                      type="button"
+                      className="inline-flex items-center justify-center rounded-lg p-1.5 text-[var(--ink-soft)] opacity-40 cursor-not-allowed"
+                      title="پیش‌نویس — نیاز به دسترسی «دانلود پیش‌نویس»"
+                      aria-label={`دانلود دیسکت تراکنش ${id} (پیش‌نویس)`}
+                      aria-disabled="true"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setError(
+                          "این تراکنش پیش‌نویس است — برای دانلود، «دانلود پیش‌نویس» را در تنظیمات دسترسی فعال کنید",
+                        );
                       }}
                     >
                       <DownloadDisketteIcon />

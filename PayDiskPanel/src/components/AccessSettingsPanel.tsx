@@ -785,7 +785,7 @@ export function AccessSettingsPanel() {
                 </label>
                 <label
                   className="inline-flex items-center gap-2"
-                  title="اجازه دانلود پیش‌نویس برگشتی بانک (BankReturn)"
+                  title="اجازه دانلود دیسکت قبل از تایید (پیش‌نویس) و فایل برگشتی بانک"
                 >
                   <input
                     type="checkbox"

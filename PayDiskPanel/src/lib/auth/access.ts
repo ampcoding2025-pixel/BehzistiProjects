@@ -33,7 +33,7 @@ export type UserSupplyAccess = {
   canApprove: boolean;
   /** Download bank / یارانه diskette files */
   canDownloadDiskette: boolean;
-  /** Download BankReturn / برگشتی draft file */
+  /** Download diskette while txn is still پیش‌نویس (+ BankReturn draft file) */
   canDownloadDraft: boolean;
   /** See all transactions (bypass type ACL for list/view) */
   canObserve: boolean;

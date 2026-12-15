@@ -33,6 +33,8 @@ export type UserSupplyAccess = {
   canApprove: boolean;
   /** Download bank / یارانه diskette files */
   canDownloadDiskette: boolean;
+  /** Download BankReturn / برگشتی draft file */
+  canDownloadDraft: boolean;
   /** See all transactions (bypass type ACL for list/view) */
   canObserve: boolean;
 };
@@ -73,6 +75,7 @@ function defaultFile(): AccessFile {
         canCreate: u.role === "operator",
         canApprove: u.role === "operator",
         canDownloadDiskette: u.role === "operator" || u.role === "finance_viewer",
+        canDownloadDraft: false,
         canObserve: false,
       })),
   };
@@ -93,6 +96,7 @@ async function loadAccessFileFromDb(): Promise<AccessFile> {
       canCreate: !!u.canCreate,
       canApprove: !!u.canApprove,
       canDownloadDiskette: u.canDownloadDiskette !== false,
+      canDownloadDraft: !!u.canDownloadDraft,
       canObserve: !!u.canObserve,
     })),
   };
@@ -130,6 +134,7 @@ export async function writeAccessFile(file: {
       canCreate: !!u.canCreate,
       canApprove: !!u.canApprove,
       canDownloadDiskette: u.canDownloadDiskette !== false,
+      canDownloadDraft: !!u.canDownloadDraft,
       canObserve: !!u.canObserve,
       actor: "settings",
       displayName: u.displayName,
@@ -167,6 +172,7 @@ export async function writeOneUserAccess(
       canCreate: !!user.canCreate,
       canApprove: !!user.canApprove,
       canDownloadDiskette: user.canDownloadDiskette !== false,
+      canDownloadDraft: !!user.canDownloadDraft,
       canObserve: !!user.canObserve,
       actor: "settings",
       displayName: user.displayName,
@@ -200,6 +206,7 @@ export type EffectiveAccess = {
   canCreate: boolean;
   canApprove: boolean;
   canDownloadDiskette: boolean;
+  canDownloadDraft: boolean;
   canObserve: boolean;
 };
 
@@ -216,6 +223,7 @@ export async function getEffectiveAccess(
       canCreate: true,
       canApprove: true,
       canDownloadDiskette: true,
+      canDownloadDraft: true,
       canObserve: true,
     };
   }
@@ -229,6 +237,7 @@ export async function getEffectiveAccess(
     canCreate: false,
     canApprove: false,
     canDownloadDiskette: false,
+    canDownloadDraft: false,
     canObserve: false,
   };
   /** Pre-ACL compat only when enforcement is off and user has no grant rows. */
@@ -240,6 +249,7 @@ export async function getEffectiveAccess(
     canCreate: role === "operator",
     canApprove: role === "operator",
     canDownloadDiskette: role === "operator" || role === "finance_viewer",
+    canDownloadDraft: false,
     canObserve: false,
   };
 
@@ -285,6 +295,7 @@ export async function getEffectiveAccess(
           canDownloadDiskette: panel
             ? panel.canDownloadDiskette !== false
             : false,
+          canDownloadDraft: panel ? !!panel.canDownloadDraft : false,
           canObserve: panel ? !!panel.canObserve : false,
         };
 

@@ -80,6 +80,7 @@ export async function GET(req: Request) {
     canCreate: access.canCreate,
     canApprove: access.canApprove,
     canDownloadDiskette: access.canDownloadDiskette,
+    canDownloadDraft: access.canDownloadDraft,
     canObserve: access.canObserve,
   };
 

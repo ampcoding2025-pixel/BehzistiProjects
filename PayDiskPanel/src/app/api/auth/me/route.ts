@@ -48,6 +48,7 @@ export async function GET() {
       canCreate: access.canCreate,
       canApprove: access.canApprove,
       canDownloadDiskette: access.canDownloadDiskette,
+      canDownloadDraft: access.canDownloadDraft,
       canObserve: access.canObserve,
       canSeeSettings: canSeeSettings(user.role),
       canSeeTransactions: canSeeTransactions(access),

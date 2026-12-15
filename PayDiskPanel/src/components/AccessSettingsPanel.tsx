@@ -40,6 +40,7 @@ type AccessRow = {
   canCreate: boolean;
   canApprove: boolean;
   canDownloadDiskette: boolean;
+  canDownloadDraft: boolean;
   canObserve: boolean;
 };
 
@@ -57,6 +58,7 @@ function blankRow(hit: DbUserHit): AccessRow {
     canCreate: true,
     canApprove: true,
     canDownloadDiskette: true,
+    canDownloadDraft: false,
     canObserve: false,
   };
 }
@@ -110,6 +112,7 @@ export function AccessSettingsPanel() {
           canCreate: !!u.canCreate,
           canApprove: !!u.canApprove,
           canDownloadDiskette: u.canDownloadDiskette !== false,
+          canDownloadDraft: !!u.canDownloadDraft,
           canObserve: !!u.canObserve,
         })),
       );
@@ -231,6 +234,13 @@ export function AccessSettingsPanel() {
     });
   }
 
+  function applyFamilyFromRefs(refs: AccessTypeRef[]) {
+    const hasMostamari = refs.some((t) => t.family === "mostamari");
+    const hasYarane = refs.some((t) => t.family === "yarane");
+    if (hasMostamari && !hasYarane) setFamily("mostamari");
+    else if (hasYarane && !hasMostamari) setFamily("yarane");
+  }
+
   function selectDbUser(hit: DbUserHit) {
     const key = hit.username.toLowerCase();
     // Prefer explicit role from caller (enrichment / admin toggle); else PanelUser map.
@@ -258,15 +268,80 @@ export function AccessSettingsPanel() {
       const name = userLabel(nextHit);
       const hqDept = (hit.department || "").trim();
       const next = [...prev];
+      const existing = next[i]!;
       next[i] = {
-        ...next[i]!,
-        displayName: name || next[i]!.displayName,
-        dbUserId: hit.id || next[i]!.dbUserId,
+        ...existing,
+        displayName: name || existing.displayName,
+        dbUserId: hit.id || existing.dbUserId,
         // Prefer existing panel dept; else HQ hint when present.
-        department: (next[i]!.department || hqDept || "").trim(),
+        department: (existing.department || hqDept || "").trim(),
       };
+      applyFamilyFromRefs(existing.typeRefs || []);
       return next;
     });
+    // Always re-load this user's saved grants from App DB (blankRow / race-safe).
+    void hydrateUserAccess(hit.username, nextHit);
+  }
+
+  async function hydrateUserAccess(username: string, hit: DbUserHit) {
+    try {
+      const res = await fetch(
+        `/api/settings/access?username=${encodeURIComponent(username)}`,
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok || !data.user) return;
+      const u = data.user as AccessRow & {
+        isPanelAdmin?: boolean;
+        panelRole?: string;
+      };
+      const typeRefs = Array.isArray(u.typeRefs) ? u.typeRefs : [];
+      const isPanelAdmin =
+        !!u.isPanelAdmin || String(u.panelRole || "").toLowerCase() === "admin";
+      setPanelAdminByUser((prev) => ({
+        ...prev,
+        [username.toLowerCase()]: isPanelAdmin,
+      }));
+      setSelectedUser((prev) =>
+        prev && sameUser(prev.username, username)
+          ? {
+              ...prev,
+              ...hit,
+              isAdmin: isPanelAdmin,
+              role: isPanelAdmin ? "admin" : "operator",
+              displayName: u.displayName || prev.displayName || hit.displayName,
+            }
+          : prev,
+      );
+      setRows((prev) => {
+        const i = prev.findIndex((r) => sameUser(r.username, username));
+        const row: AccessRow = {
+          username: u.username || username,
+          displayName: u.displayName || hit.displayName,
+          department: (u.department || hit.department || "").trim(),
+          dbUserId: hit.id || null,
+          typeRefs,
+          canCreate: !!u.canCreate,
+          canApprove: !!u.canApprove,
+          canDownloadDiskette: u.canDownloadDiskette !== false,
+          canDownloadDraft: !!u.canDownloadDraft,
+          canObserve: !!u.canObserve,
+        };
+        if (i < 0) return [...prev, row];
+        const next = [...prev];
+        next[i] = { ...next[i]!, ...row, dbUserId: hit.id || next[i]!.dbUserId };
+        return next;
+      });
+      applyFamilyFromRefs(typeRefs);
+      if (typeRefs.length === 0) {
+        setMsg("برای این کاربر هنوز نوعی در دیتابیس ذخیره نشده");
+      } else {
+        setMsg(
+          `${typeRefs.length.toLocaleString("fa-IR")} نوع ذخیره‌شده بارگذاری شد`,
+        );
+      }
+    } catch {
+      /* keep local row */
+    }
   }
 
   function setDepartment(value: string) {
@@ -372,7 +447,12 @@ export function AccessSettingsPanel() {
   }, [loading, rows, searchParams, preselectDone]);
 
   function setFlag(
-    field: "canCreate" | "canApprove" | "canDownloadDiskette" | "canObserve",
+    field:
+      | "canCreate"
+      | "canApprove"
+      | "canDownloadDiskette"
+      | "canDownloadDraft"
+      | "canObserve",
     value: boolean,
   ) {
     if (!selectedUser || !canEdit) return;
@@ -461,6 +541,14 @@ export function AccessSettingsPanel() {
     return current.typeRefs.filter((t) => t.family === family);
   }, [current, family, selectedUser?.isAdmin, typeOptions]);
 
+  const grantSummary = useMemo(() => {
+    if (selectedUser?.isAdmin) return "همه انواع (ادمین)";
+    if (!current?.typeRefs?.length) return "بدون نوع ذخیره‌شده";
+    const y = current.typeRefs.filter((t) => t.family === "yarane").length;
+    const m = current.typeRefs.filter((t) => t.family === "mostamari").length;
+    return `${y.toLocaleString("fa-IR")} یارانه · ${m.toLocaleString("fa-IR")} مستمری`;
+  }, [current, selectedUser?.isAdmin]);
+
   const visibleAllSelected = useMemo(() => {
     if (!typeOptions.length) return false;
     if (selectedUser?.isAdmin) return true;
@@ -527,6 +615,7 @@ export function AccessSettingsPanel() {
         canCreate: !!target.canCreate,
         canApprove: !!target.canApprove,
         canDownloadDiskette: target.canDownloadDiskette !== false,
+        canDownloadDraft: !!target.canDownloadDraft,
         canObserve: !!target.canObserve,
       };
       setRows((prev) => {
@@ -537,6 +626,7 @@ export function AccessSettingsPanel() {
           canCreate: !!u.canCreate,
           canApprove: !!u.canApprove,
           canDownloadDiskette: u.canDownloadDiskette !== false,
+          canDownloadDraft: !!u.canDownloadDraft,
           canObserve: !!u.canObserve,
         }));
         const base = mapped.length ? mapped : prev;
@@ -695,6 +785,26 @@ export function AccessSettingsPanel() {
                 </label>
                 <label
                   className="inline-flex items-center gap-2"
+                  title="اجازه دانلود پیش‌نویس برگشتی بانک (BankReturn)"
+                >
+                  <input
+                    type="checkbox"
+                    checked={
+                      selectedUser.isAdmin
+                        ? true
+                        : current
+                          ? !!current.canDownloadDraft
+                          : false
+                    }
+                    disabled={!canEdit || selectedUser.isAdmin}
+                    onChange={(e) =>
+                      setFlag("canDownloadDraft", e.target.checked)
+                    }
+                  />
+                  دانلود پیش‌نویس
+                </label>
+                <label
+                  className="inline-flex items-center gap-2"
                   title="مشاهده همه تراکنش‌ها (بدون محدودیت نوع)"
                 >
                   <input
@@ -750,6 +860,46 @@ export function AccessSettingsPanel() {
           </div>
         ) : null}
 
+        {selectedUser && current ? (
+          <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-2)] px-3 py-3 space-y-2">
+            <div className="text-sm font-semibold">دسترسی‌های ذخیره‌شده</div>
+            {selectedUser.isAdmin ? (
+              <p className="text-xs text-[var(--ink-soft)] leading-6">
+                ادمین پنل — همه انواع بدون محدودیت.
+              </p>
+            ) : current.typeRefs.length === 0 ? (
+              <p className="text-xs text-[var(--ink-soft)] leading-6">
+                هنوز نوعی برای این کاربر ذخیره نشده (یا در تب پایین انتخاب و ذخیره
+                کنید).
+              </p>
+            ) : (
+              <ul className="flex flex-wrap gap-2">
+                {current.typeRefs.map((t) => (
+                  <li
+                    key={`${t.family}:${t.typeId}`}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--brand)]/30 bg-[#e8f6f4] px-2.5 py-1.5 text-xs"
+                  >
+                    <span className="text-[10px] text-[var(--ink-soft)]">
+                      {t.family === "mostamari" ? "مستمری" : "یارانه"}
+                    </span>
+                    <span>{t.label || t.typeId}</span>
+                    {canEdit ? (
+                      <button
+                        type="button"
+                        className="text-[var(--bad)] ms-1"
+                        title="حذف از لیست (بعد ذخیره کنید)"
+                        onClick={() => toggleType(t)}
+                      >
+                        ×
+                      </button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : null}
+
         <div className="field">
           <label>۲. خانواده دیسکت</label>
           <div className="flex flex-wrap gap-2 mt-2">
@@ -794,11 +944,13 @@ export function AccessSettingsPanel() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs text-[var(--ink-soft)]">
                 {typeLoading ? "…" : `${typeOptions.length} نتیجه`}
+                {" · "}
+                {grantSummary}
                 {selectedUser.isAdmin
-                  ? " · همه انواع (ادمین)"
+                  ? ""
                   : grantedForFamily.length
-                    ? ` · ${grantedForFamily.length} نوع ${family === "yarane" ? "یارانه" : "مستمری"} انتخاب‌شده`
-                    : ""}
+                    ? ` · در این تب: ${grantedForFamily.length.toLocaleString("fa-IR")}`
+                    : " · در این تب: ۰"}
                 {typeQ.trim() ? " · فیلتر جستجو فعال" : ""}
               </div>
               {canEdit && !selectedUser.isAdmin && typeOptions.length > 0 ? (
@@ -838,7 +990,13 @@ export function AccessSettingsPanel() {
                   نوعی یافت نشد
                 </div>
               ) : (
-                typeOptions.map((t) => {
+                [...typeOptions]
+                  .sort((a, b) => {
+                    const aOn = isGranted(a) ? 0 : 1;
+                    const bOn = isGranted(b) ? 0 : 1;
+                    return aOn - bOn;
+                  })
+                  .map((t) => {
                   const on = isGranted(t);
                   const locked = !canEdit || selectedUser.isAdmin;
                   return (

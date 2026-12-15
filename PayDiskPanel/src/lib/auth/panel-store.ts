@@ -31,6 +31,8 @@ export type PanelUserRow = AllowlistUser & {
   canApprove: boolean;
   /** Download bank/yarane diskette (bankPrep / diskette step). */
   canDownloadDiskette: boolean;
+  /** Download BankReturn draft / برگشتی فایل (mostamari/returns). */
+  canDownloadDraft: boolean;
   /** See all transactions (bypass type ACL for list/view). */
   canObserve: boolean;
   source: "app-db" | "env" | "default";
@@ -46,6 +48,7 @@ type AccessFileShape = {
     canCreate?: boolean;
     canApprove?: boolean;
     canDownloadDiskette?: boolean;
+    canDownloadDraft?: boolean;
     canObserve?: boolean;
   }>;
 };
@@ -194,6 +197,24 @@ WHEN NOT MATCHED THEN
   INSERT (Id, Version, Note) VALUES (s.Id, s.Version, s.Note);
 `;
 
+/** v6: download BankReturn / برگشتی draft file. */
+const SCHEMA_V6 = `
+IF COL_LENGTH(N'dbo.PanelUser', N'CanDownloadDraft') IS NULL
+BEGIN
+  ALTER TABLE dbo.PanelUser ADD
+    CanDownloadDraft bit NOT NULL
+      CONSTRAINT DF_PanelUser_CanDownloadDraft DEFAULT (0);
+END
+
+MERGE dbo.AppSchemaVersion AS t
+USING (SELECT 1 AS Id, 6 AS Version, N'v6: CanDownloadDraft' AS Note) AS s
+  ON t.Id = s.Id
+WHEN MATCHED AND t.Version < 6 THEN
+  UPDATE SET Version = s.Version, AppliedAt = SYSUTCDATETIME(), Note = s.Note
+WHEN NOT MATCHED THEN
+  INSERT (Id, Version, Note) VALUES (s.Id, s.Version, s.Note);
+`;
+
 export async function ensurePanelAuthSchema() {
   if (!appDbEnabled()) return;
   await ensureAppSchema();
@@ -202,6 +223,7 @@ export async function ensurePanelAuthSchema() {
   await pool.request().query(SCHEMA_V3);
   await pool.request().query(SCHEMA_V4);
   await pool.request().query(SCHEMA_V5);
+  await pool.request().query(SCHEMA_V6);
   if (!seeded) {
     seeded = true;
     await seedPanelDataIfEmpty().catch(() => undefined);
@@ -234,6 +256,9 @@ function mapUserRow(r: Record<string, unknown>): PanelUserRow {
     canDownloadDiskette: !(
       Number(r.CanDownloadDiskette) === 0 || r.CanDownloadDiskette === false
     ),
+    // Missing column / null → deny (opt-in draft download).
+    canDownloadDraft:
+      Number(r.CanDownloadDraft) === 1 || r.CanDownloadDraft === true,
     // Missing column / null → deny (opt-in observe-all).
     canObserve: Number(r.CanObserve) === 1 || r.CanObserve === true,
     source: "app-db",
@@ -378,6 +403,7 @@ export async function upsertPanelUser(
     canCreate?: boolean;
     canApprove?: boolean;
     canDownloadDiskette?: boolean;
+    canDownloadDraft?: boolean;
     canObserve?: boolean;
     /** When set (including ""), write Department; omit to leave existing. */
     department?: string | null;
@@ -432,6 +458,11 @@ export async function upsertPanelUser(
     sql.Int,
     opts?.canDownloadDiskette === false ? 0 : 1,
   );
+  req.input(
+    "canDownloadDraft",
+    sql.Int,
+    opts?.canDownloadDraft === true ? 1 : 0,
+  );
   req.input("canObserve", sql.Int, opts?.canObserve === true ? 1 : 0);
   req.input("department", sql.NVarChar, dept);
   req.input("writeDept", sql.Int, writeDept ? 1 : 0);
@@ -451,15 +482,16 @@ export async function upsertPanelUser(
       CanCreate = @canCreate,
       CanApprove = @canApprove,
       CanDownloadDiskette = @canDownloadDiskette,
+      CanDownloadDraft = @canDownloadDraft,
       CanObserve = @canObserve,
       Department = CASE WHEN @writeDept = 1 THEN @department ELSE t.Department END,
       UpdatedAt = SYSUTCDATETIME()
     WHEN NOT MATCHED THEN INSERT (
       Username, DisplayName, Role, AuthMode, PasswordHash, PasswordEnc,
-      HqUserId, LocalBypass, IsEnabled, CanCreate, CanApprove, CanDownloadDiskette, CanObserve, Department
+      HqUserId, LocalBypass, IsEnabled, CanCreate, CanApprove, CanDownloadDiskette, CanDownloadDraft, CanObserve, Department
     ) VALUES (
       @username, @displayName, @role, @authMode, @passwordHash, @passwordEnc,
-      @hqUserId, @localBypass, @isEnabled, @canCreate, @canApprove, @canDownloadDiskette, @canObserve, @department
+      @hqUserId, @localBypass, @isEnabled, @canCreate, @canApprove, @canDownloadDiskette, @canDownloadDraft, @canObserve, @department
     );
   `);
   usersCache = null;
@@ -479,6 +511,7 @@ export async function loadPanelUsersFromDb(): Promise<PanelUserRow[]> {
       canCreate: u.role !== "finance_viewer",
       canApprove: u.role !== "finance_viewer",
       canDownloadDiskette: true,
+      canDownloadDraft: false,
       canObserve: false,
       source: "default" as const,
     }));
@@ -498,6 +531,7 @@ export async function loadPanelUsersFromDb(): Promise<PanelUserRow[]> {
         canCreate: true,
         canApprove: true,
         canDownloadDiskette: true,
+        canDownloadDraft: false,
         canObserve: false,
         source: "default" as const,
       }));
@@ -511,6 +545,7 @@ export async function loadPanelUsersFromDb(): Promise<PanelUserRow[]> {
       canCreate: true,
       canApprove: true,
       canDownloadDiskette: true,
+      canDownloadDraft: false,
       canObserve: false,
       source: "default" as const,
     }));
@@ -531,6 +566,7 @@ export function getCachedPanelUsers(): PanelUserRow[] {
           canCreate: true,
           canApprove: true,
           canDownloadDiskette: true,
+          canDownloadDraft: false,
           canObserve: false,
           source: "env" as const,
         }));
@@ -545,6 +581,7 @@ export function getCachedPanelUsers(): PanelUserRow[] {
     canCreate: true,
     canApprove: true,
     canDownloadDiskette: true,
+    canDownloadDraft: false,
     canObserve: false,
     source: "default" as const,
   }));
@@ -690,11 +727,11 @@ export async function listUserGrants(username: string): Promise<AccessTypeRef[]>
   const pool = await getAppPool();
   const sql = await getAppSql();
   const req = pool.request();
-  req.input("username", sql.NVarChar, normalizeLoginId(username));
+  req.input("username", sql.NVarChar, normalizeLoginId(username).toLowerCase());
   const rs = await req.query(`
     SELECT Family, TypeId, Label
     FROM dbo.PanelUserTypeGrant WITH (NOLOCK)
-    WHERE Username = @username
+    WHERE LOWER(Username) = @username
     ORDER BY Family, TypeId
   `);
   return (rs.recordset as Array<Record<string, unknown>>).map((r) => ({
@@ -716,6 +753,7 @@ export async function listAllAccessUsers(): Promise<
     canCreate: boolean;
     canApprove: boolean;
     canDownloadDiskette: boolean;
+    canDownloadDraft: boolean;
     canObserve: boolean;
   }>
 > {
@@ -727,8 +765,9 @@ export async function listAllAccessUsers(): Promise<
   `);
   const byUser = new Map<string, AccessTypeRef[]>();
   for (const r of grantsRs.recordset as Array<Record<string, unknown>>) {
-    const u = String(r.Username);
-    const list = byUser.get(u) || [];
+    const key = String(r.Username || "").toLowerCase();
+    if (!key) continue;
+    const list = byUser.get(key) || [];
     list.push({
       family: (String(r.Family) === "mostamari" ? "mostamari" : "yarane") as
         | "yarane"
@@ -736,7 +775,7 @@ export async function listAllAccessUsers(): Promise<
       typeId: String(r.TypeId),
       label: String(r.Label || r.TypeId),
     });
-    byUser.set(u, list);
+    byUser.set(key, list);
   }
   return users
     .filter((u) => u.role !== "admin")
@@ -745,10 +784,11 @@ export async function listAllAccessUsers(): Promise<
       displayName: u.displayName,
       department: u.department,
       dbUserId: null,
-      typeRefs: byUser.get(u.username) || [],
+      typeRefs: byUser.get(u.username.toLowerCase()) || [],
       canCreate: u.canCreate,
       canApprove: u.canApprove,
       canDownloadDiskette: u.canDownloadDiskette !== false,
+      canDownloadDraft: !!u.canDownloadDraft,
       canObserve: !!u.canObserve,
     }));
 }
@@ -760,6 +800,7 @@ export async function replaceUserGrants(
     canCreate?: boolean;
     canApprove?: boolean;
     canDownloadDiskette?: boolean;
+    canDownloadDraft?: boolean;
     canObserve?: boolean;
     actor?: string;
     displayName?: string;
@@ -787,6 +828,7 @@ export async function replaceUserGrants(
         canCreate: opts?.canCreate !== false,
         canApprove: opts?.canApprove !== false,
         canDownloadDiskette: opts?.canDownloadDiskette !== false,
+        canDownloadDraft: opts?.canDownloadDraft === true,
         canObserve: opts?.canObserve === true,
         isEnabled: true,
         department: opts?.department ?? null,
@@ -814,6 +856,7 @@ export async function replaceUserGrants(
     opts?.canCreate != null ||
     opts?.canApprove != null ||
     opts?.canDownloadDiskette != null ||
+    opts?.canDownloadDraft != null ||
     opts?.canObserve != null ||
     opts?.displayName != null ||
     opts?.department !== undefined
@@ -840,6 +883,15 @@ export async function replaceUserGrants(
           : 1,
     );
     req.input(
+      "canDownloadDraft",
+      sql.Int,
+      opts.canDownloadDraft == null
+        ? null
+        : opts.canDownloadDraft === true
+          ? 1
+          : 0,
+    );
+    req.input(
       "canObserve",
       sql.Int,
       opts.canObserve == null ? null : opts.canObserve === true ? 1 : 0,
@@ -863,6 +915,7 @@ export async function replaceUserGrants(
       SET CanCreate = COALESCE(@canCreate, CanCreate),
           CanApprove = COALESCE(@canApprove, CanApprove),
           CanDownloadDiskette = COALESCE(@canDownloadDiskette, CanDownloadDiskette),
+          CanDownloadDraft = COALESCE(@canDownloadDraft, CanDownloadDraft),
           CanObserve = COALESCE(@canObserve, CanObserve),
           DisplayName = CASE
             WHEN @writeName = 1 AND @displayName IS NOT NULL THEN @displayName

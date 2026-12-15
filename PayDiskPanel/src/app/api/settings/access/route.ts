@@ -11,6 +11,10 @@ import {
   bestPersonName,
   resolveDbUserDisplayNames,
 } from "@/lib/auth/db-users";
+import {
+  findPanelUser,
+  listUserGrants,
+} from "@/lib/auth/panel-store";
 import type { DiskFamily } from "@/lib/types";
 
 export async function GET(req: Request) {
@@ -20,6 +24,45 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const family = (url.searchParams.get("family") || "yarane") as DiskFamily;
   const typeQ = url.searchParams.get("typeQ") || "";
+  const forUsername = (url.searchParams.get("username") || "").trim();
+
+  /** One-user hydrate — always from App DB (avoids empty blankRow in UI). */
+  if (forUsername) {
+    const panel = await findPanelUser(forUsername);
+    const typeRefs = await listUserGrants(forUsername);
+    const display =
+      bestPersonName(
+        forUsername,
+        panel?.displayName,
+        undefined,
+      ) || forUsername;
+    return NextResponse.json({
+      ok: true,
+      canEdit: user.role === "admin",
+      canManageAdmins: user.role === "admin",
+      user: {
+        username: panel?.username || forUsername,
+        displayName: display,
+        department: (panel?.department || "").trim(),
+        dbUserId: null,
+        typeRefs,
+        canCreate: panel ? !!panel.canCreate : true,
+        canApprove: panel ? !!panel.canApprove : true,
+        canDownloadDiskette: panel ? panel.canDownloadDiskette !== false : true,
+        canDownloadDraft: panel ? !!panel.canDownloadDraft : false,
+        canObserve: panel ? !!panel.canObserve : false,
+        panelRole: panel?.role || "operator",
+        isPanelAdmin: panel?.role === "admin",
+        isEnabled: panel ? panel.isEnabled !== false : true,
+        existsInPanel: !!panel,
+      },
+      typeOptions: catalogTypeOptions(
+        family === "mostamari" ? "mostamari" : "yarane",
+        typeQ,
+      ),
+      family: family === "mostamari" ? "mostamari" : "yarane",
+    });
+  }
 
   const file = await readAccessFile();
 
@@ -88,6 +131,7 @@ export async function PUT(req: Request) {
       canCreate: !!u.canCreate,
       canApprove: !!u.canApprove,
       canDownloadDiskette: u.canDownloadDiskette !== false,
+      canDownloadDraft: !!u.canDownloadDraft,
       canObserve: !!u.canObserve,
     });
 

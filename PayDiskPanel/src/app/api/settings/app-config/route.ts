@@ -30,6 +30,7 @@ export async function GET() {
         canCreate: u.canCreate,
         canApprove: u.canApprove,
         canDownloadDiskette: u.canDownloadDiskette !== false,
+        canDownloadDraft: !!u.canDownloadDraft,
         canObserve: !!u.canObserve,
         hasLocalPassword: !!u.password,
         source: u.source,

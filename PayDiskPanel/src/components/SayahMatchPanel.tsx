@@ -1,13 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { FaDataTable } from "@/components/FaDataTable";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
+import { UiSelect } from "@/components/UiSelect";
+import { useIsAdmin } from "@/lib/auth/use-is-admin";
 
 export type SayahMatchScope =
   | "mostamari-ibn"
   | "mostamari-pay"
   | "yarane-center";
+
+/** Client-safe — mirrors server SayahNidMode (do not import from candidates.ts). */
+type SayahNidMode = "owner" | "madadjo";
 
 type SayahStats = {
   checked: number;
@@ -23,6 +28,37 @@ type SayahMismatch = {
   shebaId: string;
   result: { message: string | null; matched?: boolean | null };
 };
+
+const SAYAH_NID_MODES: Array<{
+  id: SayahNidMode;
+  labelFa: string;
+  shortFa: string;
+  descFa: string;
+  descAdminFa: string;
+  whenFa: string;
+}> = [
+  {
+    id: "owner",
+    labelFa: "کد ملی صاحب حساب ↔ شبا",
+    shortFa: "صاحب حساب",
+    descFa:
+      "سیاح تعلق شبا را با کد ملی صاحب حساب بررسی می‌کند. این حالت پیش‌فرض است و برای پرداخت به حساب سرپرست یا شخص ثالث مناسب است.",
+    descAdminFa:
+      "شناسه: کد ملی صاحب حساب.",
+    whenFa:
+      "وقتی شبا متعلق به فردی غیر از مددجو است (مثلاً سرپرست) — مغایرت یعنی شبا با صاحب حساب ثبت‌شده یکی نیست.",
+  },
+  {
+    id: "madadjo",
+    labelFa: "کد ملی مددجو ↔ شبا",
+    shortFa: "مددجو",
+    descFa:
+      "سیاح تعلق شبا را با کد ملی خود مددجو بررسی می‌کند؛ برای اطمینان از اینکه حساب به نام مددجو است.",
+    descAdminFa: "شناسه: Person.NID (مددجو / CID).",
+    whenFa:
+      "وقتی انتظار دارید حساب به نام مددجو باشد — مغایرت رایج وقتی حساب به نام دیگری است؛ در آن صورت حالت «صاحب حساب» را انتخاب کنید.",
+  },
+];
 
 type Props = {
   scope: SayahMatchScope;
@@ -57,6 +93,12 @@ type Props = {
 };
 
 export function SayahMatchPanel(props: Props) {
+  const hookAdmin = useIsAdmin();
+  /** Prefer parent ACL flag when provided (operators must not see admin chrome). */
+  const isAdmin =
+    props.isAdmin !== undefined ? !!props.isAdmin : hookAdmin;
+  const showNidMode = props.scope === "mostamari-pay";
+  const [nidMode, setNidMode] = useState<SayahNidMode>("owner");
   const [limit, setLimit] = useState(10);
   const [msg, setMsg] = useState<string | null>(null);
   const [stats, setStats] = useState<SayahStats | null>(null);
@@ -68,6 +110,11 @@ export function SayahMatchPanel(props: Props) {
     soapReady: boolean;
   } | null>(null);
   const [running, setRunning] = useState(false);
+
+  const selectedMode = useMemo(
+    () => SAYAH_NID_MODES.find((m) => m.id === nidMode) || SAYAH_NID_MODES[0]!,
+    [nidMode],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -107,6 +154,7 @@ export function SayahMatchPanel(props: Props) {
           trId: props.trId || undefined,
           supplyLocationId: props.supplyLocationId || undefined,
           limit,
+          nidMode: showNidMode ? nidMode : undefined,
           delayMs: 40,
           concurrency: 4,
         }),
@@ -140,9 +188,13 @@ export function SayahMatchPanel(props: Props) {
       setRunning(false);
       props.onBusy?.(false);
     }
-  }, [limit, props]);
+  }, [limit, nidMode, props, showNidMode]);
 
   const locked = !!props.busy || running;
+  const nidColTitle =
+    showNidMode && nidMode === "madadjo"
+      ? "کد ملی مددجو"
+      : "کد ملی صاحب حساب";
 
   return (
     <div className="panel p-5 space-y-4">
@@ -152,13 +204,62 @@ export function SayahMatchPanel(props: Props) {
       <p className="text-sm text-[var(--ink-soft)] leading-7">
         {props.hint || (
           <>
-            قبل از محاسبه، تعلق شبا به شناسه صاحب حساب در سامانه سیاح بانک مرکزی
-            بررسی می‌شود تا دیسکت با عدم تطابق صادر نشود.
+            قبل از محاسبه، تعلق شبا به شناسه ملی در سامانه سیاح بانک مرکزی بررسی
+            می‌شود تا دیسکت با عدم تطابق صادر نشود.
           </>
         )}
       </p>
 
-      {svc ? (
+      {showNidMode ? (
+        <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-3">
+          <p className="text-sm font-semibold">سناریوی تطبیق</p>
+          <UiSelect
+            value={nidMode}
+            disabled={locked}
+            onChange={(v) => {
+              const next = v === "madadjo" ? "madadjo" : "owner";
+              setNidMode(next);
+              setStats(null);
+              setMismatches([]);
+              setMsg(null);
+              props.onCheckedChange(false);
+              props.onGateChange(false);
+            }}
+            options={SAYAH_NID_MODES.map((m) => ({
+              value: m.id,
+              label: m.labelFa,
+            }))}
+          />
+          <div className="text-xs leading-6 text-[var(--ink-soft)] space-y-1.5 pt-1">
+            <p>
+              <span className="font-semibold text-[var(--ink)]">
+                انتخاب فعلی: {selectedMode.shortFa}
+              </span>
+              {" — "}
+              {selectedMode.descFa}
+              {isAdmin ? (
+                <>
+                  {" "}
+                  <span className="opacity-80">({selectedMode.descAdminFa})</span>
+                </>
+              ) : null}
+            </p>
+            <p>
+              <span className="font-semibold text-[var(--ink)]">چه زمانی:</span>{" "}
+              {selectedMode.whenFa}
+            </p>
+            <ul className="list-disc ps-4 space-y-1">
+              {SAYAH_NID_MODES.map((m) => (
+                <li key={m.id} className={m.id === nidMode ? "text-[var(--ink)]" : ""}>
+                  <span className="font-medium">{m.labelFa}:</span> {m.whenFa}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      ) : null}
+
+      {isAdmin && svc ? (
         <div className="text-xs text-[var(--ink-soft)] flex flex-wrap gap-2">
           <span>
             وضعیت سرویس:{" "}
@@ -174,37 +275,41 @@ export function SayahMatchPanel(props: Props) {
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center gap-3 text-sm">
-        <label className="flex items-center gap-2">
-          <span className="text-[var(--ink-soft)]">تعداد نمونه</span>
-          <select
-            className="rounded-lg border border-[var(--line)] px-2 py-1 bg-white"
-            value={limit}
-            disabled={locked}
-            onChange={(e) => setLimit(Number(e.target.value) || 10)}
-          >
-            {[10, 20, 30, 50].map((n) => (
-              <option key={n} value={n}>
-                {n.toLocaleString("fa-IR")}
-              </option>
-            ))}
-          </select>
-        </label>
-        {stats ? (
-          <span className="text-xs text-[var(--ink-soft)]">
-            واجد شرایط: {stats.totalEligible.toLocaleString("fa-IR")} · بررسی:{" "}
-            {stats.checked.toLocaleString("fa-IR")} · تطبیق:{" "}
-            {stats.matchCount.toLocaleString("fa-IR")} · عدم تطبیق:{" "}
-            {stats.mismatchCount.toLocaleString("fa-IR")}
-            {stats.errorCount
-              ? ` · خطا: ${stats.errorCount.toLocaleString("fa-IR")}`
-              : ""}
-            {stats.transports?.length
-              ? ` · مسیر: ${stats.transports.join("+")}`
-              : ""}
-          </span>
-        ) : null}
-      </div>
+      {isAdmin || stats ? (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          {isAdmin ? (
+            <label className="flex items-center gap-2">
+              <span className="text-[var(--ink-soft)]">تعداد نمونه</span>
+              <select
+                className="rounded-lg border border-[var(--line)] px-2 py-1 bg-white"
+                value={limit}
+                disabled={locked}
+                onChange={(e) => setLimit(Number(e.target.value) || 10)}
+              >
+                {[10, 20, 30, 50].map((n) => (
+                  <option key={n} value={n}>
+                    {n.toLocaleString("fa-IR")}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          {stats ? (
+            <span className="text-xs text-[var(--ink-soft)]">
+              واجد شرایط: {stats.totalEligible.toLocaleString("fa-IR")} · بررسی:{" "}
+              {stats.checked.toLocaleString("fa-IR")} · تطبیق:{" "}
+              {stats.matchCount.toLocaleString("fa-IR")} · عدم تطبیق:{" "}
+              {stats.mismatchCount.toLocaleString("fa-IR")}
+              {stats.errorCount
+                ? ` · خطا: ${stats.errorCount.toLocaleString("fa-IR")}`
+                : ""}
+              {isAdmin && stats.transports?.length
+                ? ` · مسیر: ${stats.transports.join("+")}`
+                : ""}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
 
       {msg ? (
         <div
@@ -226,11 +331,11 @@ export function SayahMatchPanel(props: Props) {
         <FaDataTable
           columns={["nationalId", "shebaId", "message"]}
           columnTitles={{
-            nationalId: "شناسه صاحب حساب",
+            nationalId: nidColTitle,
             shebaId: "شبا",
             message: "نتیجه",
           }}
-          rows={mismatches.slice(0, 50).map((r) => ({
+          rows={mismatches.slice(0, limit).map((r) => ({
             nationalId: r.nationalId,
             shebaId: r.shebaId,
             message: r.result.message || "عدم تطبیق",

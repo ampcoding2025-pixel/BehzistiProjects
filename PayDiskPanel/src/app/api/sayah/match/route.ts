@@ -5,6 +5,7 @@ import {
   loadMostamariIbnCandidates,
   loadMostamariPayCandidates,
   loadYaraneCenterCandidates,
+  parseSayahNidMode,
 } from "@/lib/sayah/candidates";
 import {
   customerHasShebaId,
@@ -61,10 +62,13 @@ export async function POST(req: Request) {
     accountOwnerType?: string;
     /** auto | rest | soap — override PAYDISK_SAYAH_MODE for this call */
     mode?: string;
+    /** owner = صاحب حساب↔شبا | madadjo = مددجو↔شبا */
+    nidMode?: string;
   } | null;
 
   const action = String(body?.action || "batch").toLowerCase();
-  const limit = Math.min(100, Math.max(1, Number(body?.limit) || 20));
+  const limit = Math.min(100, Math.max(1, Number(body?.limit) || 10));
+  const nidMode = parseSayahNidMode(body?.nidMode);
   const delayMs = Math.min(2000, Math.max(0, Number(body?.delayMs) || 40));
   const concurrency = Math.min(
     8,
@@ -125,7 +129,7 @@ export async function POST(req: Request) {
           { status: 400 },
         );
       }
-      loaded = await loadMostamariPayCandidates(trId, limit);
+      loaded = await loadMostamariPayCandidates(trId, limit, nidMode);
     } else if (scope === "yarane-center") {
       const trId = Number(body?.trId || 0);
       if (!trId) {
@@ -194,17 +198,23 @@ export async function POST(req: Request) {
           ? ` — ${sampleErr}`
           : "";
 
+    const nidLabel =
+      scope === "mostamari-pay" && nidMode === "madadjo"
+        ? "کد ملی مددجو"
+        : "کد ملی صاحب حساب";
+
     return NextResponse.json({
       ok: true,
       scope,
       mode,
+      nidMode: scope === "mostamari-pay" ? nidMode : undefined,
       totalEligible: loaded.totalEligible,
       ...batch,
       gateOk,
       message: gateOk
-        ? `تطبیق موفق: ${batch.matchCount.toLocaleString("fa-IR")} از ${batch.checked.toLocaleString("fa-IR")}${via}`
+        ? `تطبیق موفق (${nidLabel}↔شبا): ${batch.matchCount.toLocaleString("fa-IR")} از ${batch.checked.toLocaleString("fa-IR")}${via}`
         : batch.mismatchCount > 0
-          ? `${batch.mismatchCount.toLocaleString("fa-IR")} عدم تطبیق شبا↔کد ملی — قبل از محاسبه رفع کنید`
+          ? `${batch.mismatchCount.toLocaleString("fa-IR")} عدم تطبیق شبا↔${nidLabel} — قبل از محاسبه رفع کنید`
           : `${batch.errorCount.toLocaleString("fa-IR")} خطا از سرویس سیاح${transportHint}`,
       dbLabel: getActiveDbLabel(),
     });

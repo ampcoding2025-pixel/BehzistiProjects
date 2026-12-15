@@ -19,7 +19,14 @@ export type SayahCandidate = SayahMatchRequest & {
 };
 
 function clampLimit(n: number, max = 100) {
-  return Math.min(max, Math.max(1, Number(n) || 20));
+  return Math.min(max, Math.max(1, Number(n) || 10));
+}
+
+/** Which national id to send to Sayah against Sheba. */
+export type SayahNidMode = "owner" | "madadjo";
+
+export function parseSayahNidMode(raw: unknown): SayahNidMode {
+  return String(raw || "").toLowerCase() === "madadjo" ? "madadjo" : "owner";
 }
 
 /**
@@ -79,17 +86,19 @@ export async function loadMostamariIbnCandidates(
 }
 
 /**
- * After calculate: Sheba ↔ صاحب حساب for this transaction.
- * Prefer ContinusPayment.ReceiverNID (matches IBN_AccountNumber.NID); Person.NID
- * is the مددجو CID and often differs when someone else owns the account.
+ * After calculate: Sheba ↔ national id for this transaction.
+ * - owner (default): ContinusPayment.ReceiverNID / Calculate NID (صاحب حساب)
+ * - madadjo: Person.NID (مددجو) — useful when account is expected under the beneficiary
  */
 export async function loadMostamariPayCandidates(
   trId: number,
   limit = 40,
+  nidMode: SayahNidMode = "owner",
 ): Promise<{ candidates: SayahCandidate[]; totalEligible: number }> {
   const pool = await getReadPool();
   const top = clampLimit(limit);
   const payTable = await resolveMostamariPayTable(trId);
+  const mode = parseSayahNidMode(nidMode);
 
   // Cheap eligible estimate — avoid COUNT_BIG of LTRIM join on ~1.5M pay rows.
   const countReq = pool.request();
@@ -133,17 +142,19 @@ export async function loadMostamariPayCandidates(
 
   const candidates: SayahCandidate[] = [];
   for (const row of rs.recordset as Record<string, unknown>[]) {
-    // Owner id for Sheba: CP.ReceiverNID → Calculate.ReceiverNID → NationalCode → Person.NID
+    const personNid = String(row.PersonNID || "").trim();
     const ownerRaw =
       String(row.ReceiverNID || "").trim() ||
       String(row.IbnReceiverNID || "").trim() ||
       String(row.IbnNationalCode || "").trim() ||
-      String(row.PersonNID || "").trim();
-    const nid = normalizeNationalId(ownerRaw);
+      personNid;
+    const nid = normalizeNationalId(
+      mode === "madadjo" ? personNid : ownerRaw,
+    );
     const sheba = normalizeShebaId(String(row.ibn || ""));
     if (!nid || !sheba) continue;
     candidates.push({
-      id: `pay-${row.PersonId}`,
+      id: `pay-${mode}-${row.PersonId}`,
       label: `${row.FirstName || ""} ${row.LastName || ""}`.trim() || String(row.PersonId),
       accountNumber: String(row.AccountNumber || ""),
       source: "mostamari-pay",
@@ -203,6 +214,13 @@ function mapYaraneCenterRows(
   return candidates;
 }
 
+function parseSupplyHash(text: string | null | undefined): number | undefined {
+  const m = String(text || "").match(/#\s*(\d{1,6})\b/);
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
 async function resolveSupplyForTxn(
   trId: number,
   hint?: number,
@@ -219,31 +237,39 @@ async function resolveSupplyForTxn(
         FROM dbo.PayedMakeOvers WITH (NOLOCK)
         WHERE TransactionId = @id AND MakeOverSupplyLocationId IS NOT NULL
         UNION ALL
-        SELECT TRY_CONVERT(int, NULLIF(LTRIM(RTRIM(Key1)), N'')) AS sid
-        FROM dbo.MakeOverTransactions WITH (NOLOCK)
-        WHERE Id = @id
+        SELECT MakeOverSupplyLocationId AS sid
+        FROM dbo.PayedMakeOvers_Draft WITH (NOLOCK)
+        WHERE TransactionId = @id AND MakeOverSupplyLocationId IS NOT NULL
       ) x
       WHERE sid IS NOT NULL AND sid > 0
     `);
     const sid = Number(rs.recordset[0]?.sid || 0);
     if (sid > 0) return sid;
   } catch {
-    /* fall through */
+    /* Draft table may be missing */
   }
   try {
-    const draftReq = pool.request();
-    draftReq.timeout = 30_000;
-    draftReq.input("id", sql.Int, trId);
-    const drs = await draftReq.query(`
-      SELECT TOP 1 MakeOverSupplyLocationId AS sid
-      FROM dbo.PayedMakeOvers_Draft WITH (NOLOCK)
-      WHERE TransactionId = @id AND MakeOverSupplyLocationId IS NOT NULL
-    `);
-    const sid = Number(drs.recordset[0]?.sid || 0);
-    return sid > 0 ? sid : undefined;
+    const hdr = await pool
+      .request()
+      .input("id", sql.Int, trId)
+      .query(`
+        SELECT Description, Title, Key1
+        FROM dbo.MakeOverTransactions WITH (NOLOCK)
+        WHERE Id = @id
+      `);
+    const row = hdr.recordset[0] as
+      | { Description?: string; Title?: string; Key1?: string }
+      | undefined;
+    if (!row) return undefined;
+    const fromHash =
+      parseSupplyHash(row.Description) || parseSupplyHash(row.Title);
+    if (fromHash) return fromHash;
+    const key1 = String(row.Key1 || "").trim();
+    if (/^\d{1,6}$/.test(key1)) return Number(key1);
   } catch {
-    return undefined;
+    /* ignore */
   }
+  return undefined;
 }
 
 const CENTER_SELECT = `
@@ -318,24 +344,41 @@ async function queryCentersForSupply(
   top: number,
 ): Promise<Array<Record<string, unknown>>> {
   const pool = await getReadPool();
-  const req = pool.request();
-  req.timeout = 90_000;
-  req.input("sid", sql.Int, supplyId);
-  const rs = await req.query(`
-    SELECT TOP (${top})
-      ${CENTER_SELECT}
-    FROM (
-      SELECT DISTINCT TOP (800) p.CenterId
-      FROM dbo.PayedMakeOvers AS p WITH (NOLOCK)
-      WHERE p.MakeOverSupplyLocationId = @sid
-        AND p.CenterId IS NOT NULL
-      ORDER BY p.CenterId DESC
-    ) x
-    INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON cntr.CenterId = x.CenterId
-    WHERE ${CENTER_HAS_ID_SHEBA}
-    ORDER BY cntr.CenterId DESC
-  `);
-  return rs.recordset as Array<Record<string, unknown>>;
+  const run = async (includeMakeOver: boolean) => {
+    const req = pool.request();
+    req.timeout = 90_000;
+    req.input("sid", sql.Int, supplyId);
+    const makeOverUnion = includeMakeOver
+      ? `
+        UNION
+        SELECT m.CenterId
+        FROM dbo.MakeOver AS m WITH (NOLOCK)
+        WHERE m.MakeOverSupplyLocationId = @sid
+          AND m.CenterId IS NOT NULL`
+      : "";
+    return req.query(`
+      SELECT TOP (${top})
+        ${CENTER_SELECT}
+      FROM (
+        SELECT DISTINCT TOP (800) CenterId FROM (
+          SELECT p.CenterId
+          FROM dbo.PayedMakeOvers AS p WITH (NOLOCK)
+          WHERE p.MakeOverSupplyLocationId = @sid
+            AND p.CenterId IS NOT NULL
+          ${makeOverUnion}
+        ) u
+        ORDER BY CenterId DESC
+      ) x
+      INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON cntr.CenterId = x.CenterId
+      WHERE ${CENTER_HAS_ID_SHEBA}
+      ORDER BY cntr.CenterId DESC
+    `);
+  };
+  try {
+    return (await run(true)).recordset as Array<Record<string, unknown>>;
+  } catch {
+    return (await run(false)).recordset as Array<Record<string, unknown>>;
+  }
 }
 
 /**

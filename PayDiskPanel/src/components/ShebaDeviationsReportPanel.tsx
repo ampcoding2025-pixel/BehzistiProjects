@@ -11,6 +11,7 @@ import {
   shebaFiltersToParams,
   type ShebaReportFilters,
 } from "@/components/ShebaReportFilterBar";
+import { useIsAdmin } from "@/lib/auth/use-is-admin";
 
 const BASE_COLUMNS = [
   "FirstName",
@@ -38,6 +39,7 @@ const COLUMN_TITLES: Record<string, string> = {
 };
 
 export function ShebaDeviationsReportPanel() {
+  const isAdmin = useIsAdmin();
   const [filters, setFilters] = useState<ShebaReportFilters>(
     EMPTY_SHEBA_REPORT_FILTERS,
   );
@@ -188,7 +190,7 @@ export function ShebaDeviationsReportPanel() {
     <div className="txn-layout">
       <aside className="txn-layout__filters panel p-3 space-y-2">
         <div className="text-sm font-semibold">فیلترها</div>
-        {db ? (
+        {isAdmin && db ? (
           <div className="text-[11px] text-[var(--ink-soft)] leading-5">
             {db}
           </div>

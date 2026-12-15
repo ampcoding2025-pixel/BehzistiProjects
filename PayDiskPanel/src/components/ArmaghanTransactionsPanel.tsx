@@ -18,6 +18,7 @@ import {
   txnFiltersToParams,
   type TxnFilterValues,
 } from "@/components/TxnFilterBar";
+import { useIsAdmin } from "@/lib/auth/use-is-admin";
 import { formatFaDate, formatTxnTitleFa } from "@/lib/format";
 import { columnTitleFa } from "@/lib/reports/columns-fa";
 
@@ -153,6 +154,7 @@ function Field({
 
 export function ArmaghanTransactionsPanel() {
   const router = useRouter();
+  const isAdmin = useIsAdmin();
   const [filters, setFilters] = useState<TxnFilterValues>(EMPTY_TXN_FILTERS);
   const [applied, setApplied] = useState<TxnFilterValues>(EMPTY_TXN_FILTERS);
   const [page, setPage] = useState(1);
@@ -518,9 +520,11 @@ export function ArmaghanTransactionsPanel() {
       <div className="txn-layout">
         <aside className="txn-layout__filters panel p-3 space-y-2">
           <div className="text-sm font-semibold">فیلترها</div>
-          <div className="text-[11px] text-[var(--ink-soft)] leading-5">
-            {db || "…"}
-          </div>
+          {isAdmin ? (
+            <div className="text-[11px] text-[var(--ink-soft)] leading-5">
+              {db || "…"}
+            </div>
+          ) : null}
           <TxnFilterBar
             value={filters}
             onChange={setFilters}

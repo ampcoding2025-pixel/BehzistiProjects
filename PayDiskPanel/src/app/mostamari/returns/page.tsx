@@ -34,7 +34,6 @@ export default function MostamariReturnsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
-  const [backend, setBackend] = useState<string>("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const load = useCallback(
@@ -60,7 +59,6 @@ export default function MostamariReturnsPage() {
         setTotal(Number(data.total || 0));
         setTotalPages(Number(data.totalPages || 1));
         setPage(Number(data.page || 1));
-        setBackend(String(data.backend || ""));
         setSelected(new Set());
       } catch {
         setError("خطای شبکه");
@@ -129,16 +127,6 @@ export default function MostamariReturnsPage() {
             افرادی که در مرحلهٔ تایید از پرداخت این دوره کنار گذاشته شده‌اند اینجا
             می‌مانند تا بعداً بررسی و پرداخت شوند. دیسکت بانک آن‌ها را شامل نمی‌شود.
           </p>
-          {backend === "pay-table" ? (
-            <p className="text-xs text-[var(--ink-soft)]">
-              فلگ <code>IsNotPaid</code> روی ردیف محاسبه در دیتابیس فعال (۱۵۵) —
-              ۱ = عدم پرداخت، ۰ = پرداخت. جدول جداگانه نیست.
-            </p>
-          ) : backend === "app-db" || backend === "file" ? (
-            <p className="text-xs text-[var(--ink-soft)]">
-              ذخیرهٔ قدیمی — پنل را ری‌استارت کنید تا فلگ روی جدول محاسبه استفاده شود.
-            </p>
-          ) : null}
 
           <div className="flex flex-wrap gap-2 items-end">
             <div className="field min-w-[12rem] flex-1">

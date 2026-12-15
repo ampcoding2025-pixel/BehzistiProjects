@@ -115,24 +115,15 @@ async function getDrivers(): Promise<Drivers> {
 }
 
 /**
- * Prefetch drivers without mixing connect attempts.
- * Tedious first (157/155); Windows/ODBC separately for lab.
- * Always leave shared.driver bound to the *active* target — ending on
- * loadWindows() caused «connection.queryRaw is not a function» on 155/157
- * when a Tedious pool.request() raced the preload.
+ * Prefetch only the *active* target driver.
+ * Never load Tedious then Windows (or the reverse) in one tick — mssql has one
+ * process-wide shared.driver; flipping it mid-connect causes
+ * «connection.queryRaw is not a function» on first login (App DB ODBC vs prod Tedious).
  */
 export function preloadSqlDrivers() {
   void (async () => {
     try {
       const d = await getDrivers();
-      d.loadTedious();
-      // Never preload msnodesqlv8 here: a bad/ABI-mismatched native addon
-      // segfaults the whole Node process (settings/db looked like «خطای شبکه»).
-      try {
-        d.loadWindows();
-      } catch {
-        /* lab ODBC optional — missing Node 22+ / build / env disable */
-      }
       const active = peekActiveTarget();
       if (DB_TARGETS[active].auth === "windows") {
         try {
@@ -147,6 +138,13 @@ export function preloadSqlDrivers() {
       /* ignore */
     }
   })();
+}
+
+/** Sync rebind — call immediately before every raw pool.request() after an await. */
+function rebindDriverSync(target: DbTargetId) {
+  if (!drivers) return;
+  if (DB_TARGETS[target].auth === "windows") drivers.loadWindows();
+  else drivers.loadTedious();
 }
 
 /**
@@ -242,13 +240,15 @@ async function openPool(target: DbTargetId): Promise<AnyPool> {
           requestTimeout: LAB_CALC_REQUEST_TIMEOUT_MS,
           pool: { max: poolMax, min: 0, idleTimeoutMillis: 60000 },
         }).connect();
+        // Rebind after await — App DB may have flipped shared.driver mid-connect.
+        rebindDriverSync(target);
         await pool.request().query("SELECT 1 AS ok");
         return pool;
       } catch (err) {
         lastErr = err;
         const msg = err instanceof Error ? err.message : String(err);
         if (
-          !/Invalid connection string attribute|Data source name not found|IM002|certificate|SSL Provider|Login failed/i.test(
+          !/Invalid connection string attribute|Data source name not found|IM002|certificate|SSL Provider|Login failed|queryRaw/i.test(
             msg,
           )
         ) {
@@ -268,13 +268,16 @@ async function openPool(target: DbTargetId): Promise<AnyPool> {
       "SQL credentials missing (.env.local PAYDISK_SQL_USER / PAYDISK_SQL_PASSWORD_B64)",
     );
   }
-  return new sql.ConnectionPool({
+  const pool = await (new sql.ConnectionPool({
     ...cfg,
     connectionTimeout: 10000,
     // Long exports stream for many minutes; avoid mid-download request timeout.
     requestTimeout: 600000,
     pool: { max: poolMax, min: 0, idleTimeoutMillis: 30000 },
-  }).connect() as unknown as Promise<AnyPool>;
+  }).connect() as unknown as Promise<AnyPool>);
+  // Critical after await: login App-DB ODBC often rebinds msnodesqlv8 here.
+  rebindDriverSync(target);
+  return pool;
 }
 
 /**
@@ -302,24 +305,44 @@ async function ensurePool(target: DbTargetId): Promise<AnyPool> {
       const pool = await openPool(target);
       // Verify with a cheap query before publishing as live
       try {
+        rebindDriverSync(target);
         await pool.request().query("SELECT 1 AS ok");
       } catch (err) {
-        try {
-          await pool.close();
-        } catch {
-          /* ignore */
+        const msg = err instanceof Error ? err.message : String(err);
+        // One retry: App DB ODBC ↔ Tedious driver flip on first login.
+        if (/queryRaw is not a function/i.test(msg)) {
+          try {
+            rebindDriverSync(target);
+            await pool.request().query("SELECT 1 AS ok");
+          } catch (retryErr) {
+            try {
+              await pool.close();
+            } catch {
+              /* ignore */
+            }
+            throw retryErr;
+          }
+        } else {
+          try {
+            await pool.close();
+          } catch {
+            /* ignore */
+          }
+          throw err;
         }
-        throw err;
       }
       live.set(target, pool);
       // Schema probe after publish — must not block connect success
-      void detectSchemaCaps(pool, target).catch(() => null);
+      void detectSchemaCaps(wrapPool(pool, target), target).catch(() => null);
       return pool;
     } catch (err) {
       live.delete(target);
       const label = DB_TARGETS[target].labelFa;
       const base = err instanceof Error ? err.message : String(err);
-      if (/timeout|Login failed|ELOGIN|connect/i.test(base) || target === "test") {
+      if (
+        /timeout|Login failed|ELOGIN|connect|queryRaw/i.test(base) ||
+        target === "test"
+      ) {
         throw new Error(
           base.includes("اتصال به")
             ? base

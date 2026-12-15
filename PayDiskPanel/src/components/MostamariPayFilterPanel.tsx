@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { FaDataTable } from "@/components/FaDataTable";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
 import { MostamariPayFilterBar } from "@/components/MostamariPayFilterBar";
+import { useIsAdmin } from "@/lib/auth/use-is-admin";
 import { MOSTAMARI_OPS_LIST_COL_FA } from "@/lib/mostamari/ops-list-cols";
 import {
   EMPTY_MOSTAMARI_PAY_FILTERS,
@@ -39,6 +40,7 @@ export function MostamariPayFilterPanel({
   trId: number;
   disabled?: boolean;
 }) {
+  const isAdmin = useIsAdmin();
   const [filters, setFilters] = useState<MostamariPayListFilters>(
     EMPTY_MOSTAMARI_PAY_FILTERS,
   );
@@ -218,8 +220,7 @@ export function MostamariPayFilterPanel({
           </h3>
           <p className="text-sm text-[var(--ink-soft)] leading-6 mt-1 max-w-2xl">
             افرادی که نباید در دیسکت بانک این دوره پرداخت شوند را انتخاب و به
-            «برگشتی» منتقل کنید (<code>IsNotPaid=1</code> روی همان ردیف محاسبه در
-            ۱۵۵). دیسکت فقط ردیف‌های ۰ را می‌نویسد.
+            «برگشتی» منتقل کنید. دیسکت بانک آن‌ها را شامل نمی‌شود.
           </p>
         </div>
         <div className="text-sm rounded-lg bg-white border border-[var(--line)] px-3 py-2">
@@ -231,9 +232,11 @@ export function MostamariPayFilterPanel({
       <div className="txn-layout">
         <aside className="txn-layout__filters panel p-3 space-y-2">
           <div className="text-sm font-semibold">فیلترها</div>
-          <div className="text-[11px] text-[var(--ink-soft)] leading-5">
-            {dbLabel || "…"} · {scopeLabelFa(applied.payScope)}
-          </div>
+          {isAdmin ? (
+            <div className="text-[11px] text-[var(--ink-soft)] leading-5">
+              {dbLabel || "…"} · {scopeLabelFa(applied.payScope)}
+            </div>
+          ) : null}
           <MostamariPayFilterBar
             value={filters}
             onChange={setFilters}

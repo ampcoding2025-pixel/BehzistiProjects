@@ -408,7 +408,8 @@ export async function labReviewYarane(
     SELECT
       COUNT(*) AS payedRows,
       COUNT(DISTINCT MakeOverSupplyLocationId) AS supplyCount,
-      SUM(ISNULL(LocalSubsidy,0) + ISNULL(UniverseSubsidy,0)) AS subsidySum
+      -- Match ListExporMarakez / دیسکت Money (UniverseSubsidy only)
+      SUM(CONVERT(bigint, ISNULL(UniverseSubsidy,0))) AS subsidySum
     FROM ${payTable} WITH (NOLOCK)
     WHERE TransactionId = @id
   `);

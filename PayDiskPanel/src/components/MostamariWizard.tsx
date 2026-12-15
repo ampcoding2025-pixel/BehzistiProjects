@@ -12,6 +12,7 @@ import {
 import { FaDataTable } from "@/components/FaDataTable";
 import { LoadingBlock, LoadingSpinner } from "@/components/LoadingSpinner";
 import { PersianDatePicker } from "@/components/PersianDatePicker";
+import { MostamariDisketteDownloadDialog } from "@/components/MostamariDisketteDownloadDialog";
 import { SayahMatchPanel } from "@/components/SayahMatchPanel";
 import { UiSelect } from "@/components/UiSelect";
 import {
@@ -19,6 +20,7 @@ import {
   getMostamariType,
   inferMostamariTypeFromKy,
   inferMostamariTypeFromTitle,
+  mostamariTypeSelectLabel,
   nextPipelineStep,
   pipelineForType,
   prevPipelineStep,
@@ -187,6 +189,9 @@ export function MostamariWizard() {
   const [typesAclReady, setTypesAclReady] = useState(false);
   const [canCreateAccess, setCanCreateAccess] = useState(true);
   const [canApproveAccess, setCanApproveAccess] = useState(true);
+  /** ACL: تنظیمات دسترسی → دانلود دیسکت */
+  const [canDownloadDisketteAccess, setCanDownloadDisketteAccess] =
+    useState(true);
   const [title, setTitle] = useState("");
   const [date, setDate] = useState(todayIso());
   const [trId, setTrId] = useState<number | null>(urlTrId);
@@ -314,15 +319,6 @@ export function MostamariWizard() {
   const [listLoaded, setListLoaded] = useState(false);
   const [exportFormat, setExportFormat] =
     useState<MostamariExportFormat>("csv-excel");
-  /** Diskette step: tabular formats + Armaghan fixed-width .txt */
-  const [bankExportFormat, setBankExportFormat] = useState<
-    MostamariExportFormat | "armaghan-txt"
-  >("tsv");
-  const [bankEst, setBankEst] = useState<{
-    rows: number;
-    sizeFa: string;
-  } | null>(null);
-  const [bankEstBusy, setBankEstBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -368,10 +364,10 @@ export function MostamariWizard() {
   /** Status/copy for rows already present — draft only if this txn’s rows are in Draft. */
   const hasDraftRows = paySource === "draft";
   const hasLiveRows = paySource === "live";
+  // After approve, PC download streams live rows — do not require FileName/Key3
+  // or a pre-loaded payedRows count (header load can lag).
   const canDownloadDiskette =
-    !!trId &&
-    approved &&
-    (payedRows > 0 || listLoaded || listTotal > 0 || hasLiveRows);
+    canDownloadDisketteAccess && !!trId && approved;
   /** After approve, prior write steps must not re-run calc / redefine. */
   const approvedLocked = approved || ky === "CANCELLED";
   const defineFieldsLocked =
@@ -759,17 +755,7 @@ export function MostamariWizard() {
   }
 
   /** Start browser download immediately (streams to Downloads) — no waiting on full blob. */
-  function startBrowserDownload(url: string, fallbackName: string) {
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = fallbackName;
-    a.rel = "noopener";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-  }
-
-  function startDisketteDownload(
+  async function startDisketteDownload(
     format: MostamariExportFormat,
     ibnScope: MostamariExportIbnScope,
   ) {
@@ -781,46 +767,19 @@ export function MostamariWizard() {
       MOSTAMARI_EXPORT_FORMATS.find((f) => f.id === format)?.labelFa || format;
     setExportModalOpen(false);
     setError(null);
-    setMsg(`دانلود «${fmtLabel}» (${scopeLabel}) شروع شد — پیشرفت را در مرورگر ببینید.`);
+    setExportBusy(true);
+    setMsg(`دانلود «${fmtLabel}» (${scopeLabel}) شروع شد…`);
     const url = `/api/wizard/mostamari/export?trId=${trId}&format=${encodeURIComponent(format)}&ibn=${encodeURIComponent(ibnScope)}`;
     const fallback = `mostamari-paylist-${trId}.${format === "tsv" ? "tsv" : "csv"}`;
-    startBrowserDownload(url, fallback);
-  }
-
-  async function refreshBankEstimate(
-    scope: MostamariExportIbnScope = "all",
-    formatOverride?: MostamariExportFormat | "armaghan-txt",
-  ) {
-    if (!trId) return;
-    const kind = formatOverride ?? bankExportFormat;
-    if (kind === "armaghan-txt") {
-      const rows = payedRows > 0 ? payedRows : listTotal;
-      const bytes = rows * 32;
-      const sizeFa =
-        bytes >= 1024 * 1024 * 1024
-          ? `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
-          : bytes >= 1024 * 1024
-            ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-            : `${Math.max(1, Math.round(bytes / 1024))} KB`;
-      setBankEst(rows > 0 ? { rows, sizeFa } : null);
-      return;
-    }
-    setBankEstBusy(true);
     try {
-      const res = await fetch(
-        `/api/wizard/mostamari/export?trId=${trId}&format=${encodeURIComponent(kind)}&ibn=${encodeURIComponent(scope)}&estimate=1`,
-      );
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.ok) {
-        setBankEst({
-          rows: Number(data.rows || 0),
-          sizeFa: String(data.estSizeFa || "—"),
-        });
-      }
-    } catch {
-      /* keep previous estimate */
+      const { downloadUrlAsFile } = await import("@/lib/browser-download");
+      await downloadUrlAsFile(url, fallback);
+      setMsg(`دانلود «${fmtLabel}» تمام شد — ${fallback}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setMsg(null);
     } finally {
-      setBankEstBusy(false);
+      setExportBusy(false);
     }
   }
 
@@ -828,41 +787,6 @@ export function MostamariWizard() {
     if (!canDownloadDiskette) return;
     setBankActionActive("download");
     setBankModalOpen(true);
-    void refreshBankEstimate("all");
-  }
-
-  function startBankDisketteDownload(
-    ibnScope: MostamariExportIbnScope = "all",
-  ) {
-    if (!trId || !canDownloadDiskette) return;
-    const scopeLabel =
-      MOSTAMARI_EXPORT_IBN_SCOPES.find((s) => s.id === ibnScope)?.labelFa ||
-      ibnScope;
-    const kind = bankExportFormat;
-    const fmtLabel =
-      kind === "armaghan-txt"
-        ? "متن بانک (.txt)"
-        : MOSTAMARI_EXPORT_FORMATS.find((f) => f.id === kind)?.labelFa || kind;
-    setBankActionActive("download");
-    setBankModalOpen(false);
-    setError(null);
-    const sizeNote = bankEst
-      ? ` · حدود ${bankEst.sizeFa} / ${bankEst.rows.toLocaleString("fa-IR")} ردیف`
-      : "";
-    setMsg(
-      `دانلود دیسکت «${fmtLabel}» (${scopeLabel})${sizeNote} شروع شد — پیشرفت را در مرورگر ببینید.`,
-    );
-    // Uncompressed stream — all columns; one-pass SQL for speed.
-    const url =
-      kind === "armaghan-txt"
-        ? `/api/wizard/mostamari/bank-export?trId=${trId}&ibn=${encodeURIComponent(ibnScope)}`
-        : `/api/wizard/mostamari/export?trId=${trId}&format=${encodeURIComponent(kind)}&ibn=${encodeURIComponent(ibnScope)}`;
-    const ext = kind === "tsv" ? "tsv" : "csv";
-    const fallback =
-      kind === "armaghan-txt"
-        ? `mostamari-bank-${trId}.txt`
-        : `mostamari-paylist-${trId}.${ext}`;
-    startBrowserDownload(url, fallback);
   }
 
   function goNext() {
@@ -885,6 +809,20 @@ export function MostamariWizard() {
     goNext();
   }
 
+  const sortMostamariTypes = useCallback((list: typeof MOSTAMARI_TYPES) => {
+    return [...list].sort((a, b) => {
+      const sa = a.supplyLocationId ?? 0;
+      const sb = b.supplyLocationId ?? 0;
+      if (sa !== sb) {
+        // Multi-supply (null) first, then by #id like یارانه
+        if (!sa && sb) return -1;
+        if (sa && !sb) return 1;
+        return sa - sb;
+      }
+      return a.shortFa.localeCompare(b.shortFa, "fa");
+    });
+  }, []);
+
   const applyAllowedTypes = useCallback(
     (types: unknown, allowedIds: unknown) => {
       if (Array.isArray(types)) {
@@ -894,23 +832,25 @@ export function MostamariWizard() {
             return getMostamariType(id);
           })
           .filter(Boolean) as typeof MOSTAMARI_TYPES;
-        setAllowedTypes(mapped);
+        setAllowedTypes(sortMostamariTypes(mapped));
         setTypesAclReady(true);
         return;
       }
       if (Array.isArray(allowedIds)) {
         const set = new Set(allowedIds.map(String));
-        setAllowedTypes(MOSTAMARI_TYPES.filter((t) => set.has(t.id)));
+        setAllowedTypes(
+          sortMostamariTypes(MOSTAMARI_TYPES.filter((t) => set.has(t.id))),
+        );
         setTypesAclReady(true);
         return;
       }
       // null = unrestricted (admin / pre-ACL)
       if (allowedIds === null) {
-        setAllowedTypes([...MOSTAMARI_TYPES]);
+        setAllowedTypes(sortMostamariTypes([...MOSTAMARI_TYPES]));
         setTypesAclReady(true);
       }
     },
-    [],
+    [sortMostamariTypes],
   );
 
   useEffect(() => {
@@ -935,6 +875,7 @@ export function MostamariWizard() {
         if (data.access) {
           setCanCreateAccess(!!data.access.canCreate);
           setCanApproveAccess(!!data.access.canApprove);
+          setCanDownloadDisketteAccess(data.access.canDownloadDiskette !== false);
           setIsAdmin(data.access.role === "admin");
         }
       }
@@ -953,6 +894,7 @@ export function MostamariWizard() {
           applyAllowedTypes(undefined, d.access.allowedMostamariIds);
           setCanCreateAccess(!!d.access.canCreate);
           setCanApproveAccess(!!d.access.canApprove);
+          setCanDownloadDisketteAccess(d.access.canDownloadDiskette !== false);
         }
       })
       .catch(() => setIsAdmin(false));
@@ -975,6 +917,7 @@ export function MostamariWizard() {
       if (data.access) {
         setCanCreateAccess(!!data.access.canCreate);
         setCanApproveAccess(!!data.access.canApprove);
+        setCanDownloadDisketteAccess(data.access.canDownloadDiskette !== false);
         if (data.access.role === "admin") setIsAdmin(true);
       }
       const h = data.header;
@@ -1373,15 +1316,9 @@ export function MostamariWizard() {
           const done = progressDone || i < idx || !!skipped[s.id];
           // Created txn: type is locked — don't reopen step 1 for editing.
           const typeLocked = txnCreated && s.id === "type";
-          // After approve: block write steps (define / sayah / calculate).
-          const afterApproveWriteLocked =
-            approvedLocked &&
-            (s.id === "define" ||
-              s.id === "sayahMatch" ||
-              s.id === "calculate");
-          const stepNavBlocked =
-            typeLocked || navLocked || afterApproveWriteLocked;
-          const showDone = done || typeLocked || afterApproveWriteLocked;
+          // After approve: still allow visiting steps; only recalculate is blocked in-step.
+          const stepNavBlocked = typeLocked || navLocked;
+          const showDone = done || typeLocked || (approvedLocked && s.id === "calculate");
           return (
             <button
               key={s.id}
@@ -1390,8 +1327,8 @@ export function MostamariWizard() {
               title={
                 typeLocked
                   ? "نوع تراکنش پس از ثبت قابل تغییر نیست"
-                  : afterApproveWriteLocked
-                    ? "پس از تایید، محاسبه و مراحل قبل قفل هستند"
+                  : approvedLocked && s.id === "calculate"
+                    ? "پس از تایید می‌توانید ببینید؛ محاسبه مجدد ممکن نیست"
                     : navLocked
                       ? "تا پایان عملیات جاری نمی‌توانید مرحله را عوض کنید"
                       : s.label
@@ -1399,7 +1336,7 @@ export function MostamariWizard() {
               disabled={stepNavBlocked}
               onClick={() => {
                 if (stepNavBlocked) return;
-                if (i <= idx || trId || done) setStep(s.id);
+                if (i <= idx || trId || done || approved) setStep(s.id);
               }}
             >
               <div className="stepper-dot">{showDone ? "✓" : i + 1}</div>
@@ -1435,14 +1372,14 @@ export function MostamariWizard() {
               id="mst-type-select"
               label="انتخاب نوع"
               searchable={!txnCreated}
-              searchPlaceholder="جستجوی نوع مستمری…"
+              searchPlaceholder="جستجو با کد محل تأمین یا نام… مثلاً 54 یا اتیسم"
               placeholder="یک نوع را انتخاب کنید"
               value={typeId || ""}
               disabled={txnCreated}
               options={allowedTypes.map((t) => ({
                 value: t.id,
-                label: t.shortFa,
-                title: t.titleFa,
+                label: mostamariTypeSelectLabel(t),
+                title: `${t.titleFa}${t.ky ? ` · Ky=${t.ky}` : ""}`,
               }))}
               onChange={(v) => {
                 if (txnCreated) return;
@@ -1451,9 +1388,27 @@ export function MostamariWizard() {
               }}
             />
           </div>
+          {selectedType ? (
+            <p className="text-sm text-[var(--ink-soft)]">
+              {mostamariTypeSelectLabel(selectedType)}
+              {selectedType.ky ? (
+                <span className="text-[var(--ink-soft)]"> · Ky={selectedType.ky}</span>
+              ) : null}
+            </p>
+          ) : null}
           {!txnCreated && typesAclReady && !allowedTypes.length ? (
             <p className="text-sm text-[var(--bad)]">
               هیچ نوع مستمری برای حساب شما مجاز نیست — از ادمین در تنظیمات دسترسی بخواهید.
+            </p>
+          ) : null}
+          {!txnCreated &&
+          typesAclReady &&
+          allowedTypes.length > 0 &&
+          allowedTypes.length < MOSTAMARI_TYPES.length ? (
+            <p className="text-xs text-[var(--ink-soft)]">
+              فقط {allowedTypes.length} نوع از {MOSTAMARI_TYPES.length} نوع کاتالوگ برای شما
+              مجاز است. انواع جدید (ماده ۲۷، لوازم بهداشتی، اتیسم، نگهداری، …) را ادمین باید در
+              تنظیمات دسترسی اضافه کند.
             </p>
           ) : null}
           {txnCreated ? (
@@ -1595,31 +1550,34 @@ export function MostamariWizard() {
         <div className="space-y-4">
           {approvedLocked ? (
             <p className="text-sm text-[#8a6d1d] bg-[#fff8e6] rounded-xl px-4 py-3">
-              این تراکنش تایید شده است — تطبیق شبا و مراحل قبل قفل هستند.
+              این تراکنش تایید شده است — می‌توانید نتایج سیاح را ببینید؛ محاسبه مجدد در
+              مرحله بعد قفل است.
             </p>
           ) : null}
           <SayahMatchPanel
             scope={payedRows > 0 && trId ? "mostamari-pay" : "mostamari-ibn"}
             trId={trId}
             isAdmin={isAdmin}
-            busy={navLocked || approvedLocked}
+            busy={navLocked}
             onBusy={setPanelBusy}
             onError={setError}
             gateOk={sayahGateOk}
             onGateChange={setSayahGateOk}
             checked={sayahChecked}
             onCheckedChange={setSayahChecked}
-            hint="قبل از محاسبه، تعلق شبا به شناسه صاحب حساب بررسی می‌شود. در همین مرحله می‌توانید ردیف‌های فاقد شبا را هم ببینید."
+            hint={
+              payedRows > 0
+                ? "پس از محاسبه می‌توانید سناریوی تطبیق را انتخاب کنید: صاحب حساب↔شبا (پیش‌فرض) یا مددجو↔شبا."
+                : "قبل از محاسبه: تطبیق از IBN_AccountNumber (NID ↔ IBN)."
+            }
             onPrev={goPrev}
             nextLabel="ادامه به محاسبه"
             nextDisabled={
-              approvedLocked ||
               !sayahChecked ||
-              (!sayahGateOk && !isAdmin && !skipped.sayahMatch)
+              (!sayahGateOk && !isAdmin && !skipped.sayahMatch && !approvedLocked)
             }
             onNext={() => {
-              if (approvedLocked) return;
-              if (!sayahGateOk && isAdmin) {
+              if (!sayahGateOk && isAdmin && !approvedLocked) {
                 setSkipped((s) => ({ ...s, sayahMatch: true }));
               }
               goNext();
@@ -1731,7 +1689,7 @@ export function MostamariWizard() {
                     className="btn btn-ghost"
                     onClick={() => setTypeId(t.id)}
                   >
-                    {t.shortFa}
+                    {mostamariTypeSelectLabel(t)}
                   </button>
                 ))}
               </div>
@@ -1902,7 +1860,7 @@ export function MostamariWizard() {
                 }
                 setMsg(
                   data.message ||
-                    "محاسبه تمام شد — برای گزارش، «ادامه» را بزنید سپس بروزرسانی.",
+                    "محاسبه تمام شد — برای گزارش، «ادامه» را بزنید سپس پیش‌نمایش.",
                 );
               } finally {
                 window.clearInterval(tick);
@@ -1924,12 +1882,12 @@ export function MostamariWizard() {
           </h2>
           <p className="text-sm text-[var(--ink-soft)] leading-7">
             {typeId === "mst-base"
-              ? "قالب اکسل عملیات: یک ردیف به ازای هر مبلغ؛ برچسب بعد خانوار از جدول تعریف مبلغ. گزارش خودکار بارگذاری نمی‌شود — «بروزرسانی» را بزنید."
-              : "خلاصهٔ تعداد افراد به تفکیک مبلغ. برای بارگذاری گزارش، «بروزرسانی» را بزنید."}
+              ? "قالب اکسل عملیات: یک ردیف به ازای هر مبلغ؛ برچسب بعد خانوار از جدول تعریف مبلغ. گزارش خودکار بارگذاری نمی‌شود — «پیش‌نمایش» را بزنید."
+              : "خلاصهٔ تعداد افراد به تفکیک مبلغ. برای بارگذاری گزارش، «پیش‌نمایش» را بزنید."}
           </p>
           <NavButtons
             onPrev={goPrev}
-            actionLabel="بروزرسانی"
+            actionLabel="پیش‌نمایش"
             actionPrimary={!familyMoneyReport.length && !moneyHist.length}
             actionDisabled={!trId}
             busy={navLocked}
@@ -1999,7 +1957,7 @@ export function MostamariWizard() {
                     ? familyAliveOnly
                       ? "فقط افراد در قید حیات نمایش داده می‌شوند."
                       : "همه ردیف‌های تراکنش نمایش داده می‌شوند."
-                    : "هنوز گزارشی بارگذاری نشده — «بروزرسانی» را بزنید."}
+                    : "هنوز گزارشی بارگذاری نشده — «پیش‌نمایش» را بزنید."}
                 </p>
                 {busy && !familyMoneyReport.length ? (
                   <LoadingBlock label="بارگذاری گزارش مستمری…" />
@@ -2049,7 +2007,7 @@ export function MostamariWizard() {
                   </div>
                 ) : (
                   <p className="text-xs text-[var(--ink-soft)]">
-                    گزارشی یافت نشد — «بروزرسانی» را بزنید یا محاسبه را دوباره اجرا
+                    گزارشی یافت نشد — «پیش‌نمایش» را بزنید یا محاسبه را دوباره اجرا
                     کنید.
                   </p>
                 )}
@@ -2071,7 +2029,7 @@ export function MostamariWizard() {
                   />
                 ) : (
                   <p className="text-xs text-[var(--ink-soft)]">
-                    گزارشی یافت نشد — «بروزرسانی» را بزنید یا محاسبه را دوباره اجرا
+                    گزارشی یافت نشد — «پیش‌نمایش» را بزنید یا محاسبه را دوباره اجرا
                     کنید.
                   </p>
                 )}
@@ -2659,148 +2617,23 @@ export function MostamariWizard() {
         </div>
       ) : null}
 
-      {bankModalOpen ? (
-        <div
-          className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="mostamari-bank-export-title"
-          onClick={() => !exportBusy && setBankModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-lg max-h-[85vh] overflow-hidden rounded-2xl bg-white shadow-xl border border-[var(--line)] flex flex-col"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-4 py-3 border-b border-[var(--line)] flex items-start justify-between gap-3">
-              <div>
-                <h2
-                  id="mostamari-bank-export-title"
-                  className="font-semibold text-lg"
-                >
-                  دانلود دیسکت
-                </h2>
-                <p className="text-xs text-[var(--ink-soft)] mt-1">
-                  تراکنش #{trId}
-                  {bankEstBusy
-                    ? " · در حال برآورد حجم…"
-                    : bankEst
-                      ? ` · حدود ${bankEst.rows.toLocaleString("fa-IR")} ردیف · حدود ${bankEst.sizeFa}`
-                      : payedRows > 0
-                        ? ` · ${payedRows.toLocaleString("fa-IR")} ردیف`
-                        : ""}
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-ghost text-xs"
-                disabled={exportBusy}
-                onClick={() => setBankModalOpen(false)}
-              >
-                بستن
-              </button>
-            </div>
-
-            <div className="p-4 overflow-auto space-y-4 text-sm">
-              <fieldset className="space-y-2">
-                <legend className="font-semibold text-sm mb-1">قالب فایل</legend>
-                <p className="text-xs text-[var(--ink-soft)] leading-5 mb-1">
-                  TSV معمولاً سریع‌تر است. حجم تقریبی قبل از دانلود نشان داده می‌شود (مرورگر
-                  درصد دقیق ندارد چون فایل جریانی است).
-                </p>
-                {MOSTAMARI_EXPORT_FORMATS.map((f) => (
-                  <label
-                    key={f.id}
-                    className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 cursor-pointer ${
-                      bankExportFormat === f.id
-                        ? "border-[var(--accent)] bg-[var(--paper)]"
-                        : "border-[var(--line)]"
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="mostamari-bank-export-format"
-                      className="mt-1"
-                      checked={bankExportFormat === f.id}
-                      onChange={() => {
-                        setBankExportFormat(f.id);
-                        void refreshBankEstimate("all", f.id);
-                      }}
-                    />
-                    <span className="min-w-0">
-                      <span className="font-medium">
-                        {f.labelFa}
-                        {f.id === "tsv" ? (
-                          <span className="ms-2 text-[10px] text-[var(--accent)]">
-                            سریع‌تر
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="block text-xs text-[var(--ink-soft)] leading-5 mt-0.5">
-                        {f.hintFa}
-                      </span>
-                    </span>
-                  </label>
-                ))}
-                <label
-                  className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 cursor-pointer ${
-                    bankExportFormat === "armaghan-txt"
-                      ? "border-[var(--accent)] bg-[var(--paper)]"
-                      : "border-[var(--line)]"
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="mostamari-bank-export-format"
-                    className="mt-1"
-                    checked={bankExportFormat === "armaghan-txt"}
-                    onChange={() => {
-                      setBankExportFormat("armaghan-txt");
-                      void refreshBankEstimate("all", "armaghan-txt");
-                    }}
-                  />
-                  <span className="min-w-0">
-                    <span className="font-medium">متن بانک (.txt)</span>
-                    <span className="block text-xs text-[var(--ink-soft)] leading-5 mt-0.5">
-                      فایل ثابت‌عرض برای تحویل بانک
-                    </span>
-                  </span>
-                </label>
-              </fieldset>
-
-              <div className="space-y-2">
-                <p className="font-semibold text-sm">دانلود بر اساس شبا</p>
-                <p className="text-xs text-[var(--ink-soft)] leading-5">
-                  همه ستون‌ها حفظ می‌شوند. دانلود بلافاصله در مرورگر شروع می‌شود.
-                </p>
-              </div>
-            </div>
-
-            <div className="px-4 py-3 border-t border-[var(--line)] flex flex-col gap-2">
-              <div className="flex flex-wrap gap-2">
-                {MOSTAMARI_EXPORT_IBN_SCOPES.map((scope) => (
-                  <button
-                    key={scope.id}
-                    type="button"
-                    className="btn btn-primary text-xs inline-flex items-center gap-1.5 flex-1 min-w-[8rem] justify-center"
-                    disabled={exportBusy || !canDownloadDiskette}
-                    title={scope.hintFa}
-                    onClick={() => startBankDisketteDownload(scope.id)}
-                  >
-                    {scope.labelFa}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                className="btn btn-ghost text-xs self-end"
-                disabled={exportBusy}
-                onClick={() => setBankModalOpen(false)}
-              >
-                انصراف
-              </button>
-            </div>
-          </div>
-        </div>
+      {bankModalOpen && trId ? (
+        <MostamariDisketteDownloadDialog
+          open={bankModalOpen}
+          trId={trId}
+          payedRowsHint={payedRows > 0 ? payedRows : listTotal}
+          typeId={typeId || null}
+          canDownload={canDownloadDiskette}
+          onClose={() => setBankModalOpen(false)}
+          onMessage={(m) => {
+            setMsg(m);
+            setError(null);
+          }}
+          onError={(m) => {
+            setError(m);
+            if (m) setMsg(null);
+          }}
+        />
       ) : null}
 
       {exportModalOpen ? (
@@ -2929,7 +2762,7 @@ export function MostamariWizard() {
                     disabled={exportBusy || !canDownloadDiskette}
                     title={scope.hintFa}
                     onClick={() =>
-                      startDisketteDownload(exportFormat, scope.id)
+                      void startDisketteDownload(exportFormat, scope.id)
                     }
                   >
                     {scope.labelFa}

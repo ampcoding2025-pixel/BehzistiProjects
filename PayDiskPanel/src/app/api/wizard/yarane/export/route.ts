@@ -1,4 +1,5 @@
-import { getSessionUser, unauthorized } from "@/lib/auth/http";
+import { getEffectiveAccess } from "@/lib/auth/access";
+import { forbidden, getSessionUser, unauthorized } from "@/lib/auth/http";
 import { ensureActiveTarget } from "@/lib/db/pool";
 import {
   iterateYaranePayListExport,
@@ -17,6 +18,10 @@ export const maxDuration = 300;
 export async function GET(req: Request) {
   const user = await getSessionUser();
   if (!user) return unauthorized();
+  const access = await getEffectiveAccess(user.username, user.role);
+  if (!access.canDownloadDiskette) {
+    return forbidden("دانلود دیسکت برای این کاربر مجاز نیست");
+  }
 
   await ensureActiveTarget();
 
@@ -51,7 +56,7 @@ export async function GET(req: Request) {
         status: 200,
         headers: {
           "Content-Type": mime,
-          "Content-Disposition": `attachment; filename="${xlsxName}"`,
+          "Content-Disposition": `attachment; filename="${xlsxName}"; filename*=UTF-8''${encodeURIComponent(xlsxName)}`,
           "Cache-Control": "no-store",
           "X-Content-Type-Options": "nosniff",
           "Content-Length": String(buf.length),
@@ -93,10 +98,12 @@ export async function GET(req: Request) {
   return new Response(stream, {
     status: 200,
     headers: {
-      "Content-Type": mime,
-      "Content-Disposition": `attachment; filename="${filename}"`,
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
+      "X-PayDisk-Format": format,
+      "X-PayDisk-Mime": mime,
     },
   });
 }

@@ -7,6 +7,8 @@ import {
   mostamariExportFilename,
   mostamariExportMime,
   parseMostamariExportIbnScope,
+  parseMostamariExportNationScope,
+  parseMostamariExportWindow,
   type MostamariExportFormat,
   MOSTAMARI_EXPORT_FORMATS,
 } from "@/lib/lab/mostamari-export";
@@ -28,6 +30,10 @@ export async function GET(req: Request) {
       : "csv-excel"
   ) as MostamariExportFormat;
   const ibnScope = parseMostamariExportIbnScope(url.searchParams.get("ibn"));
+  const nationScope = parseMostamariExportNationScope(
+    url.searchParams.get("nation"),
+  );
+  const window = parseMostamariExportWindow(url.searchParams);
 
   if (!Number.isFinite(trId) || trId <= 0) {
     return new Response(JSON.stringify({ ok: false, message: "trId نامعتبر" }), {
@@ -39,13 +45,14 @@ export async function GET(req: Request) {
   // Fast size probe for the UI (no file body).
   if (url.searchParams.get("estimate") === "1") {
     try {
-      const rows = await countMostamariExportRows(trId, ibnScope);
+      const rows = await countMostamariExportRows(trId, ibnScope, nationScope);
       const bytes = estimateMostamariExportBytes(rows, format);
       return Response.json({
         ok: true,
         trId,
         format,
         ibnScope,
+        nationScope,
         rows,
         estBytes: bytes,
         estSizeFa: formatExportSizeFa(bytes),
@@ -57,7 +64,13 @@ export async function GET(req: Request) {
     }
   }
 
-  const filename = mostamariExportFilename(trId, format, ibnScope);
+  const filename = mostamariExportFilename(
+    trId,
+    format,
+    ibnScope,
+    nationScope,
+    window,
+  );
   const mime = mostamariExportMime(format);
   const encoder = new TextEncoder();
 
@@ -68,6 +81,8 @@ export async function GET(req: Request) {
           trId,
           format,
           ibnScope,
+          nationScope,
+          window,
         )) {
           controller.enqueue(encoder.encode(chunk));
         }
@@ -84,13 +99,16 @@ export async function GET(req: Request) {
     },
   });
 
+  // octet-stream + attachment avoids browsers/Adobe opening the stream as PDF
   return new Response(stream, {
     status: 200,
     headers: {
-      "Content-Type": mime,
-      "Content-Disposition": `attachment; filename="${filename}"`,
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
+      "X-PayDisk-Format": format,
+      "X-PayDisk-Mime": mime,
     },
   });
 }

@@ -79,6 +79,8 @@ export async function GET(req: Request) {
     allowedMostamariIds: access.allowedMostamariIds,
     canCreate: access.canCreate,
     canApprove: access.canApprove,
+    canDownloadDiskette: access.canDownloadDiskette,
+    canObserve: access.canObserve,
   };
 
   try {

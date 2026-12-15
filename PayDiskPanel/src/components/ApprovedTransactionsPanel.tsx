@@ -4,11 +4,12 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { FaDataTable } from "@/components/FaDataTable";
 import {
-  BankFieldIcon,
   LazyDashCell,
   LazyPayedRowsCell,
   ListFieldIcon,
 } from "@/components/LazyDashCell";
+import { MostamariDisketteDownloadDialog } from "@/components/MostamariDisketteDownloadDialog";
+import { YaraneDisketteDownloadDialog } from "@/components/YaraneDisketteDownloadDialog";
 import {
   EMPTY_TXN_FILTERS,
   TxnFilterBar,
@@ -18,6 +19,7 @@ import {
   type TxnFilterValues,
 } from "@/components/TxnFilterBar";
 import type { ArmaghanTxnListItem } from "@/lib/armaghan/inspect";
+import { useIsAdmin } from "@/lib/auth/use-is-admin";
 import { formatFaDate, formatTxnTitleFa } from "@/lib/format";
 
 function familyFromSearch(raw: string | null): TxnFamilyFilter {
@@ -40,10 +42,41 @@ function statusLabelFa(status: TxnFilterValues["status"]) {
   return "همه";
 }
 
+function DownloadDisketteIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <path
+        d="M12 3v12"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M7 11l5 5 5-5"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M4 19h16"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 export function ApprovedTransactionsPanel() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const isAdmin = useIsAdmin();
   const urlFamily = familyFromSearch(searchParams.get("family"));
+  const [canDownloadDiskette, setCanDownloadDiskette] = useState(false);
+  /** Same diskette prompt as the wizard stepper (mostamari or yarane). */
+  const [disketteTrId, setDisketteTrId] = useState<number | null>(null);
+  const [disketteMsg, setDisketteMsg] = useState<string | null>(null);
   const [filters, setFilters] = useState<TxnFilterValues>(() =>
     filtersForFamily(urlFamily),
   );
@@ -75,6 +108,20 @@ export function ApprovedTransactionsPanel() {
     return () => {
       window.removeEventListener("paydisk-db-changed", bump);
       window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/auth/me")
+      .then((r) => r.json())
+      .then((d) => {
+        if (cancelled || !d?.ok) return;
+        setCanDownloadDiskette(d.access?.canDownloadDiskette !== false);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
     };
   }, []);
 
@@ -196,6 +243,33 @@ export function ApprovedTransactionsPanel() {
     }
   }
 
+  /**
+   * PC download streams live pay rows — does not need Armaghan FileName/Key3
+   * (approve never writes those). Block only true drafts.
+   */
+  function isDraftTxn(item: (typeof items)[number] | undefined) {
+    if (applied.status === "draft") return true;
+    if (applied.status === "approved") return false;
+    // mostamari: Ky (Key1) is set on approve; ListToken/Key2 often stays null.
+    // yarane: Key2 is set on approve.
+    if (family === "mostamari") {
+      return !(item?.Key1 || "").trim();
+    }
+    return !(item?.Key2 || "").trim();
+  }
+
+  function openDiskettePrompt(trId: number) {
+    if (!canDownloadDiskette) return;
+    const item = items.find((x) => x.Id === trId);
+    if (isDraftTxn(item)) {
+      setError("این تراکنش در وضعیت پیش‌نویس است و دیسکت آن قابل دانلود نیست");
+      return;
+    }
+    setError(null);
+    setDisketteMsg(null);
+    setDisketteTrId(trId);
+  }
+
   const columns = ["Id", "Title", "Date", "Registrar", "payedRows", "Key2", "Key3"];
   const rows = useMemo(
     () =>
@@ -228,9 +302,11 @@ export function ApprovedTransactionsPanel() {
     <div className="txn-layout">
       <aside className="txn-layout__filters panel p-3 space-y-2">
         <div className="text-sm font-semibold">فیلترها</div>
-        <div className="text-[11px] text-[var(--ink-soft)] leading-5">
-          {db || "…"} · {statusLabelFa(applied.status)}
-        </div>
+        {isAdmin ? (
+          <div className="text-[11px] text-[var(--ink-soft)] leading-5">
+            {db || "…"} · {statusLabelFa(applied.status)}
+          </div>
+        ) : null}
         <TxnFilterBar
           value={filters}
           onChange={setFilters}
@@ -242,6 +318,11 @@ export function ApprovedTransactionsPanel() {
         {error ? (
           <div className="rounded-xl bg-[#fde6e9] text-[var(--bad)] px-3 py-2 text-xs">
             {error}
+          </div>
+        ) : null}
+        {disketteMsg ? (
+          <div className="rounded-xl bg-[#e8f4ee] text-[#1f7a4d] px-3 py-2 text-xs">
+            {disketteMsg}
           </div>
         ) : null}
       </aside>
@@ -314,15 +395,60 @@ export function ApprovedTransactionsPanel() {
               }
               if (col === "Key3") {
                 const loaded = key3Map[id] !== undefined;
+                const fileOnShare = !!key3Map[id];
+                const item = items.find((x) => x.Id === id);
+                const isDraftRow = isDraftTxn(item);
+
+                if (canDownloadDiskette) {
+                  // Draft: show download icon but block with a clear message.
+                  if (isDraftRow) {
+                    return (
+                      <button
+                        type="button"
+                        className="inline-flex items-center justify-center rounded-lg p-1.5 text-[var(--ink-soft)] opacity-40 cursor-not-allowed"
+                        title="پیش‌نویس — دانلود ممکن نیست"
+                        aria-label={`دانلود دیسکت تراکنش ${id} (پیش‌نویس)`}
+                        aria-disabled="true"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setError(
+                            "این تراکنش در وضعیت پیش‌نویس است و دیسکت آن قابل دانلود نیست",
+                          );
+                        }}
+                      >
+                        <DownloadDisketteIcon />
+                      </button>
+                    );
+                  }
+                  // Approved: open the same diskette prompt as the wizard step.
+                  return (
+                    <button
+                      type="button"
+                      className="inline-flex items-center justify-center rounded-lg p-1.5 text-[var(--brand)] hover:bg-[#e8f6f4]"
+                      title={
+                        fileOnShare
+                          ? "دانلود دیسکت (فایل ارمغان هم ثبت شده)"
+                          : "دانلود دیسکت — انتخاب قالب"
+                      }
+                      aria-label={`دانلود دیسکت تراکنش ${id}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openDiskettePrompt(id);
+                      }}
+                    >
+                      <DownloadDisketteIcon />
+                    </button>
+                  );
+                }
                 return (
                   <LazyDashCell
                     loaded={loaded}
                     loading={!!keysLoading[id]}
                     onLoad={() => void loadKeys(id)}
                     title="بارگذاری وضعیت دیسکت بانک"
-                    icon={<BankFieldIcon />}
+                    icon={<DownloadDisketteIcon />}
                   >
-                    {loaded ? (key3Map[id] ? "✓" : "—") : null}
+                    {loaded ? (fileOnShare ? "✓" : "—") : null}
                   </LazyDashCell>
                 );
               }
@@ -331,6 +457,46 @@ export function ApprovedTransactionsPanel() {
           />
         </div>
       </div>
+
+      {disketteTrId != null && family === "mostamari" ? (
+        <MostamariDisketteDownloadDialog
+          open
+          trId={disketteTrId}
+          payedRowsHint={payedCounts[disketteTrId] || 0}
+          kyCode={
+            (items.find((x) => x.Id === disketteTrId)?.Key1 || "").trim() ||
+            null
+          }
+          canDownload={canDownloadDiskette}
+          onClose={() => setDisketteTrId(null)}
+          onMessage={(m) => {
+            setDisketteMsg(m);
+            setError(null);
+          }}
+          onError={(m) => {
+            setError(m);
+            if (m) setDisketteMsg(null);
+          }}
+        />
+      ) : null}
+
+      {disketteTrId != null && family === "yarane" ? (
+        <YaraneDisketteDownloadDialog
+          open
+          trId={disketteTrId}
+          payedRowsHint={payedCounts[disketteTrId] || 0}
+          canDownload={canDownloadDiskette}
+          onClose={() => setDisketteTrId(null)}
+          onMessage={(m) => {
+            setDisketteMsg(m);
+            setError(null);
+          }}
+          onError={(m) => {
+            setError(m);
+            if (m) setDisketteMsg(null);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

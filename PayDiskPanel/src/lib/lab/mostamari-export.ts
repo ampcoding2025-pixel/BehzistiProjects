@@ -24,12 +24,25 @@ import {
 import {
   MOSTAMARI_EXPORT_FORMATS,
   MOSTAMARI_EXPORT_IBN_SCOPES,
+  MOSTAMARI_EXPORT_NATION_SCOPES,
+  MOSTAMARI_MOHEB_COLS,
   type MostamariExportFormat,
   type MostamariExportIbnScope,
+  type MostamariExportNationScope,
 } from "@/lib/mostamari/export-formats";
+import { gregorianToJalali } from "@/lib/shamsi";
 
-export type { MostamariExportFormat, MostamariExportIbnScope };
-export { MOSTAMARI_EXPORT_FORMATS, MOSTAMARI_EXPORT_IBN_SCOPES };
+export type {
+  MostamariExportFormat,
+  MostamariExportIbnScope,
+  MostamariExportNationScope,
+};
+export {
+  MOSTAMARI_EXPORT_FORMATS,
+  MOSTAMARI_EXPORT_IBN_SCOPES,
+  MOSTAMARI_EXPORT_NATION_SCOPES,
+  MOSTAMARI_MOHEB_COLS,
+};
 
 /** @deprecated alias — ops list columns are the export headers now. */
 export const MOSTAMARI_ARMAGHAN_LIST_COLS = MOSTAMARI_OPS_LIST_COLS;
@@ -55,7 +68,7 @@ function csvEscape(v: unknown, format: MostamariExportFormat, col: Col): string 
   if (format === "tsv") {
     return s.replace(/\t/g, " ").replace(/\r?\n/g, " ");
   }
-  if (NID_COLS.has(col) && s && format === "csv") {
+  if (NID_COLS.has(col) && s && (format === "csv" || format === "moheb-csv")) {
     return `"${s.replace(/"/g, '""')}"`;
   }
   if (/[",\r\n]/.test(s)) {
@@ -64,15 +77,62 @@ function csvEscape(v: unknown, format: MostamariExportFormat, col: Col): string 
   return s;
 }
 
+function mohebCell(s: string): string {
+  if (s === "") return "";
+  if (/[",\r\n]/.test(s) || /^\d/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+/** شناسه ملی واحد مجری — optional env for Behzisti legal NID. */
+function mohebExecutorNid(): string {
+  return String(process.env.MOHEB_EXECUTOR_NID || "").trim();
+}
+
+function formatMohebBirth(v: unknown): string {
+  let iso = "";
+  if (v instanceof Date && !Number.isNaN(v.getTime())) {
+    iso = v.toISOString().slice(0, 10);
+  } else if (v != null) {
+    const m = String(v).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) iso = `${m[1]}-${m[2]}-${m[3]}`;
+  }
+  if (!iso) return "";
+  const [gy, gm, gd] = iso.split("-").map(Number);
+  if (!gy || !gm || !gd) return iso;
+  const { jy, jm, jd } = gregorianToJalali(gy, gm, gd);
+  return `${jy}/${String(jm).padStart(2, "0")}/${String(jd).padStart(2, "0")}`;
+}
+
+function mohebRowLine(row: Record<string, unknown>): string {
+  const vals = [
+    "", // شناسه واریز — filled by treasury/Moheb when known
+    row.Money == null ? "" : String(row.Money),
+    mohebExecutorNid(),
+    "1", // گیرنده حقیقی (مددجو/صاحب حساب شخص حقیقی)
+    formatMohebBirth(row.BirthDate),
+    String(row.NIDSahebHesab ?? "").trim(),
+    String(row.sheba ?? "").trim(),
+  ];
+  return vals.map(mohebCell).join(",");
+}
+
+function mohebHeaderLine(): string {
+  return MOSTAMARI_MOHEB_COLS.map((c) => mohebCell(c)).join(",");
+}
+
 function rowLine(
   row: Record<string, unknown>,
   format: MostamariExportFormat,
 ): string {
+  if (format === "moheb-csv") return mohebRowLine(row);
   const sep = format === "tsv" ? "\t" : ",";
   return COLS.map((c) => csvEscape(row[c], format, c)).join(sep);
 }
 
 function headerLine(format: MostamariExportFormat): string {
+  if (format === "moheb-csv") return mohebHeaderLine();
   const sep = format === "tsv" ? "\t" : ",";
   return COLS.map((c) => (format === "tsv" ? c : csvEscape(c, format, c))).join(
     sep,
@@ -84,6 +144,34 @@ function normalizeIbnScope(scope?: string | null): MostamariExportIbnScope {
     return scope;
   }
   return "all";
+}
+
+function normalizeNationScope(
+  scope?: string | null,
+): MostamariExportNationScope {
+  if (scope === "iranian" || scope === "non-iranian" || scope === "all") {
+    return scope;
+  }
+  return "all";
+}
+
+function nationScopePred(scope: MostamariExportNationScope): string {
+  if (scope === "iranian") {
+    return `AND ISNULL(Person.IsIranian, 0) = 1`;
+  }
+  if (scope === "non-iranian") {
+    return `AND ISNULL(Person.IsIranian, 0) = 0`;
+  }
+  return "";
+}
+
+function rowMatchesNation(
+  row: Record<string, unknown>,
+  scope: MostamariExportNationScope,
+): boolean {
+  if (scope === "all") return true;
+  const ir = Number(row.IsIranian) === 1;
+  return scope === "iranian" ? ir : !ir;
 }
 
 type IbnSource = "calc" | "ibn";
@@ -129,14 +217,57 @@ async function resolveIbnSourceForExport(): Promise<IbnSource> {
   }
 }
 
+/** Optional row window for partitioned downloads (OFFSET/FETCH). */
+export type MostamariExportWindow = {
+  offset: number;
+  limit: number | null;
+  /** 1-based part index for filename */
+  part?: number;
+  /** Total parts for filename */
+  parts?: number;
+};
+
+function normalizeExportWindow(
+  win?: MostamariExportWindow | null,
+): MostamariExportWindow {
+  const offset = Math.max(0, Math.floor(Number(win?.offset) || 0));
+  const rawLimit = win?.limit;
+  const limit =
+    rawLimit == null || rawLimit <= 0
+      ? null
+      : Math.min(5_000_000, Math.floor(rawLimit));
+  const part = Math.max(0, Math.floor(Number(win?.part) || 0)) || undefined;
+  const parts = Math.max(0, Math.floor(Number(win?.parts) || 0)) || undefined;
+  return { offset, limit, part, parts };
+}
+
+function exportWindowSql(win: MostamariExportWindow): string {
+  if (win.limit == null) return "";
+  return `
+    OFFSET @rowOffset ROWS
+    FETCH NEXT @rowLimit ROWS ONLY`;
+}
+
+function bindExportWindow(
+  req: { input: (...args: unknown[]) => unknown },
+  win: MostamariExportWindow,
+) {
+  if (win.limit == null) return;
+  req.input("rowOffset", sql.Int, win.offset);
+  req.input("rowLimit", sql.Int, win.limit);
+}
+
 function exportSelectSql(
   payTable: string,
   ibnSrc: IbnSource,
   ibnScope: MostamariExportIbnScope,
+  nationScope: MostamariExportNationScope,
   payablePred = "",
+  win: MostamariExportWindow = { offset: 0, limit: null },
 ): string {
   const fromIbn = ibnTableSql(ibnSrc);
   const scopePred = ibnScopePred(ibnScope, ibnSrc);
+  const nationPred = nationScopePred(nationScope);
   const ibnPick =
     ibnSrc === "calc"
       ? `ix.ShebaNumber AS ShebaNumber, ix.AccountNumber AS AccountNumber`
@@ -182,7 +313,9 @@ function exportSelectSql(
     WHERE l.TransactionId = @id
       ${payablePred}
       ${scopePred}
+      ${nationPred}
     ORDER BY l.Id
+    ${exportWindowSql(win)}
   `;
 }
 
@@ -204,9 +337,11 @@ async function* iterateSqlStream(
   payTable: string,
   format: MostamariExportFormat,
   ibnScope: MostamariExportIbnScope,
+  nationScope: MostamariExportNationScope,
   marhale: string,
   trId: number,
   ibnSrc: IbnSource,
+  win: MostamariExportWindow = { offset: 0, limit: null },
 ): AsyncGenerator<string, void, unknown> {
   const pool =
     targetAllowsWrites() && payTable.includes("_Draft")
@@ -222,6 +357,7 @@ async function* iterateSqlStream(
   req.timeout = 600_000;
   req.input("id", sql.Int, trId);
   req.input("marhale", sql.NVarChar(40), marhale || "");
+  bindExportWindow(req, win);
 
   const queue: Record<string, unknown>[] = [];
   const MAX_Q = 8_000;
@@ -256,14 +392,21 @@ async function* iterateSqlStream(
   });
 
   const payablePred = await payableAndClause("l");
-  const sqlText = exportSelectSql(payTable, ibnSrc, ibnScope, payablePred);
+  const sqlText = exportSelectSql(
+    payTable,
+    ibnSrc,
+    ibnScope,
+    nationScope,
+    payablePred,
+    win,
+  );
   const queryDone = req.query(sqlText).catch((e: unknown) => {
     failure = e instanceof Error ? e : new Error(String(e));
     finished = true;
     wake();
   });
 
-  if (format === "csv" || format === "csv-excel") {
+  if (format === "csv" || format === "csv-excel" || format === "moheb-csv") {
     yield "\uFEFF";
   }
   yield `${headerLine(format)}\r\n`;
@@ -305,9 +448,11 @@ async function* iterateKeysetFallback(
   payTable: string,
   format: MostamariExportFormat,
   ibnScope: MostamariExportIbnScope,
+  nationScope: MostamariExportNationScope,
   marhale: string,
   trId: number,
   ibnSrc: IbnSource,
+  win: MostamariExportWindow = { offset: 0, limit: null },
 ): AsyncGenerator<string, void, unknown> {
   const pool =
     targetAllowsWrites() && payTable.includes("_Draft")
@@ -317,19 +462,37 @@ async function* iterateKeysetFallback(
   let afterId = 0;
   let first = true;
   let ibn = ibnSrc;
+  let emitted = 0;
   const payablePred = await payableAndClause("l");
+  const nationPred = nationScopePred(nationScope);
+  const windowed = win.limit != null;
 
-  const runBatch = async (src: IbnSource, cursor: number) => {
+  const runBatch = async (
+    src: IbnSource,
+    cursor: number,
+    pageSize: number,
+    rowOffset: number | null,
+  ) => {
     const req = pool.request();
     req.timeout = 180_000;
     req.input("id", sql.Int, trId);
     req.input("afterId", sql.BigInt, cursor);
-    req.input("pageSize", sql.Int, BATCH);
+    req.input("pageSize", sql.Int, pageSize);
     req.input("marhale", sql.NVarChar(40), marhale || "");
+    if (rowOffset != null) {
+      req.input("rowOffset", sql.Int, rowOffset);
+      req.input("rowLimit", sql.Int, pageSize);
+    }
     const fromIbn = ibnTableSql(src);
     const scopePred = ibnScopePred(ibnScope, src);
+    const paging =
+      rowOffset != null
+        ? `ORDER BY l.Id
+      OFFSET @rowOffset ROWS FETCH NEXT @rowLimit ROWS ONLY`
+        : `AND l.Id > @afterId
+      ORDER BY l.Id`;
     return req.query(`
-      SELECT TOP (@pageSize)
+      SELECT ${rowOffset != null ? "" : "TOP (@pageSize)"}
         Person.NID AS NIDMadadjo,
         Person.BirthDate AS BirthDate,
         Person.FirstName AS FirstName,
@@ -371,17 +534,25 @@ async function* iterateKeysetFallback(
         WHERE ix.AccountNumber = l.AccountNumber
       ) AS i
       WHERE l.TransactionId = @id
-        AND l.Id > @afterId
         ${payablePred}
         ${scopePred}
-      ORDER BY l.Id
+        ${nationPred}
+        ${paging}
     `);
   };
 
   for (;;) {
+    const pageSize =
+      windowed && win.limit != null
+        ? Math.min(BATCH, Math.max(0, win.limit - emitted))
+        : BATCH;
+    if (windowed && pageSize <= 0) break;
+    const rowOffset = windowed
+      ? win.offset + emitted
+      : null;
     let rs;
     try {
-      rs = await runBatch(ibn, afterId);
+      rs = await runBatch(ibn, afterId, pageSize, rowOffset);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (
@@ -389,7 +560,7 @@ async function* iterateKeysetFallback(
         /Invalid column name ['"]?(IBN|ShebaNumber)['"]?/i.test(msg)
       ) {
         ibn = "ibn";
-        rs = await runBatch(ibn, afterId);
+        rs = await runBatch(ibn, afterId, pageSize, rowOffset);
       } else {
         throw err;
       }
@@ -397,15 +568,19 @@ async function* iterateKeysetFallback(
     const rows = rs.recordset as Record<string, unknown>[];
     if (!rows.length) break;
     if (first) {
-      if (format === "csv" || format === "csv-excel") yield "\uFEFF";
+      if (format === "csv" || format === "csv-excel" || format === "moheb-csv") {
+        yield "\uFEFF";
+      }
       yield `${headerLine(format)}\r\n`;
       first = false;
     }
     let chunk = "";
     for (const row of rows) chunk += `${rowLine(row, format)}\r\n`;
     yield chunk;
+    emitted += rows.length;
     afterId = Number(rows[rows.length - 1]!._rowId);
-    if (!Number.isFinite(afterId) || rows.length < BATCH) break;
+    if (!Number.isFinite(afterId) || rows.length < pageSize) break;
+    if (windowed && win.limit != null && emitted >= win.limit) break;
   }
 }
 
@@ -416,6 +591,7 @@ async function* iterateKeysetFallback(
 export async function countMostamariExportRows(
   trId: number,
   ibnScope: MostamariExportIbnScope = "all",
+  nationScope: MostamariExportNationScope = "all",
 ): Promise<number> {
   if (!Number.isFinite(trId) || trId <= 0) return 0;
   const payTable = await resolveMostamariPayTable(trId);
@@ -425,13 +601,28 @@ export async function countMostamariExportRows(
   req.timeout = 60_000;
   req.input("id", sql.Int, trId);
   const scope = normalizeIbnScope(ibnScope);
+  const nation = normalizeNationScope(nationScope);
+  const nationPred = nationScopePred(nation);
+  const needsPerson = nation !== "all";
 
-  if (scope === "all") {
+  if (scope === "all" && !needsPerson) {
     const rs = await req.query(`
       SELECT COUNT_BIG(*) AS cnt
       FROM ${payTable} AS l WITH (NOLOCK)
       WHERE l.TransactionId = @id
         ${payablePred}
+    `);
+    return Number(rs.recordset[0]?.cnt || 0);
+  }
+
+  if (scope === "all" && needsPerson) {
+    const rs = await req.query(`
+      SELECT COUNT_BIG(*) AS cnt
+      FROM ${payTable} AS l WITH (NOLOCK)
+      INNER JOIN dbo.Person WITH (NOLOCK) ON l.PersonId = Person.ID
+      WHERE l.TransactionId = @id
+        ${payablePred}
+        ${nationPred}
     `);
     return Number(rs.recordset[0]?.cnt || 0);
   }
@@ -442,11 +633,13 @@ export async function countMostamariExportRows(
   const rs = await req.query(`
     SELECT COUNT_BIG(*) AS cnt
     FROM ${payTable} AS l WITH (NOLOCK)
+    ${needsPerson ? "INNER JOIN dbo.Person WITH (NOLOCK) ON l.PersonId = Person.ID" : ""}
     LEFT JOIN ${fromIbn} AS i WITH (NOLOCK)
       ON i.AccountNumber = l.AccountNumber
     WHERE l.TransactionId = @id
       ${payablePred}
       ${scopePred}
+      ${nationPred}
   `);
   return Number(rs.recordset[0]?.cnt || 0);
 }
@@ -458,7 +651,13 @@ export function estimateMostamariExportBytes(
 ): number {
   const n = Math.max(0, Math.floor(rows) || 0);
   const per =
-    format === "tsv" ? 210 : format === "csv-excel" ? 300 : 250;
+    format === "tsv"
+      ? 210
+      : format === "moheb-csv"
+        ? 120
+        : format === "csv-excel"
+          ? 300
+          : 250;
   return n * per + 200;
 }
 
@@ -482,12 +681,16 @@ export async function* iterateMostamariPayListExport(
   trId: number,
   format: MostamariExportFormat,
   ibnScope: MostamariExportIbnScope = "all",
+  nationScope: MostamariExportNationScope = "all",
+  window?: MostamariExportWindow | null,
 ): AsyncGenerator<string, void, unknown> {
   if (!Number.isFinite(trId) || trId <= 0) {
     throw new Error("TransactionId نامعتبر");
   }
   // Exclude IsNotPaid=1 when column exists (skipped if HQ DDL/replication blocks ALTER).
   const scope = normalizeIbnScope(ibnScope);
+  const nation = normalizeNationScope(nationScope);
+  const win = normalizeExportWindow(window);
   const marhale = await marhaleForMostamariTrId(trId);
   const payTable = await resolveMostamariPayTable(trId);
   const ibn = await resolveIbnSourceForExport();
@@ -502,9 +705,11 @@ export async function* iterateMostamariPayListExport(
         payTable,
         format,
         scope,
+        nation,
         marhale,
         trId,
         ibn,
+        win,
       )) {
         streamedAny = true;
         yield chunk;
@@ -522,35 +727,52 @@ export async function* iterateMostamariPayListExport(
         payTable,
         format,
         scope,
+        nation,
         marhale,
         trId,
         ibnFallback,
+        win,
       );
       return;
     }
   }
 
-  if (format === "csv" || format === "csv-excel") yield "\uFEFF";
+  if (format === "csv" || format === "csv-excel" || format === "moheb-csv") {
+    yield "\uFEFF";
+  }
   yield `${headerLine(format)}\r\n`;
   const excludeHoldKeys = await getActiveMostamariHoldKeySet(trId).catch(
     () => new Set<string>(),
   );
-  let offset = 0;
+  let offset = win.offset;
+  let emitted = 0;
+  const hardLimit = win.limit;
   for (;;) {
+    const fetchN =
+      hardLimit != null
+        ? Math.min(BATCH, Math.max(0, hardLimit - emitted))
+        : BATCH;
+    if (fetchN <= 0) break;
     const { rows } = await queryMostamariOpsPayListPage({
       trId,
       offset,
-      fetchN: BATCH,
+      fetchN,
       marhale,
       ibnScope: scope,
       excludeHoldKeys,
     });
     if (!rows.length) break;
     let chunk = "";
-    for (const row of rows) chunk += `${rowLine(row, format)}\r\n`;
+    for (const row of rows) {
+      if (!rowMatchesNation(row, nation)) continue;
+      chunk += `${rowLine(row, format)}\r\n`;
+      emitted += 1;
+      if (hardLimit != null && emitted >= hardLimit) break;
+    }
     yield chunk;
-    if (rows.length < BATCH) break;
-    offset += BATCH;
+    if (hardLimit != null && emitted >= hardLimit) break;
+    if (rows.length < fetchN) break;
+    offset += rows.length;
   }
 }
 
@@ -558,13 +780,54 @@ export function mostamariExportFilename(
   trId: number,
   format: MostamariExportFormat,
   ibnScope: MostamariExportIbnScope = "all",
+  nationScope: MostamariExportNationScope = "all",
+  window?: MostamariExportWindow | null,
 ) {
   const meta = MOSTAMARI_EXPORT_FORMATS.find((f) => f.id === format);
   const scopeMeta = MOSTAMARI_EXPORT_IBN_SCOPES.find((s) => s.id === ibnScope);
+  const nationMeta = MOSTAMARI_EXPORT_NATION_SCOPES.find(
+    (s) => s.id === nationScope,
+  );
+  const win = normalizeExportWindow(window);
   const ext = meta?.ext || "csv";
   const suffix = scopeMeta?.fileSuffix || "all";
+  const nationSuffix =
+    nationScope === "all" ? "" : `-${nationMeta?.fileSuffix || nationScope}`;
   const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-  return `mostamari-paylist-${trId}-${suffix}-${stamp}.${ext}`;
+  const prefix = format === "moheb-csv" ? "mostamari-moheb" : "mostamari-paylist";
+  const partSuffix =
+    win.part && win.parts && win.parts > 1
+      ? `-par${String(win.part).padStart(2, "0")}`
+      : "";
+  return `${prefix}-${trId}-${suffix}${nationSuffix}-${stamp}${partSuffix}.${ext}`;
+}
+
+export function parseMostamariExportWindow(
+  searchParams: URLSearchParams,
+): MostamariExportWindow {
+  const partSize = Math.max(0, Math.floor(Number(searchParams.get("partSize") || 0)));
+  const part = Math.max(0, Math.floor(Number(searchParams.get("part") || 0)));
+  const parts = Math.max(0, Math.floor(Number(searchParams.get("parts") || 0)));
+  if (partSize > 0 && part >= 1) {
+    return normalizeExportWindow({
+      offset: (part - 1) * partSize,
+      limit: partSize,
+      part,
+      parts: parts > 0 ? parts : undefined,
+    });
+  }
+  const offset = Math.max(0, Math.floor(Number(searchParams.get("offset") || 0)));
+  const limitRaw = searchParams.get("limit");
+  const limit =
+    limitRaw == null || limitRaw === ""
+      ? null
+      : Math.max(0, Math.floor(Number(limitRaw) || 0));
+  return normalizeExportWindow({
+    offset,
+    limit: limit && limit > 0 ? limit : null,
+    part: part || undefined,
+    parts: parts || undefined,
+  });
 }
 
 export function mostamariExportMime(format: MostamariExportFormat) {
@@ -578,4 +841,10 @@ export function parseMostamariExportIbnScope(
   raw: string | null | undefined,
 ): MostamariExportIbnScope {
   return normalizeIbnScope((raw || "").toLowerCase());
+}
+
+export function parseMostamariExportNationScope(
+  raw: string | null | undefined,
+): MostamariExportNationScope {
+  return normalizeNationScope((raw || "").toLowerCase());
 }

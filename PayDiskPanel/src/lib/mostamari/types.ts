@@ -119,11 +119,26 @@ export type MostamariTypeDef = {
   shortFa: string;
   ky: string;
   proc: AllowedSqlProc;
+  /**
+   * ContinusPaymentSupplyLocationId when the calc is a single-supply type.
+   * Shown in step-1 dropdown like یارانه (`#51 · …`). Null for multi-supply (base/هدفمندی).
+   */
+  supplyLocationId?: number | null;
   /** Pipeline after type is chosen (includes type as first step for stepper). */
   pipeline: MostamariStepId[];
   note?: string;
   noteEn?: string;
 };
+
+/** Dropdown / ACL label — same pattern as یارانه `#id · shortFa`. */
+export function mostamariTypeSelectLabel(
+  t: Pick<MostamariTypeDef, "shortFa" | "ky" | "supplyLocationId">,
+): string {
+  if (t.supplyLocationId != null && t.supplyLocationId > 0) {
+    return `#${t.supplyLocationId} · ${t.shortFa}`;
+  }
+  return `${t.ky} · ${t.shortFa}`;
+}
 
 /**
  * Per-type orchestration from the ops document.
@@ -136,6 +151,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     titleFa: "مستمری از محل اعتبارات سازمان",
     ky: MOSTAMARI_KY_BY_TYPE["mst-base"],
     proc: "CalculateTransaction",
+    supplyLocationId: null,
     pipeline: [
       "type",
       "define",
@@ -156,6 +172,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     titleFa: "افزایش مستمری از محل هدفمندی",
     ky: MOSTAMARI_KY_BY_TYPE["mst-hadafmandi"],
     proc: "CalculateHadafmandi",
+    supplyLocationId: null,
     pipeline: [
       "type",
       "define",
@@ -174,6 +191,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     titleFa: "حق پرستاری خانواده محور",
     ky: MOSTAMARI_KY_BY_TYPE["mst-hagh-family"],
     proc: "CalculateHaghParastariFamily",
+    supplyLocationId: 40,
     pipeline: [
       "type",
       "define",
@@ -194,6 +212,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     titleFa: "حق پرستاری ضایعه نخاعی",
     ky: MOSTAMARI_KY_BY_TYPE["mst-hagh-spinal"],
     proc: "CalculateHaghParastari",
+    supplyLocationId: 37,
     pipeline: [
       "type",
       "define",
@@ -214,6 +233,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     titleFa: "کمک هزینه امداد",
     ky: MOSTAMARI_KY_BY_TYPE["mst-emdad"],
     proc: "CalculateEmdad",
+    supplyLocationId: 8,
     pipeline: [
       "type",
       "define",
@@ -234,6 +254,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     titleFa: "کمک هزینه نگهداری از فرزندان تحت سرپرستی پدر یا مادر زیستی",
     ky: MOSTAMARI_KY_BY_TYPE["mst-negahdari-bio"],
     proc: "CalculateNegahdariBio",
+    supplyLocationId: 51,
     pipeline: [
       "type",
       "define",
@@ -254,6 +275,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     titleFa: "کمک هزینه نگهداری از فرزندان تحت سرپرستی پدر بزرگ (جد پدری)",
     ky: MOSTAMARI_KY_BY_TYPE["mst-negahdari-jad"],
     proc: "CalculateNegahdariJad",
+    supplyLocationId: 52,
     pipeline: [
       "type",
       "define",
@@ -275,6 +297,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "کمک هزینه نگهداری از فرزندان تحت سرپرستی در خانواده جایگزین و فرزندان مستقل",
     ky: MOSTAMARI_KY_BY_TYPE["mst-negahdari-jaygozin"],
     proc: "CalculateNegahdariJaygozin",
+    supplyLocationId: 53,
     pipeline: [
       "type",
       "define",
@@ -295,6 +318,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     titleFa: "کمک هزینه معیشت ماده ۲۷ قانون حمایت از معلولین",
     ky: MOSTAMARI_KY_BY_TYPE["mst-made27"],
     proc: "CalculateMade27",
+    supplyLocationId: 39,
     pipeline: [
       "type",
       "define",
@@ -315,6 +339,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     titleFa: "کمک هزینه تامین لوازم بهداشتی",
     ky: MOSTAMARI_KY_BY_TYPE["mst-lavazem"],
     proc: "CalculateLavazembehdashti",
+    supplyLocationId: 41,
     pipeline: [
       "type",
       "define",
@@ -335,6 +360,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     titleFa: "حق پرستاری افراد دارای معلولیت‌های حسی و چندگانه",
     ky: MOSTAMARI_KY_BY_TYPE["mst-hagh-hessi"],
     proc: "CalculateHaghParastariHessi",
+    supplyLocationId: 43,
     pipeline: [
       "type",
       "define",
@@ -355,6 +381,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     titleFa: "حق پرستاری افراد دارای اختلال طیف اتیسم",
     ky: MOSTAMARI_KY_BY_TYPE["mst-hagh-otism"],
     proc: "CalculateHaghParastariOtism",
+    supplyLocationId: 54,
     pipeline: [
       "type",
       "define",

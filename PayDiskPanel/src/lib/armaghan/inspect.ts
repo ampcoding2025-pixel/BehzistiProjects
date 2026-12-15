@@ -56,17 +56,22 @@ export function resolveRegistrarLabel(
   return name || id;
 }
 
-/** JOIN path: Registrar UserID → User → MappedPersonnel → Personnel */
+/** JOIN path: Registrar UserID → User → one Personnel (TOP 1) — avoids MappedPersonnel fan-out. */
 const REGISTRAR_JOINS = `
-  LEFT JOIN dbo.[User] ru
+  LEFT JOIN dbo.[User] ru WITH (NOLOCK)
     ON ru.UserID COLLATE DATABASE_DEFAULT = t.Registrar COLLATE DATABASE_DEFAULT
-  LEFT JOIN dbo.MappedPersonnel rmp ON rmp.UserId = ru.ID
-  LEFT JOIN dbo.Personnel rper ON rper.Id = rmp.PersonnelId
+  OUTER APPLY (
+    SELECT TOP 1
+      per.FirstName,
+      per.LastName,
+      NULLIF(LTRIM(RTRIM(ISNULL(per.FirstName, N'') + N' ' + ISNULL(per.LastName, N''))), N'') AS RegistrarName
+    FROM dbo.MappedPersonnel mp WITH (NOLOCK)
+    INNER JOIN dbo.Personnel per WITH (NOLOCK) ON per.Id = mp.PersonnelId
+    WHERE mp.UserId = ru.ID
+  ) rper
 `;
 
-const REGISTRAR_NAME_EXPR = `
-  NULLIF(LTRIM(RTRIM(ISNULL(rper.FirstName, N'') + N' ' + ISNULL(rper.LastName, N''))), N'')
-`;
+const REGISTRAR_NAME_EXPR = `rper.RegistrarName`;
 
 export type ArmaghanStageId =
   | "txn"
@@ -240,11 +245,19 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
       ? effectiveTypeIds.map((n) => String(n)).join(",")
       : null;
 
-  // Type/ACL:
-  // - Lab (defs): Key1 numeric or MakeOverDefinitions.SupplyLocationId
-  // - Approved list (home): semi-join on PayedMakeOvers by supply id — avoids
-  //   correlated EXISTS × millions of rows (was hanging on «فرزندان / کودکان»).
-  // - Draft/all on 155/157: also match Description / Key1 for pre-calc rows.
+  // Type/ACL (header-driven — like mostamari Ky filter):
+  // Prefer EXISTS keyed by TransactionId while scanning Id DESC for the page.
+  // Avoid IN (SELECT DISTINCT TransactionId FROM PayedMakeOvers …): that
+  // materializes huge supply cohorts (e.g. فرزندان) and makes filters crawl.
+  // Lab (defs): Key1 numeric or MakeOverDefinitions.SupplyLocationId.
+  // Draft/all on 155/157: also Description / Key1 for pre-calc rows.
+  const payedSupplyExists = `
+      EXISTS (
+        SELECT 1
+        FROM dbo.PayedMakeOvers px WITH (NOLOCK)
+        WHERE px.TransactionId = t.Id
+          AND px.MakeOverSupplyLocationId IN (${typeListSql || "NULL"})
+      )`;
   const typeClause = typeListSql
     ? useDefs
       ? ` AND (
@@ -256,17 +269,9 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
       )
     )`
       : approvedOnly
-        ? ` AND t.Id IN (
-      SELECT DISTINCT px.TransactionId
-      FROM dbo.PayedMakeOvers px WITH (NOLOCK)
-      WHERE px.MakeOverSupplyLocationId IN (${typeListSql})
-    )`
+        ? ` AND ${payedSupplyExists}`
         : ` AND (
-      t.Id IN (
-        SELECT DISTINCT px.TransactionId
-        FROM dbo.PayedMakeOvers px WITH (NOLOCK)
-        WHERE px.MakeOverSupplyLocationId IN (${typeListSql})
-      )
+      ${payedSupplyExists}
       OR EXISTS (
         SELECT 1
         FROM dbo.MakeOverSupplyLocation s WITH (NOLOCK)
@@ -450,10 +455,21 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
     return rs.recordset as ListRow[];
   };
 
-  let rows = await runList(page);
+  const runCountExact = async () => {
+    const countReq = pool.request();
+    bindListParams(countReq, types, baseBind);
+    return Number(
+      (
+        await withQueryTimeout(
+          countReq.query(countSql),
+          COUNT_TIMEOUT_MS,
+          "شمارش تراکنش‌ها",
+        )
+      ).recordset[0]?.total || 0,
+    );
+  };
 
-  let total = 0;
-  if (!hasFilters) {
+  const runCountApprox = async () => {
     try {
       const approx = await pool.request().query(`
         SELECT CAST(SUM(rows) AS bigint) AS total
@@ -461,36 +477,34 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
         WHERE object_id = OBJECT_ID(N'dbo.MakeOverTransactions')
           AND index_id IN (0, 1)
       `);
-      total = Number(approx.recordset[0]?.total || 0);
+      return Number(approx.recordset[0]?.total || 0);
     } catch {
-      total = 0;
+      return 0;
     }
-    if (!total) {
-      total =
-        rows.length < pageSize
-          ? (page - 1) * pageSize + rows.length
-          : page * pageSize + 1;
-    }
+  };
+
+  const estimateFromPage = (pageRows: ListRow[], p: number) =>
+    pageRows.length < pageSize
+      ? (p - 1) * pageSize + pageRows.length
+      : p * pageSize + 1;
+
+  // List + count in parallel (mostamari-style latency); count fails soft.
+  let rows: ListRow[];
+  let total: number;
+  if (!hasFilters) {
+    const [pageRows, approxTotal] = await Promise.all([
+      runList(page),
+      runCountApprox(),
+    ]);
+    rows = pageRows;
+    total = approxTotal || estimateFromPage(pageRows, page);
   } else {
-    try {
-      const countReq = pool.request();
-      bindListParams(countReq, types, baseBind);
-      total = Number(
-        (
-          await withQueryTimeout(
-            countReq.query(countSql),
-            COUNT_TIMEOUT_MS,
-            "شمارش تراکنش‌ها",
-          )
-        ).recordset[0]?.total || 0,
-      );
-    } catch {
-      // Fail soft: still show the page of rows instead of hanging forever.
-      total =
-        rows.length < pageSize
-          ? (page - 1) * pageSize + rows.length
-          : page * pageSize + 1;
-    }
+    const [pageRows, counted] = await Promise.all([
+      runList(page),
+      runCountExact().catch(() => -1),
+    ]);
+    rows = pageRows;
+    total = counted >= 0 ? counted : estimateFromPage(pageRows, page);
   }
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize) || 1);
@@ -597,7 +611,8 @@ export async function loadYaraneWizardTxn(id: number) {
       SELECT
         COUNT_BIG(*) AS payedRows,
         COUNT(DISTINCT MakeOverSupplyLocationId) AS supplyCount,
-        SUM(ISNULL(LocalSubsidy,0) + ISNULL(UniverseSubsidy,0)) AS subsidySum,
+        -- Match ListExporMarakez / دیسکت Money (UniverseSubsidy only)
+        SUM(CONVERT(bigint, ISNULL(UniverseSubsidy,0))) AS subsidySum,
         MIN(MakeOverSupplyLocationId) AS anySupply
       FROM dbo.PayedMakeOvers WITH (NOLOCK)
       WHERE TransactionId = @id
@@ -609,7 +624,28 @@ export async function loadYaraneWizardTxn(id: number) {
     if (a.anySupply != null) supplyFromCalc = Number(a.anySupply);
   }
 
-  const key1Num = Number(String(h.Key1 || "").trim());
+  // Draft calc may hold supply before promote — do not count as payedRows.
+  if (supplyFromCalc == null) {
+    try {
+      const dReq = pool.request();
+      dReq.input("id", sql.Int, id);
+      const dAgg = await dReq.query(`
+        SELECT TOP 1 MakeOverSupplyLocationId AS anySupply
+        FROM dbo.PayedMakeOvers_Draft WITH (NOLOCK)
+        WHERE TransactionId = @id
+          AND MakeOverSupplyLocationId IS NOT NULL
+      `);
+      if (dAgg.recordset[0]?.anySupply != null) {
+        supplyFromCalc = Number(dAgg.recordset[0].anySupply);
+      }
+    } catch {
+      /* draft table may be absent on some hosts */
+    }
+  }
+
+  // Key1 is often a GUID in Armaghan — only treat pure numeric supply codes.
+  const key1Raw = String(h.Key1 || "").trim();
+  const key1Num = /^\d{1,6}$/.test(key1Raw) ? Number(key1Raw) : NaN;
   const supplyFromKey1 =
     Number.isFinite(key1Num) && key1Num > 0 ? key1Num : null;
   const supplyFromDef =
@@ -619,16 +655,52 @@ export async function loadYaraneWizardTxn(id: number) {
 
   let supplyFromDesc: number | null = null;
   const desc = h.Description != null ? String(h.Description).trim() : "";
-  if (!supplyFromCalc && !supplyFromKey1 && !supplyFromDef && desc) {
-    const dReq = pool.request();
-    dReq.input("desc", sql.NVarChar, desc);
-    const dHit = await dReq.query(`
-      SELECT TOP 1 MakeOverSupplyLocationId AS Id
-      FROM dbo.MakeOverSupplyLocation WITH (NOLOCK)
-      WHERE LTRIM(RTRIM(MakeOverSupplyLocationTitle)) = @desc
-    `);
-    if (dHit.recordset[0]?.Id != null) {
-      supplyFromDesc = Number(dHit.recordset[0].Id);
+  const title = h.Title != null ? String(h.Title).trim() : "";
+  if (!supplyFromCalc && !supplyFromKey1 && !supplyFromDef) {
+    // Prefer explicit "#2 · …" written by the wizard — never invent junk ids
+    // like HQ #102 («یارانه») via reverse LIKE on short titles.
+    for (const needle of [desc, title]) {
+      if (!needle) continue;
+      const hash = needle.match(/#\s*(\d{1,6})\b/);
+      if (hash) {
+        const n = Number(hash[1]);
+        if (Number.isFinite(n) && n > 0) {
+          supplyFromDesc = n;
+          break;
+        }
+      }
+    }
+    if (supplyFromDesc == null) {
+      for (const needle of [desc, title].filter(Boolean)) {
+        const exactReq = pool.request();
+        exactReq.input("needle", sql.NVarChar, needle);
+        const exact = await exactReq.query(`
+          SELECT TOP 1 MakeOverSupplyLocationId AS Id
+          FROM dbo.MakeOverSupplyLocation WITH (NOLOCK)
+          WHERE LTRIM(RTRIM(MakeOverSupplyLocationTitle)) = LTRIM(RTRIM(@needle))
+            AND LEN(LTRIM(RTRIM(MakeOverSupplyLocationTitle))) >= 8
+        `);
+        if (exact.recordset[0]?.Id != null) {
+          supplyFromDesc = Number(exact.recordset[0].Id);
+          break;
+        }
+        if (needle.length < 16) continue;
+        const fuzzyReq = pool.request();
+        fuzzyReq.input("needle", sql.NVarChar, needle);
+        // Only "supply title contained in needle" with long titles — never
+        // needle contained in a short HQ title (that mapped «یارانه» → 102).
+        const fuzzy = await fuzzyReq.query(`
+          SELECT TOP 1 MakeOverSupplyLocationId AS Id
+          FROM dbo.MakeOverSupplyLocation WITH (NOLOCK)
+          WHERE LEN(LTRIM(RTRIM(MakeOverSupplyLocationTitle))) >= 12
+            AND LTRIM(RTRIM(@needle)) LIKE N'%' + LTRIM(RTRIM(MakeOverSupplyLocationTitle)) + N'%'
+          ORDER BY LEN(MakeOverSupplyLocationTitle) DESC
+        `);
+        if (fuzzy.recordset[0]?.Id != null) {
+          supplyFromDesc = Number(fuzzy.recordset[0].Id);
+          break;
+        }
+      }
     }
   }
 
@@ -708,7 +780,8 @@ export async function getArmaghanTransactionDetail(
     SELECT
       COUNT(*) AS payedRows,
       COUNT(DISTINCT MakeOverSupplyLocationId) AS supplyCount,
-      SUM(ISNULL(LocalSubsidy,0) + ISNULL(UniverseSubsidy,0)) AS subsidySum,
+      -- Match ListExporMarakez / دیسکت Money (UniverseSubsidy only)
+      SUM(CONVERT(bigint, ISNULL(UniverseSubsidy,0))) AS subsidySum,
       MIN(FromDate) AS minFromDate,
       MAX(FromDate) AS maxFromDate
     FROM dbo.PayedMakeOvers

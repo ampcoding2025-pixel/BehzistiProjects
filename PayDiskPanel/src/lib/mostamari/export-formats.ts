@@ -1,9 +1,12 @@
 /** Client-safe export format catalog (no DB imports). */
 
-export type MostamariExportFormat = "csv" | "tsv" | "csv-excel";
+export type MostamariExportFormat = "csv" | "tsv" | "csv-excel" | "moheb-csv";
 
 /** Which pay rows to include in the diskette file. */
 export type MostamariExportIbnScope = "all" | "with-ibn" | "without-ibn";
+
+/** Filter by Person.IsIranian for diskette / Moheb. */
+export type MostamariExportNationScope = "all" | "iranian" | "non-iranian";
 
 export const MOSTAMARI_EXPORT_IBN_SCOPES: Array<{
   id: MostamariExportIbnScope;
@@ -30,6 +33,43 @@ export const MOSTAMARI_EXPORT_IBN_SCOPES: Array<{
     fileSuffix: "all",
   },
 ];
+
+export const MOSTAMARI_EXPORT_NATION_SCOPES: Array<{
+  id: MostamariExportNationScope;
+  labelFa: string;
+  hintFa: string;
+  fileSuffix: string;
+}> = [
+  {
+    id: "iranian",
+    labelFa: "ایرانی",
+    hintFa: "فقط افراد با ملیت ایرانی",
+    fileSuffix: "iranian",
+  },
+  {
+    id: "all",
+    labelFa: "همه (ایرانی و غیر ایرانی)",
+    hintFa: "بدون فیلتر ملیت",
+    fileSuffix: "all-nation",
+  },
+  {
+    id: "non-iranian",
+    labelFa: "غیر ایرانی",
+    hintFa: "فقط اتباع غیر ایرانی",
+    fileSuffix: "non-iranian",
+  },
+];
+
+/** Moheb CSV headers — order matches the Moheb template (LTR as in the sheet). */
+export const MOSTAMARI_MOHEB_COLS = [
+  "شناسه واریز",
+  "مبلغ درخواستی (ریال)",
+  "شناسه ملی واحد مجری",
+  "آیا دریافت کننده کسب و کار حقیقی است؟ (0=خیر / 1=بله)",
+  "تاریخ تولد ذینفع",
+  "شناسه/کد ملی گیرنده/ذینفع",
+  "شماره شبا مقصد",
+] as const;
 
 export const MOSTAMARI_EXPORT_FORMATS: Array<{
   id: MostamariExportFormat;
@@ -58,6 +98,14 @@ export const MOSTAMARI_EXPORT_FORMATS: Array<{
     ext: "tsv",
     mime: "text/tab-separated-values; charset=utf-8",
     hintFa: "سبک‌ترین و سریع‌ترین خروجی — کمترین زمان انتظار برای لیست‌های بزرگ",
+  },
+  {
+    id: "moheb-csv",
+    labelFa: "فرمت محب",
+    ext: "csv",
+    mime: "text/csv; charset=utf-8",
+    hintFa:
+      "قالب محب: شبا مقصد، کد ملی گیرنده/صاحب حساب، تاریخ تولد، حقیقی بودن، واحد مجری، مبلغ، شناسه واریز",
   },
 ];
 

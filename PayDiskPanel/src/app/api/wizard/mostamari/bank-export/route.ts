@@ -1,4 +1,5 @@
-import { getSessionUser, unauthorized } from "@/lib/auth/http";
+import { getEffectiveAccess } from "@/lib/auth/access";
+import { forbidden, getSessionUser, unauthorized } from "@/lib/auth/http";
 import {
   iterateMostamariBankDiskette,
   mostamariBankFilename,
@@ -14,6 +15,10 @@ export const maxDuration = 300;
 export async function GET(req: Request) {
   const user = await getSessionUser();
   if (!user) return unauthorized();
+  const access = await getEffectiveAccess(user.username, user.role);
+  if (!access.canDownloadDiskette) {
+    return forbidden("دانلود دیسکت برای این کاربر مجاز نیست");
+  }
 
   const url = new URL(req.url);
   const trId = Number(url.searchParams.get("trId") || 0);
@@ -49,8 +54,8 @@ export async function GET(req: Request) {
   return new Response(stream, {
     status: 200,
     headers: {
-      "Content-Type": "text/plain; charset=us-ascii",
-      "Content-Disposition": `attachment; filename="${filename}"`,
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
       "X-PayDisk-Bank-Format": "armaghan-dbo-Export",
@@ -65,6 +70,10 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const user = await getSessionUser();
   if (!user) return unauthorized();
+  const access = await getEffectiveAccess(user.username, user.role);
+  if (!access.canDownloadDiskette) {
+    return forbidden("دانلود دیسکت برای این کاربر مجاز نیست");
+  }
 
   if (!targetAllowsWrites()) {
     return Response.json(

@@ -2018,15 +2018,64 @@ export function MostamariWizard() {
                 {busy && !moneyHist.length ? (
                   <LoadingBlock label="بارگذاری توزیع مبلغ…" />
                 ) : moneyHist.length ? (
-                  <FaDataTable
-                    columns={["cnt", "Money"]}
-                    columnTitles={{ cnt: "تعداد", Money: "مبلغ" }}
-                    rows={moneyHist.map((r) => ({
-                      cnt: Number(r.cnt).toLocaleString("fa-IR"),
-                      Money: Number(r.Money).toLocaleString("fa-IR"),
-                    }))}
-                    empty="—"
-                  />
+                  (() => {
+                    const histCntTotal = moneyHist.reduce(
+                      (s, r) => s + Number(r.cnt || 0),
+                      0,
+                    );
+                    const histMoneyTotal = moneyHist.reduce(
+                      (s, r) =>
+                        s + Number(r.cnt || 0) * Number(r.Money || 0),
+                      0,
+                    );
+                    return (
+                      <div className="requests-table w-full border border-[var(--line)] rounded-xl overflow-x-auto">
+                        <table className="data">
+                          <thead>
+                            <tr>
+                              <th>ردیف</th>
+                              <th>تعداد</th>
+                              <th>مبلغ</th>
+                              <th>جمع</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {moneyHist.map((r, i) => {
+                              const cnt = Number(r.cnt || 0);
+                              const money = Number(r.Money || 0);
+                              const rowTotal = cnt * money;
+                              return (
+                                <tr key={`${money}-${cnt}-${i}`}>
+                                  <td>{(i + 1).toLocaleString("fa-IR")}</td>
+                                  <td dir="ltr">
+                                    {cnt.toLocaleString("fa-IR")}
+                                  </td>
+                                  <td dir="ltr">
+                                    {money.toLocaleString("fa-IR")}
+                                  </td>
+                                  <td dir="ltr">
+                                    {rowTotal.toLocaleString("fa-IR")}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                          <tfoot>
+                            <tr className="font-semibold border-t border-[var(--line)]">
+                              <td>جمع کل</td>
+                              <td dir="ltr">
+                                {histCntTotal.toLocaleString("fa-IR")}
+                              </td>
+                              <td />
+                              <td dir="ltr">
+                                {histMoneyTotal.toLocaleString("fa-IR")}
+                              </td>
+                            </tr>
+                          </tfoot>
+                        </table>
+                      </div>
+                    );
+                  })()
                 ) : (
                   <p className="text-xs text-[var(--ink-soft)]">
                     گزارشی یافت نشد — «پیش‌نمایش» را بزنید یا محاسبه را دوباره اجرا

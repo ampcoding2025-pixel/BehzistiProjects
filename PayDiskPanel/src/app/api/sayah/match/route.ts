@@ -181,6 +181,13 @@ export async function POST(req: Request) {
         ? ` · ${batch.transports.join("+")}`
         : "";
 
+    const sampleMismatchMsg =
+      (Array.isArray(batch.mismatches) &&
+        batch.mismatches[0] &&
+        typeof batch.mismatches[0] === "object" &&
+        (batch.mismatches[0] as { result?: { message?: string | null } }).result
+          ?.message) ||
+      null;
     const sampleErr =
       (Array.isArray(batch.errors) &&
         batch.errors[0] &&
@@ -203,6 +210,10 @@ export async function POST(req: Request) {
         ? "کد ملی مددجو"
         : "کد ملی صاحب حساب";
 
+    const mismatchDetail = sampleMismatchMsg
+      ? ` — پاسخ سیاح: ${sampleMismatchMsg}`
+      : "";
+
     return NextResponse.json({
       ok: true,
       scope,
@@ -214,7 +225,7 @@ export async function POST(req: Request) {
       message: gateOk
         ? `تطبیق موفق (${nidLabel}↔شبا): ${batch.matchCount.toLocaleString("fa-IR")} از ${batch.checked.toLocaleString("fa-IR")}${via}`
         : batch.mismatchCount > 0
-          ? `${batch.mismatchCount.toLocaleString("fa-IR")} عدم تطبیق شبا↔${nidLabel} — قبل از محاسبه رفع کنید`
+          ? `${batch.mismatchCount.toLocaleString("fa-IR")} عدم تطبیق شبا↔${nidLabel} — قبل از محاسبه رفع کنید${mismatchDetail}`
           : `${batch.errorCount.toLocaleString("fa-IR")} خطا از سرویس سیاح${transportHint}`,
       dbLabel: getActiveDbLabel(),
     });

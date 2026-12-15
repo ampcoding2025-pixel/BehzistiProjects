@@ -358,6 +358,92 @@ function parseBoolish(v: unknown): boolean | null {
   return null;
 }
 
+/** NIX gateway often returns status.message="OK" for HTTP success — not a match verdict. */
+function isGenericGatewayOk(msg: string | null | undefined): boolean {
+  const s = String(msg || "").trim();
+  return !s || /^(ok|success|successful|موفق)$/i.test(s);
+}
+
+function formatSayahErrors(
+  errors: Array<{ ErrorCd?: string; ErrorDsc?: string }>,
+): string {
+  return errors
+    .map((e) => {
+      const cd = String(e.ErrorCd || "").trim();
+      const dsc = String(e.ErrorDsc || "").trim();
+      if (cd && dsc) return `${cd}: ${dsc}`;
+      return dsc || cd;
+    })
+    .filter(Boolean)
+    .join("؛ ");
+}
+
+/**
+ * Human-readable Sayah verdict. Never show bare gateway "OK" as a match result —
+ * that only means the NIX call succeeded, not that Sheba↔NID matched.
+ */
+export function describeSayahMatchResult(opts: {
+  matched: boolean | null;
+  hasError: boolean;
+  gatewayMsg?: string | null;
+  errors?: Array<{ ErrorCd?: string; ErrorDsc?: string }>;
+  transport?: SayahTransport | null;
+  returnValueRaw?: unknown;
+}): string {
+  const errText = formatSayahErrors(opts.errors || []);
+  const via = opts.transport ? ` · ${opts.transport.toUpperCase()}` : "";
+  const gw =
+    opts.gatewayMsg && !isGenericGatewayOk(opts.gatewayMsg)
+      ? String(opts.gatewayMsg).trim()
+      : "";
+
+  if (opts.hasError) {
+    if (errText) return `خطای سیاح: ${errText}${via}`;
+    if (gw) return `خطای سیاح: ${gw}${via}`;
+    return `خطای سیاح${via}`;
+  }
+  if (opts.matched === true) {
+    return errText
+      ? `تطبیق دارد — ${errText}${via}`
+      : `تطبیق دارد${via}`;
+  }
+  if (opts.matched === false) {
+    const rv =
+      opts.returnValueRaw != null
+        ? `ReturnValue=${String(opts.returnValueRaw)}`
+        : "ReturnValue=false";
+    if (errText) return `عدم تطبیق سیاح: ${errText}${via}`;
+    if (gw) return `عدم تطبیق سیاح: ${gw} (${rv})${via}`;
+    return `عدم تطبیق سیاح (${rv})${via}`;
+  }
+  if (errText) return `پاسخ نامشخص سیاح: ${errText}${via}`;
+  if (gw) return `پاسخ نامشخص سیاح: ${gw}${via}`;
+  return `پاسخ نامشخص سیاح${via}`;
+}
+
+/** Prefer nested boolResponse-like objects from varied NIX REST shapes. */
+function extractRestBoolPayload(
+  json: unknown,
+): Record<string, unknown> | null {
+  const paths: string[][] = [
+    ["result", "data", "CustomerHasShebaIdResponse", "CustomerHasShebaIdResult"],
+    ["result", "data", "CustomerHasShebaIdResult"],
+    ["result", "CustomerHasShebaIdResponse", "CustomerHasShebaIdResult"],
+    ["result", "CustomerHasShebaIdResult"],
+    ["result", "data"],
+    ["result"],
+    ["data"],
+  ];
+  for (const path of paths) {
+    const cur = dig(json, path);
+    if (cur && typeof cur === "object") {
+      const o = cur as Record<string, unknown>;
+      if ("ReturnValue" in o || "HasError" in o || "Errors" in o) return o;
+    }
+  }
+  return null;
+}
+
 /** NIX GSB REST — CustomerHasShebaId */
 export async function customerHasShebaIdRest(
   req: SayahMatchRequest,
@@ -420,17 +506,13 @@ export async function customerHasShebaIdRest(
 
     const gatewayStatus = dig(json, ["status", "statusCode"]);
     const gatewayMsg = dig(json, ["status", "message"]);
-    const result = dig(json, [
-      "result",
-      "data",
-      "CustomerHasShebaIdResponse",
-      "CustomerHasShebaIdResult",
-    ]) as Record<string, unknown> | undefined;
+    const result = extractRestBoolPayload(json);
 
     const hasError =
       parseBoolish(result?.HasError) === true ||
-      String(result?.HasError).toLowerCase() === "true";
-    const matched = parseBoolish(result?.ReturnValue);
+      String(result?.HasError ?? "").toLowerCase() === "true";
+    const returnValueRaw = result?.ReturnValue;
+    const matched = parseBoolish(returnValueRaw);
 
     const errors: Array<{ ErrorCd?: string; ErrorDsc?: string }> = [];
     const errorsRaw = result?.Errors;
@@ -451,7 +533,13 @@ export async function customerHasShebaIdRest(
         matched: null,
         hasError: true,
         statusCode: Number(gatewayStatus) || res.status,
-        message: String(gatewayMsg || `HTTP ${res.status}`),
+        message: describeSayahMatchResult({
+          matched: null,
+          hasError: true,
+          gatewayMsg: String(gatewayMsg || `HTTP ${res.status}`),
+          errors,
+          transport: "rest",
+        }),
         errors,
         transport: "rest",
         raw: json,
@@ -463,9 +551,14 @@ export async function customerHasShebaIdRest(
       matched,
       hasError,
       statusCode: Number(gatewayStatus) || res.status,
-      message: String(
-        gatewayMsg || (matched ? "تطبیق دارد (REST)" : "تطبیق ندارد (REST)"),
-      ),
+      message: describeSayahMatchResult({
+        matched,
+        hasError,
+        gatewayMsg: gatewayMsg != null ? String(gatewayMsg) : null,
+        errors,
+        transport: "rest",
+        returnValueRaw,
+      }),
       errors,
       transport: "rest",
       raw: json,
@@ -628,7 +721,13 @@ export async function customerHasShebaIdSoap(
           matched: null,
           hasError: true,
           statusCode: res.status,
-          message: `پاسخ SOAP نامعتبر (HTTP ${res.status})`,
+          message: describeSayahMatchResult({
+            matched: null,
+            hasError: true,
+            gatewayMsg: `پاسخ SOAP نامعتبر (HTTP ${res.status})`,
+            errors,
+            transport: "soap",
+          }),
           errors,
           transport: "soap",
           raw: res.text.slice(0, 800),
@@ -641,11 +740,13 @@ export async function customerHasShebaIdSoap(
         matched,
         hasError,
         statusCode: res.status,
-        message: matched
-          ? "تطبیق دارد (SOAP)"
-          : hasError
-            ? errors[0]?.ErrorDsc || "خطای سیاح SOAP"
-            : "تطبیق ندارد (SOAP)",
+        message: describeSayahMatchResult({
+          matched,
+          hasError,
+          errors,
+          transport: "soap",
+          returnValueRaw: returnRaw,
+        }),
         errors,
         transport: "soap",
         raw: res.text.slice(0, 1200),

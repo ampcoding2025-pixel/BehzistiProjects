@@ -2,6 +2,10 @@ import { NextResponse } from "next/server";
 import { getSessionUser, unauthorized } from "@/lib/auth/http";
 import { ensureActiveTarget, getActiveDbLabel, getDbTarget } from "@/lib/db/pool";
 import {
+  labMostamariShebaDeviations,
+  resolveTxnReportFamily,
+} from "@/lib/sayah/mostamari-deviations";
+import {
   hasYaraneShebaReportTextFilter,
   labYaraneShebaDeviations,
   labYaraneShebaDeviationsCrossTxn,
@@ -9,6 +13,7 @@ import {
 } from "@/lib/sayah/yarane-deviations";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 300;
 
 function pickFilter(sp: URLSearchParams, key: keyof YaraneShebaDeviationFilters) {
   const v = sp.get(key)?.trim();
@@ -30,7 +35,8 @@ export async function GET(req: Request) {
   const pageSize = Math.min(100, Math.max(1, Number(sp.get("pageSize") || 15) || 15));
   const refreshSayah =
     sp.get("refreshSayah") === "1" || sp.get("refreshSayah") === "true";
-  const sayahLimit = sp.get("sayahLimit") ? Number(sp.get("sayahLimit")) : 40;
+  const sayahLimit = sp.get("sayahLimit") ? Number(sp.get("sayahLimit")) : 80;
+  const nidMode = sp.get("nidMode") || undefined;
 
   const onlySayahMismatch =
     sp.get("onlySayahMismatch") === "1" ||
@@ -63,25 +69,53 @@ export async function GET(req: Request) {
   }
 
   try {
-    const result = hasTrId
-      ? await labYaraneShebaDeviations(trId, {
+    let result;
+    let family: "mostamari" | "yarane" | null = null;
+
+    if (hasTrId) {
+      family = await resolveTxnReportFamily(trId);
+      if (family === "mostamari") {
+        result = await labMostamariShebaDeviations(trId, {
           page,
           pageSize,
           sayahLimit,
           refreshSayah,
           filters,
           onlySayahMismatch,
-        })
-      : await labYaraneShebaDeviationsCrossTxn({
+          nidMode,
+        });
+      } else if (family === "yarane") {
+        result = await labYaraneShebaDeviations(trId, {
           page,
           pageSize,
           sayahLimit,
+          refreshSayah,
           filters,
           onlySayahMismatch,
         });
+      } else {
+        return NextResponse.json(
+          {
+            ok: false,
+            message: `تراکنش #${trId} در دیتابیس فعال یافت نشد (نه مستمری، نه یارانه)`,
+          },
+          { status: 404 },
+        );
+      }
+    } else {
+      result = await labYaraneShebaDeviationsCrossTxn({
+        page,
+        pageSize,
+        sayahLimit,
+        filters,
+        onlySayahMismatch,
+      });
+      family = "yarane";
+    }
 
     return NextResponse.json({
       ok: true,
+      family,
       db: getDbTarget(),
       dbLabel: getActiveDbLabel(),
       result,

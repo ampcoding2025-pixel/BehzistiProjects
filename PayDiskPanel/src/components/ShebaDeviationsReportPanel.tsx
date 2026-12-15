@@ -1,5 +1,6 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FaDataTable } from "@/components/FaDataTable";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
@@ -12,6 +13,27 @@ import {
   type ShebaReportFilters,
 } from "@/components/ShebaReportFilterBar";
 import { useIsAdmin } from "@/lib/auth/use-is-admin";
+
+function filtersFromSearchParams(sp: URLSearchParams): ShebaReportFilters {
+  const trId = (sp.get("trId") || "").replace(/[^\d]/g, "");
+  const onlySayah =
+    sp.get("onlySayahMismatch") === "1" ||
+    sp.get("onlySayahMismatch") === "true" ||
+    sp.get("sayah") === "1";
+  return {
+    ...EMPTY_SHEBA_REPORT_FILTERS,
+    trId,
+    NID: sp.get("NID") || "",
+    ibn: sp.get("ibn") || "",
+    FirstName: sp.get("FirstName") || "",
+    LastName: sp.get("LastName") || "",
+    Center: sp.get("Center") || "",
+    Province: sp.get("Province") || "",
+    Account: sp.get("Account") || "",
+    NationalId: sp.get("NationalId") || "",
+    onlySayahMismatch: onlySayah || (!!trId && sp.get("all") !== "1"),
+  };
+}
 
 const BASE_COLUMNS = [
   "FirstName",
@@ -40,6 +62,8 @@ const COLUMN_TITLES: Record<string, string> = {
 
 export function ShebaDeviationsReportPanel() {
   const isAdmin = useIsAdmin();
+  const searchParams = useSearchParams();
+  const bootstrapped = useRef(false);
   const [filters, setFilters] = useState<ShebaReportFilters>(
     EMPTY_SHEBA_REPORT_FILTERS,
   );
@@ -47,6 +71,7 @@ export function ShebaDeviationsReportPanel() {
     EMPTY_SHEBA_REPORT_FILTERS,
   );
   const [searched, setSearched] = useState(false);
+  const [family, setFamily] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +97,18 @@ export function ShebaDeviationsReportPanel() {
       window.removeEventListener("storage", onStorage);
     };
   }, []);
+
+  /** Deep-link: /reports?trId=10852&onlySayahMismatch=1 */
+  useEffect(() => {
+    if (bootstrapped.current) return;
+    bootstrapped.current = true;
+    const fromUrl = filtersFromSearchParams(searchParams);
+    if (!hasShebaReportScope(fromUrl)) return;
+    setFilters(fromUrl);
+    setApplied(fromUrl);
+    setSearched(true);
+    if (fromUrl.onlySayahMismatch) refreshSayahRef.current = true;
+  }, [searchParams]);
 
   useEffect(() => {
     if (!searched) {
@@ -133,6 +170,13 @@ export function ShebaDeviationsReportPanel() {
         setTotalPages(Number(data.result?.totalPages || 1));
         setMessage(data.result?.message || null);
         setDb(data.dbLabel || data.db || "");
+        setFamily(
+          data.family === "mostamari" || data.result?.family === "mostamari"
+            ? "mostamari"
+            : data.family === "yarane" || data.result?.family === "yarane"
+              ? "yarane"
+              : null,
+        );
         const returnedPage = Number(data.result?.page || page);
         if (
           Number.isFinite(returnedPage) &&
@@ -193,8 +237,17 @@ export function ShebaDeviationsReportPanel() {
         {isAdmin && db ? (
           <div className="text-[11px] text-[var(--ink-soft)] leading-5">
             {db}
+            {family === "mostamari"
+              ? " · مستمری"
+              : family === "yarane"
+                ? " · یارانه"
+                : ""}
           </div>
         ) : null}
+        <p className="text-[11px] text-[var(--ink-soft)] leading-5">
+          برای مستمری، شناسه تراکنش را بزنید و وضعیت را «مغایرت شبا» بگذارید تا
+          عدم‌تطبیق سیاح همان تراکنش پیدا شود.
+        </p>
         <ShebaReportFilterBar
           value={filters}
           onChange={setFilters}

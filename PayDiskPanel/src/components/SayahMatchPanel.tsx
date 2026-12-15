@@ -26,8 +26,33 @@ type SayahStats = {
 type SayahMismatch = {
   nationalId: string;
   shebaId: string;
-  result: { message: string | null; matched?: boolean | null };
+  result: {
+    message: string | null;
+    matched?: boolean | null;
+    hasError?: boolean;
+    transport?: string | null;
+    errors?: Array<{ ErrorCd?: string; ErrorDsc?: string }>;
+    raw?: unknown;
+  };
 };
+
+function formatSayahRowDetail(r: SayahMismatch): string {
+  const parts: string[] = [];
+  const msg = String(r.result.message || "").trim();
+  if (msg) parts.push(msg);
+  const errs = Array.isArray(r.result.errors) ? r.result.errors : [];
+  for (const e of errs) {
+    const cd = String(e.ErrorCd || "").trim();
+    const dsc = String(e.ErrorDsc || "").trim();
+    const line = cd && dsc ? `${cd}: ${dsc}` : dsc || cd;
+    if (line && !parts.some((p) => p.includes(line))) parts.push(line);
+  }
+  if (r.result.matched === false && !parts.some((p) => /عدم تطبیق|ReturnValue/i.test(p))) {
+    parts.push("ReturnValue=false");
+  }
+  if (r.result.transport) parts.push(`مسیر=${r.result.transport}`);
+  return parts.filter(Boolean).join(" · ") || "عدم تطبیق (بدون شرح سیاح)";
+}
 
 const SAYAH_NID_MODES: Array<{
   id: SayahNidMode;
@@ -328,20 +353,33 @@ export function SayahMatchPanel(props: Props) {
       ) : null}
 
       {mismatches.length > 0 ? (
-        <FaDataTable
-          columns={["nationalId", "shebaId", "message"]}
-          columnTitles={{
-            nationalId: nidColTitle,
-            shebaId: "شبا",
-            message: "نتیجه",
-          }}
-          rows={mismatches.slice(0, limit).map((r) => ({
-            nationalId: r.nationalId,
-            shebaId: r.shebaId,
-            message: r.result.message || "عدم تطبیق",
-          }))}
-          empty="—"
-        />
+        <div className="space-y-2">
+          <p className="text-xs text-[var(--ink-soft)] leading-5">
+            ستون «پاسخ سیاح» متن دقیق سرویس است (نه فقط وضعیت درگاه). «OK» درگاه
+            به‌معنای تطبیق شبا نیست.
+          </p>
+          <FaDataTable
+            columns={["nationalId", "shebaId", "matched", "sayahDetail"]}
+            columnTitles={{
+              nationalId: nidColTitle,
+              shebaId: "شبا",
+              matched: "تطبیق؟",
+              sayahDetail: "پاسخ سیاح",
+            }}
+            rows={mismatches.slice(0, limit).map((r) => ({
+              nationalId: r.nationalId,
+              shebaId: r.shebaId,
+              matched:
+                r.result.matched === true
+                  ? "بله"
+                  : r.result.matched === false
+                    ? "خیر"
+                    : "نامشخص",
+              sayahDetail: formatSayahRowDetail(r),
+            }))}
+            empty="—"
+          />
+        </div>
       ) : null}
 
       {!props.hideNav ? (

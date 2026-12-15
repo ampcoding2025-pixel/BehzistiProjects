@@ -5,6 +5,7 @@ import {
   mostamariBankFilename,
 } from "@/lib/lab/mostamari-bank-export";
 import { labExportMostamariBank } from "@/lib/lab/mostamari-writes";
+import { mostamariApproveProgress } from "@/lib/lab/mostamari-writes";
 import { targetAllowsWrites } from "@/lib/db/pool";
 import { parseMostamariExportIbnScope } from "@/lib/lab/mostamari-export";
 
@@ -16,9 +17,6 @@ export async function GET(req: Request) {
   const user = await getSessionUser();
   if (!user) return unauthorized();
   const access = await getEffectiveAccess(user.username, user.role);
-  if (!access.canDownloadDiskette) {
-    return forbidden("دانلود دیسکت برای این کاربر مجاز نیست");
-  }
 
   const url = new URL(req.url);
   const trId = Number(url.searchParams.get("trId") || 0);
@@ -30,12 +28,34 @@ export async function GET(req: Request) {
     });
   }
 
+  let approved = false;
+  try {
+    const progress = await mostamariApproveProgress(trId);
+    approved = !!(progress.approved && progress.hasLive);
+  } catch {
+    approved = false;
+  }
+  if (approved) {
+    if (!access.canDownloadDiskette) {
+      return forbidden("دانلود دیسکت برای این کاربر مجاز نیست");
+    }
+  } else if (!access.canDownloadDraft) {
+    return forbidden(
+      "دانلود پیش‌نویس برای این کاربر مجاز نیست — پس از تایید یا با دسترسی «دانلود پیش‌نویس»",
+    );
+  }
+
+  const tableOpts = { preferDraft: !approved };
   const filename = mostamariBankFilename(trId, ibnScope);
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
-        for await (const chunk of iterateMostamariBankDiskette(trId, ibnScope)) {
+        for await (const chunk of iterateMostamariBankDiskette(
+          trId,
+          ibnScope,
+          tableOpts,
+        )) {
           controller.enqueue(encoder.encode(chunk));
         }
         controller.close();
@@ -59,6 +79,7 @@ export async function GET(req: Request) {
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
       "X-PayDisk-Bank-Format": "armaghan-dbo-Export",
+      "X-PayDisk-Pay-Source": tableOpts.preferDraft ? "draft" : "live",
     },
   });
 }

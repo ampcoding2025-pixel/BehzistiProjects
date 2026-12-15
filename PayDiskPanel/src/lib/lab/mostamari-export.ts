@@ -1,15 +1,17 @@
-import { getReadPool, getWritePool, sql, targetAllowsWrites } from "@/lib/db/pool";
-import { resolveMostamariPayTable } from "@/lib/lab/calc-draft";
+import { getReadPool, sql } from "@/lib/db/pool";
+import {
+  resolveMostamariPayTable,
+  type ResolvePayTableOpts,
+} from "@/lib/lab/calc-draft";
 import { getActiveMostamariHoldKeySet } from "@/lib/lab/mostamari-pay-hold";
 import {
-  ensureMostamariNotPaidColumns,
   mostamariNotPaidColumnsPresent,
   sqlIsPayable,
 } from "@/lib/lab/pay-not-paid";
 
 /** `AND ISNULL(alias.IsNotPaid,0)=0` only when the column exists on HQ. */
 async function payableAndClause(alias = "l"): Promise<string> {
-  await ensureMostamariNotPaidColumns().catch(() => undefined);
+  // Read-only probe — never ALTER here (export must not set a stale "present" cache).
   const ok = await mostamariNotPaidColumnsPresent().catch(() => false);
   return ok ? `AND ${sqlIsPayable(alias)}` : "";
 }
@@ -343,10 +345,8 @@ async function* iterateSqlStream(
   ibnSrc: IbnSource,
   win: MostamariExportWindow = { offset: 0, limit: null },
 ): AsyncGenerator<string, void, unknown> {
-  const pool =
-    targetAllowsWrites() && payTable.includes("_Draft")
-      ? await getWritePool()
-      : await getReadPool();
+  // Always read pool — write login (behqlik) can miss draft SELECTs → empty Excel.
+  const pool = await getReadPool();
 
   const req = pool.request() as unknown as StreamRequest;
   if (typeof req.on !== "function") {
@@ -454,10 +454,7 @@ async function* iterateKeysetFallback(
   ibnSrc: IbnSource,
   win: MostamariExportWindow = { offset: 0, limit: null },
 ): AsyncGenerator<string, void, unknown> {
-  const pool =
-    targetAllowsWrites() && payTable.includes("_Draft")
-      ? await getWritePool()
-      : await getReadPool();
+  const pool = await getReadPool();
 
   let afterId = 0;
   let first = true;
@@ -592,9 +589,10 @@ export async function countMostamariExportRows(
   trId: number,
   ibnScope: MostamariExportIbnScope = "all",
   nationScope: MostamariExportNationScope = "all",
+  tableOpts?: ResolvePayTableOpts,
 ): Promise<number> {
   if (!Number.isFinite(trId) || trId <= 0) return 0;
-  const payTable = await resolveMostamariPayTable(trId);
+  const payTable = await resolveMostamariPayTable(trId, tableOpts);
   const payablePred = await payableAndClause("l");
   const pool = await getReadPool();
   const req = pool.request();
@@ -683,6 +681,7 @@ export async function* iterateMostamariPayListExport(
   ibnScope: MostamariExportIbnScope = "all",
   nationScope: MostamariExportNationScope = "all",
   window?: MostamariExportWindow | null,
+  tableOpts?: ResolvePayTableOpts,
 ): AsyncGenerator<string, void, unknown> {
   if (!Number.isFinite(trId) || trId <= 0) {
     throw new Error("TransactionId نامعتبر");
@@ -692,7 +691,7 @@ export async function* iterateMostamariPayListExport(
   const nation = normalizeNationScope(nationScope);
   const win = normalizeExportWindow(window);
   const marhale = await marhaleForMostamariTrId(trId);
-  const payTable = await resolveMostamariPayTable(trId);
+  const payTable = await resolveMostamariPayTable(trId, tableOpts);
   const ibn = await resolveIbnSourceForExport();
 
   if (

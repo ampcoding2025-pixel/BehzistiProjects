@@ -3,7 +3,10 @@ import { once } from "events";
 import path from "path";
 import { getReadPool, sql } from "@/lib/db/pool";
 import {
-  ensureMostamariNotPaidColumns,
+  resolveMostamariPayTable,
+  type ResolvePayTableOpts,
+} from "@/lib/lab/calc-draft";
+import {
   mostamariNotPaidColumnsPresent,
   sqlIsPayable,
 } from "@/lib/lab/pay-not-paid";
@@ -62,12 +65,13 @@ export function mostamariBankFilename(
 
 /**
  * Stream Armaghan-format bank diskette lines for a PayedTransaction.
- * Always from live dbo.PayedContinusPayment (never draft) — run after approve/promote.
+ * After approve: live. Before approve (preferDraft): PayedContinusPayment_Draft.
  * Keyset on Id (no OFFSET) — much faster on large transactions.
  */
 export async function* iterateMostamariBankDiskette(
   trId: number,
   ibnScope: MostamariExportIbnScope = "all",
+  tableOpts?: ResolvePayTableOpts,
 ): AsyncGenerator<string, void, unknown> {
   if (!Number.isFinite(trId) || trId <= 0) {
     throw new Error("TransactionId نامعتبر");
@@ -75,10 +79,11 @@ export async function* iterateMostamariBankDiskette(
   const scope = normalizeIbnScope(ibnScope);
   const scopePred = ibnScopeSql(scope);
   const needsIbn = scope !== "all";
+  const payTable = await resolveMostamariPayTable(trId, tableOpts);
   // Prefer IsNotPaid=0 when the column exists. On replicated 155 the ALTER
   // often fails (MStran trigger) — never reference a missing column in SQL
   // (that broke diskette download while یارانه, which skips this flag, worked).
-  await ensureMostamariNotPaidColumns().catch(() => undefined);
+  // Read-only column probe — do not ALTER during export.
   const hasNotPaid = await mostamariNotPaidColumnsPresent().catch(() => false);
   const payablePred = hasNotPaid ? `AND ${sqlIsPayable("p")}` : "";
   const pool = await getReadPool();
@@ -99,7 +104,7 @@ export async function* iterateMostamariBankDiskette(
         p.PersonId,
         p.AccountNumber,
         p.Money
-      FROM dbo.PayedContinusPayment AS p WITH (NOLOCK)
+      FROM ${payTable} AS p WITH (NOLOCK)
       LEFT JOIN dbo.IBN_AccountNumber_Calculate AS i WITH (NOLOCK)
         ON i.AccountNumber = p.AccountNumber
       WHERE p.TransactionId = @id
@@ -114,7 +119,7 @@ export async function* iterateMostamariBankDiskette(
         p.PersonId,
         p.AccountNumber,
         p.Money
-      FROM dbo.PayedContinusPayment AS p WITH (NOLOCK)
+      FROM ${payTable} AS p WITH (NOLOCK)
       WHERE p.TransactionId = @id
         AND p.Id > @afterId
         ${payablePred}

@@ -1,4 +1,9 @@
-import { getSessionUser, unauthorized } from "@/lib/auth/http";
+import { getEffectiveAccess } from "@/lib/auth/access";
+import {
+  forbidden,
+  getSessionUser,
+  unauthorized,
+} from "@/lib/auth/http";
 import {
   countMostamariExportRows,
   estimateMostamariExportBytes,
@@ -12,6 +17,7 @@ import {
   type MostamariExportFormat,
   MOSTAMARI_EXPORT_FORMATS,
 } from "@/lib/lab/mostamari-export";
+import { mostamariApproveProgress } from "@/lib/lab/mostamari-writes";
 
 export const runtime = "nodejs";
 /** Long exports (large PayedContinusPayment) — allow extended streaming. */
@@ -20,6 +26,7 @@ export const maxDuration = 300;
 export async function GET(req: Request) {
   const user = await getSessionUser();
   if (!user) return unauthorized();
+  const access = await getEffectiveAccess(user.username, user.role);
 
   const url = new URL(req.url);
   const trId = Number(url.searchParams.get("trId") || 0);
@@ -42,10 +49,37 @@ export async function GET(req: Request) {
     });
   }
 
+  // Prefer draft until AcceptanceDateTime / Acceptor — Year alone is set earlier
+  // and must not force live (empty) export before promote.
+  let approved = false;
+  try {
+    const progress = await mostamariApproveProgress(trId);
+    approved = !!(progress.approved && progress.hasLive);
+  } catch {
+    approved = false;
+  }
+  if (approved) {
+    if (!access.canDownloadDiskette) {
+      return forbidden("دانلود دیسکت برای این کاربر مجاز نیست");
+    }
+  } else if (!access.canDownloadDraft) {
+    return forbidden(
+      "دانلود پیش‌نویس برای این کاربر مجاز نیست — پس از تایید یا با دسترسی «دانلود پیش‌نویس»",
+    );
+  }
+
+  /** Unapproved → fill Excel/CSV from *_Draft (not empty live). */
+  const tableOpts = { preferDraft: !approved };
+
   // Fast size probe for the UI (no file body).
   if (url.searchParams.get("estimate") === "1") {
     try {
-      const rows = await countMostamariExportRows(trId, ibnScope, nationScope);
+      const rows = await countMostamariExportRows(
+        trId,
+        ibnScope,
+        nationScope,
+        tableOpts,
+      );
       const bytes = estimateMostamariExportBytes(rows, format);
       return Response.json({
         ok: true,
@@ -53,6 +87,7 @@ export async function GET(req: Request) {
         format,
         ibnScope,
         nationScope,
+        preferDraft: tableOpts.preferDraft,
         rows,
         estBytes: bytes,
         estSizeFa: formatExportSizeFa(bytes),
@@ -83,6 +118,7 @@ export async function GET(req: Request) {
           ibnScope,
           nationScope,
           window,
+          tableOpts,
         )) {
           controller.enqueue(encoder.encode(chunk));
         }
@@ -109,6 +145,7 @@ export async function GET(req: Request) {
       "X-Content-Type-Options": "nosniff",
       "X-PayDisk-Format": format,
       "X-PayDisk-Mime": mime,
+      "X-PayDisk-Pay-Source": tableOpts.preferDraft ? "draft" : "live",
     },
   });
 }

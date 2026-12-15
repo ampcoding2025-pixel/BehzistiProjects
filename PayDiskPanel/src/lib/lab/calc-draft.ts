@@ -38,8 +38,16 @@ export function draftProcName(liveProc: string): string {
   return DRAFT_PROC[liveProc] || liveProc;
 }
 
-export async function mostamariDraftHasRows(trId: number): Promise<boolean> {
-  if (!isCalcDraftEnabled() || !Number.isFinite(trId) || trId <= 0) return false;
+/**
+ * @param force — probe the draft table even when PAYDISK_CALC_DRAFT is off
+ *   (used for draft-ACL diskette download before approve).
+ */
+export async function mostamariDraftHasRows(
+  trId: number,
+  opts?: { force?: boolean },
+): Promise<boolean> {
+  if (!Number.isFinite(trId) || trId <= 0) return false;
+  if (!opts?.force && !isCalcDraftEnabled()) return false;
   try {
     const pool = await getReadPool();
     const rs = await pool
@@ -114,13 +122,33 @@ export async function yaraneLiveHasRows(trId: number): Promise<boolean> {
   }
 }
 
+export type ResolvePayTableOpts = {
+  /**
+   * When true (unapproved / دانلود پیش‌نویس), prefer *_Draft if it has rows
+   * so Excel/CSV is not empty before promote.
+   */
+  preferDraft?: boolean;
+};
+
 /**
  * Prefer live once promoted/approved; otherwise draft (preview).
  * Draft is kept after Promote so postPay can compare draft ↔ live.
+ * Pass preferDraft for diskette download before approve.
  */
 export async function resolveMostamariPayTable(
   trId: number,
+  opts?: ResolvePayTableOpts,
 ): Promise<MostamariPayTable> {
+  const preferDraft = !!opts?.preferDraft;
+
+  if (preferDraft) {
+    const hasDraft = await mostamariDraftHasRows(trId, { force: true });
+    if (hasDraft) return "dbo.PayedContinusPayment_Draft";
+    if (await mostamariLiveHasRows(trId)) return "dbo.PayedContinusPayment";
+    // Still prefer draft name so callers know we intended preview source.
+    return "dbo.PayedContinusPayment_Draft";
+  }
+
   if (!isCalcDraftEnabled()) return "dbo.PayedContinusPayment";
   if (await mostamariLiveHasRows(trId)) return "dbo.PayedContinusPayment";
   if (await mostamariDraftHasRows(trId)) return "dbo.PayedContinusPayment_Draft";

@@ -5,7 +5,8 @@ $log = "C:\Users\m.alipor\BehzistiProjects\PayDiskPanel\data\force-redeploy.log"
 
 schtasks /Delete /TN $tn /F 2>$null | Out-Null
 $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$script`""
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+# Build + NSSM restart can exceed 5 minutes
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 20)
 try {
   Register-ScheduledTask -TaskName $tn -Action $action -Settings $settings -User "SYSTEM" -RunLevel Highest -Force | Out-Null
   Write-Host "Registered as SYSTEM"

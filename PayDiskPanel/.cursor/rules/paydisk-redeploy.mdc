@@ -1,0 +1,31 @@
+---
+description: After PayDiskPanel changes, request redeploy via flag file (SYSTEM watcher builds+restarts)
+globs: PayDiskPanel/**/*
+alwaysApply: false
+---
+
+# PayDiskPanel redeploy (agent)
+
+Not IIS — NSSM `PayDiskPanel` on `:3020`.
+
+## After substantive live changes
+
+Do **not** run `nssm-*.cmd`, `register-and-run-force-redeploy.ps1`, or `agent-redeploy.ps1` (Cursor often aborts those; schtasks needs elevation).
+
+Instead only write the flag (or run the tiny request script):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\m.alipor\BehzistiProjects\PayDiskPanel\scripts\request-redeploy.ps1
+```
+
+Or write `PayDiskPanel/data/redeploy.request` with a timestamp. SYSTEM task `PayDiskPanel-RedeployWatcher` (every 1 min) runs build + NSSM restart.
+
+Then poll `PayDiskPanel/data/force-redeploy.log` for a new `OK listening PID=` line (up to ~10 minutes).
+
+## One-time admin setup (if watcher missing)
+
+User must run once elevated:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\Users\m.alipor\BehzistiProjects\PayDiskPanel\scripts\register-redeploy-watcher.ps1
+```

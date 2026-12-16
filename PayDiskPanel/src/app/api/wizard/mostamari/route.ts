@@ -12,6 +12,7 @@ import {
   getMostamariTransaction,
   labApproveMostamari,
   labCalculateMostamari,
+  labCancelMostamariTransaction,
   labCreateMostamariTransaction,
   mostamariApproveProgress,
   mostamariCalcProgress,
@@ -268,6 +269,7 @@ export async function POST(req: Request) {
     action?: string;
     trId?: number;
     typeId?: string;
+    typeIds?: string[];
     title?: string;
     date?: string;
     description?: string;
@@ -373,21 +375,58 @@ export async function POST(req: Request) {
       if (typeId && !canUseMostamari(access, typeId)) {
         return forbiddenType();
       }
+      const createTypeIds = [
+        ...new Set(
+          (Array.isArray(body?.typeIds)
+            ? (body.typeIds as unknown[])
+            : typeId
+              ? [typeId]
+              : []
+          )
+            .map((x) => String(x || "").trim())
+            .filter(Boolean),
+        ),
+      ] as MostamariTypeId[];
+      for (const tid of createTypeIds) {
+        if (!canUseMostamari(access, tid)) {
+          return forbiddenType();
+        }
+      }
       const result = await labCreateMostamariTransaction({
         title: String(body?.title || ""),
         date: String(body?.date || ""),
         description: body?.description || null,
         username: user.username,
-        typeId: typeId || null,
+        typeId: typeId || createTypeIds[0] || null,
+        typeIds: createTypeIds.length ? createTypeIds : null,
       });
       return NextResponse.json({ ...result, ok: true });
     }
 
     if (action === "calculate") {
       const trId = Number(body?.trId || 0);
-      const typeId = body?.typeId as MostamariTypeId;
-      if (!canUseMostamari(access, typeId)) {
-        return forbiddenType();
+      const typeIdsRaw = Array.isArray(body?.typeIds)
+        ? (body.typeIds as unknown[])
+        : body?.typeId
+          ? [body.typeId]
+          : [];
+      const typeIds = [
+        ...new Set(
+          typeIdsRaw
+            .map((x) => String(x || "").trim())
+            .filter(Boolean),
+        ),
+      ] as MostamariTypeId[];
+      if (!typeIds.length) {
+        return NextResponse.json(
+          { ok: false, message: "نوع مستمری لازم است" },
+          { status: 400 },
+        );
+      }
+      for (const tid of typeIds) {
+        if (!canUseMostamari(access, tid)) {
+          return forbiddenType();
+        }
       }
       const gate = await getMostamariTransaction(trId, { countRows: false });
       if (gate.header.approved || gate.header.Ky === "CANCELLED") {
@@ -400,8 +439,24 @@ export async function POST(req: Request) {
           { status: 409 },
         );
       }
-      const result = await labCalculateMostamari(trId, typeId);
+      const result = await labCalculateMostamari(
+        trId,
+        typeIds.length === 1 ? typeIds[0]! : typeIds,
+      );
       return NextResponse.json({ ...result, ok: true });
+    }
+
+    if (action === "cancel-delete") {
+      if (!access.canCreate && !access.canApprove) {
+        return NextResponse.json(
+          { ok: false, message: "لغو تراکنش برای این کاربر مجاز نیست" },
+          { status: 403 },
+        );
+      }
+      const result = await labCancelMostamariTransaction(Number(body?.trId || 0), {
+        deleteHeader: body?.deleteHeader !== false,
+      });
+      return NextResponse.json({ ...result, ok: true, ...meta() });
     }
 
     if (action === "approve" || action === "cancel") {
@@ -434,7 +489,7 @@ export async function POST(req: Request) {
       {
         ok: false,
         message:
-          "Invalid action — create | calculate | approve | cancel | hold-add | hold-release | hold-assess",
+          "Invalid action — create | calculate | approve | cancel | cancel-delete | hold-add | hold-release | hold-assess",
       },
       { status: 400 },
     );

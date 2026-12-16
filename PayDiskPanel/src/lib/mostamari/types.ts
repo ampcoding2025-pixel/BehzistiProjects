@@ -422,12 +422,82 @@ export function normalizeFaText(text: string) {
     .toLowerCase();
 }
 
+/** Persist selected type ids on PayedTransaction.Description (survives reload). */
+export const MOSTAMARI_TYPES_DESC_RE =
+  /\[pdTypes:([^\]]+)\]/i;
+
+export function encodeMostamariTypesMarker(
+  typeIds: Array<MostamariTypeId | string>,
+): string {
+  const ids = [
+    ...new Set(
+      typeIds
+        .map((x) => String(x || "").trim())
+        .filter((s): s is MostamariTypeId => !!getMostamariType(s)),
+    ),
+  ];
+  if (!ids.length) return "";
+  return `[pdTypes:${ids.join(",")}]`;
+}
+
+export function parseMostamariTypeIdsFromText(
+  text: string | null | undefined,
+): MostamariTypeId[] {
+  const raw = String(text || "");
+  const m = raw.match(MOSTAMARI_TYPES_DESC_RE);
+  if (!m?.[1]) return [];
+  return [
+    ...new Set(
+      m[1]
+        .split(/[,،\s]+/)
+        .map((s) => s.trim())
+        .filter((s): s is MostamariTypeId => !!getMostamariType(s)),
+    ),
+  ];
+}
+
+/** The three «نگهداری فرزندان» types (supplies 51/52/53). */
+export const MOSTAMARI_NEGAHDARI_TYPE_IDS: MostamariTypeId[] = [
+  "mst-negahdari-bio",
+  "mst-negahdari-jad",
+  "mst-negahdari-jaygozin",
+];
+
+/**
+ * Recover multi-select when Title is «چند نوع (N)» but [pdTypes:] was never saved
+ * (older creates). If N=3 and selection is within negahdari trio → use all three.
+ */
+export function recoverMostamariMultiTypes(opts: {
+  title?: string | null;
+  description?: string | null;
+  selected?: MostamariTypeId[];
+}): MostamariTypeId[] {
+  const text = `${opts.title || ""} ${opts.description || ""}`;
+  const fromMarker = parseMostamariTypeIdsFromText(text);
+  if (fromMarker.length > 1) return fromMarker;
+  const selected = (opts.selected || []).filter((id) => !!getMostamariType(id));
+  const m = String(opts.title || "").match(/چند\s*نوع\s*\(\s*(\d+)\s*\)/);
+  const n = m ? Number(m[1]) : 0;
+  if (
+    n === 3 &&
+    selected.length > 0 &&
+    selected.length < 3 &&
+    selected.every((id) => MOSTAMARI_NEGAHDARI_TYPE_IDS.includes(id))
+  ) {
+    return [...MOSTAMARI_NEGAHDARI_TYPE_IDS];
+  }
+  if (fromMarker.length) return fromMarker;
+  return selected;
+}
+
 /**
  * Guess panel type from title/description when Ky is null (common on older txns).
  */
 export function inferMostamariTypeFromTitle(
   text: string | null | undefined,
 ): MostamariTypeId | null {
+  const fromMarker = parseMostamariTypeIdsFromText(text);
+  if (fromMarker.length) return fromMarker[0]!;
   const t = normalizeFaText(String(text || ""));
   if (!t.trim()) return null;
   // Negahdari farzandan — check before generic «خانواده» / nursing.
@@ -498,6 +568,59 @@ export function prevPipelineStep(
   const i = stepIndexInPipeline(pipeline, id);
   if (i <= 0) return null;
   return pipeline[i - 1].id;
+}
+
+/** ContinusPaymentSupplyLocationId list baked into each Calculate* SP. */
+export function mostamariSupplyIdsForType(typeId: MostamariTypeId): number[] {
+  const t = getMostamariType(typeId);
+  if (t?.supplyLocationId != null && t.supplyLocationId > 0) {
+    return [t.supplyLocationId];
+  }
+  switch (typeId) {
+    case "mst-hadafmandi":
+      return [
+        1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+        22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 38,
+      ];
+    case "mst-base":
+    default:
+      return [
+        1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+        24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 38,
+      ];
+  }
+}
+
+/** Merge pipelines when several types are selected (yarane-style multi). */
+export function pipelineForTypes(
+  typeIds: Array<MostamariTypeId | "" | null | undefined>,
+): MostamariStepDef[] {
+  const ids = [
+    ...new Set(
+      typeIds.filter((x): x is MostamariTypeId => !!x && !!getMostamariType(x)),
+    ),
+  ];
+  if (ids.length <= 1) return pipelineForType(ids[0] || null);
+  const order: MostamariStepId[] = [
+    "type",
+    "define",
+    "sayahMatch",
+    "calculate",
+    "report",
+    "ibn",
+    "payList",
+    "pairSync",
+    "approve",
+    "bankPrep",
+    "postPay",
+  ];
+  const needed = new Set<MostamariStepId>();
+  for (const id of ids) {
+    for (const s of pipelineForType(id)) needed.add(s.id);
+  }
+  return order
+    .filter((id) => needed.has(id))
+    .map((id) => MOSTAMARI_STEP_CATALOG[id]);
 }
 
 /** @deprecated use pipelineForType — kept for old imports */

@@ -1,6 +1,11 @@
 /** Client-safe export format catalog (no DB imports). */
 
-export type MostamariExportFormat = "csv" | "tsv" | "csv-excel" | "moheb-csv";
+export type MostamariExportFormat =
+  | "csv"
+  | "tsv"
+  | "csv-excel"
+  | "moheb-csv"
+  | "person-report";
 
 /** Which pay rows to include in the diskette file. */
 export type MostamariExportIbnScope = "all" | "with-ibn" | "without-ibn";
@@ -106,6 +111,14 @@ export const MOSTAMARI_EXPORT_FORMATS: Array<{
     mime: "text/csv; charset=utf-8",
     hintFa:
       "قالب محب: شبا مقصد، کد ملی گیرنده/صاحب حساب، تاریخ تولد، حقیقی بودن، واحد مجری، مبلغ، شناسه واریز",
+  },
+  {
+    id: "person-report",
+    labelFa: "فرم گزارش (اکسل)",
+    ext: "xlsx",
+    mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    hintFa:
+      "جدول افراد: ردیف، استان، نام، نام خانوادگی، کد ملی، شبای محاسبه‌شده، مبلغ — با جمع کل و عنوان ماه",
   },
 ];
 

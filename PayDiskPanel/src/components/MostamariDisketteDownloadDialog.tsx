@@ -193,8 +193,8 @@ export function MostamariDisketteDownloadDialog(props: Props) {
 
   function requestDownload(ibnScope: MostamariExportIbnScope) {
     if (!trId || !canDownload) return;
-    if (format === "armaghan-txt") {
-      confirmDownload(ibnScope, 0);
+    if (format === "armaghan-txt" || format === "person-report") {
+      void confirmDownload(ibnScope, 0);
       return;
     }
     setPendingIbn(ibnScope);
@@ -241,13 +241,22 @@ export function MostamariDisketteDownloadDialog(props: Props) {
       parts > 1
         ? ` · پارتیشن ${parts.toLocaleString("fa-IR")} (هر کدام ${size.toLocaleString("fa-IR")} ردیف)`
         : "";
-    const ext = kind === "tsv" ? "tsv" : kind === "armaghan-txt" ? "txt" : "csv";
+    const ext =
+      kind === "tsv"
+        ? "tsv"
+        : kind === "armaghan-txt"
+          ? "txt"
+          : kind === "person-report"
+            ? "xlsx"
+            : "csv";
     const baseName =
       kind === "armaghan-txt"
         ? `mostamari-bank-${trId}`
         : kind === "moheb-csv"
           ? `mostamari-moheb-${trId}`
-          : `mostamari-paylist-${trId}`;
+          : kind === "person-report"
+            ? `mostamari-person-report-${trId}`
+            : `mostamari-paylist-${trId}`;
 
     onClose();
 
@@ -262,6 +271,18 @@ export function MostamariDisketteDownloadDialog(props: Props) {
         );
         onMessage?.(
           `دانلود دیسکت «${fmtLabel}» تمام شد — فایل ${baseName}.txt`,
+        );
+        return;
+      }
+
+      if (kind === "person-report") {
+        onMessage?.(`دانلود «${fmtLabel}» شروع شد…`);
+        await downloadUrlAsFile(
+          `/api/wizard/mostamari/export?trId=${trId}&format=person-report`,
+          `${baseName}.xlsx`,
+        );
+        onMessage?.(
+          `دانلود «${fmtLabel}» تمام شد — فایل ${baseName}.xlsx`,
         );
         return;
       }
@@ -351,12 +372,12 @@ export function MostamariDisketteDownloadDialog(props: Props) {
               </button>
             </div>
 
-            <div className="p-4 overflow-auto space-y-4 text-sm">
+            <div className="p-4 overflow-y-auto min-h-0 flex-1 space-y-4 text-sm">
               <fieldset className="space-y-2">
                 <legend className="font-semibold text-sm mb-1">قالب فایل</legend>
                 <p className="text-xs text-[var(--ink-soft)] leading-5 mb-1">
-                  «فرمت محب» قالب CSV هفت‌ستونهٔ سامانه محب است. TSV معمولاً برای
-                  لیست کامل سریع‌تر است.
+                  «فرم گزارش» جدول افراد با استان/شبا/مبلغ است. «فرمت محب» قالب CSV
+                  هفت‌ستونهٔ سامانه محب است. TSV معمولاً برای لیست کامل سریع‌تر است.
                 </p>
                 {MOSTAMARI_EXPORT_FORMATS.map((f) => (
                   <label
@@ -423,40 +444,53 @@ export function MostamariDisketteDownloadDialog(props: Props) {
                 </label>
               </fieldset>
 
-              <div className="space-y-2">
-                <p className="font-semibold text-sm">ملیت دریافت‌کننده</p>
-                <p className="text-xs text-[var(--ink-soft)] leading-5">
-                  فیلتر بر اساس ایرانی بودن شخص در لیست پرداخت.
-                </p>
-                <UiSelect
-                  value={nationScope}
-                  onChange={(v) => {
-                    const next = (
-                      v === "iranian" || v === "non-iranian" || v === "all"
-                        ? v
-                        : "iranian"
-                    ) as MostamariExportNationScope;
-                    setNationScope(next);
-                    void refreshEstimate("all", undefined, next);
-                  }}
-                  options={MOSTAMARI_EXPORT_NATION_SCOPES.map((s) => ({
-                    value: s.id,
-                    label: s.labelFa,
-                  }))}
-                />
-              </div>
+              {format === "person-report" ? (
+                <div className="space-y-2">
+                  <p className="font-semibold text-sm">فرم گزارش</p>
+                  <p className="text-xs text-[var(--ink-soft)] leading-5">
+                    خروجی اکسل: ردیف، استان، نام، نام خانوادگی، کد ملی، شبای
+                    محاسبه‌شده، مبلغ پرداختی + جمع کل. فیلتر شبا/ملیت اعمال
+                    نمی‌شود.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="space-y-2">
+                    <p className="font-semibold text-sm">ملیت دریافت‌کننده</p>
+                    <p className="text-xs text-[var(--ink-soft)] leading-5">
+                      فیلتر بر اساس ایرانی بودن شخص در لیست پرداخت.
+                    </p>
+                    <UiSelect
+                      value={nationScope}
+                      onChange={(v) => {
+                        const next = (
+                          v === "iranian" || v === "non-iranian" || v === "all"
+                            ? v
+                            : "iranian"
+                        ) as MostamariExportNationScope;
+                        setNationScope(next);
+                        void refreshEstimate("all", undefined, next);
+                      }}
+                      options={MOSTAMARI_EXPORT_NATION_SCOPES.map((s) => ({
+                        value: s.id,
+                        label: s.labelFa,
+                      }))}
+                    />
+                  </div>
 
-              <div className="space-y-2">
-                <p className="font-semibold text-sm">دانلود بر اساس شبا</p>
-                <p className="text-xs text-[var(--ink-soft)] leading-5">
-                  {format === "moheb-csv"
-                    ? "خروجی محب: شناسه واریز، مبلغ، واحد مجری، حقیقی بودن، تاریخ تولد، کد ملی گیرنده/صاحب حساب، شبا مقصد."
-                    : "همه ستون‌ها حفظ می‌شوند."}{" "}
-                  {format !== "armaghan-txt"
-                    ? "پس از انتخاب محدوده شبا، پنجرهٔ پارتیشن‌بندی باز می‌شود."
-                    : "دانلود بلافاصله در مرورگر شروع می‌شود."}
-                </p>
-              </div>
+                  <div className="space-y-2">
+                    <p className="font-semibold text-sm">دانلود بر اساس شبا</p>
+                    <p className="text-xs text-[var(--ink-soft)] leading-5">
+                      {format === "moheb-csv"
+                        ? "خروجی محب: شناسه واریز، مبلغ، واحد مجری، حقیقی بودن، تاریخ تولد، کد ملی گیرنده/صاحب حساب، شبا مقصد."
+                        : "همه ستون‌ها حفظ می‌شوند."}{" "}
+                      {format !== "armaghan-txt"
+                        ? "پس از انتخاب محدوده شبا، پنجرهٔ پارتیشن‌بندی باز می‌شود."
+                        : "دانلود بلافاصله در مرورگر شروع می‌شود."}
+                    </p>
+                  </div>
+                </>
+              )}
 
               {showOrgExtras ? (
                 <div className="space-y-3 rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3">
@@ -513,21 +547,32 @@ export function MostamariDisketteDownloadDialog(props: Props) {
               ) : null}
             </div>
 
-            <div className="px-4 py-3 border-t border-[var(--line)] flex flex-col gap-2">
-              <div className="flex flex-wrap gap-2">
-                {MOSTAMARI_EXPORT_IBN_SCOPES.map((scope) => (
-                  <button
-                    key={scope.id}
-                    type="button"
-                    className="btn btn-primary text-xs inline-flex items-center gap-1.5 flex-1 min-w-[8rem] justify-center"
-                    disabled={!canDownload || mohebBusy || hadafBusy}
-                    title={scope.hintFa}
-                    onClick={() => requestDownload(scope.id)}
-                  >
-                    {scope.labelFa}
-                  </button>
-                ))}
-              </div>
+            <div className="px-4 py-3 border-t border-[var(--line)] flex flex-col gap-2 shrink-0">
+              {format === "person-report" ? (
+                <button
+                  type="button"
+                  className="btn btn-primary text-xs w-full justify-center"
+                  disabled={!canDownload || mohebBusy || hadafBusy}
+                  onClick={() => requestDownload("all")}
+                >
+                  دانلود فرم گزارش (اکسل)
+                </button>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {MOSTAMARI_EXPORT_IBN_SCOPES.map((scope) => (
+                    <button
+                      key={scope.id}
+                      type="button"
+                      className="btn btn-primary text-xs inline-flex items-center gap-1.5 flex-1 min-w-[8rem] justify-center"
+                      disabled={!canDownload || mohebBusy || hadafBusy}
+                      title={scope.hintFa}
+                      onClick={() => requestDownload(scope.id)}
+                    >
+                      {scope.labelFa}
+                    </button>
+                  ))}
+                </div>
+              )}
               <button
                 type="button"
                 className="btn btn-ghost text-xs self-end"

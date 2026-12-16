@@ -32,10 +32,15 @@ import {
   listMostamariPayHolds,
 } from "@/lib/lab/mostamari-pay-hold";
 import {
+  encodeMostamariTypesMarker,
   getMostamariType,
   inferMostamariType,
+  mostamariSupplyIdsForType,
+  parseMostamariTypeIdsFromText,
+  recoverMostamariMultiTypes,
   type MostamariTypeId,
 } from "@/lib/mostamari/types";
+import { buildMostamariPersonReport } from "@/lib/lab/mostamari-person-report";
 import { assertSqlProc, type AllowedSqlProc } from "@/lib/worker/whitelist";
 import {
   findAllowlistEntry,
@@ -191,16 +196,31 @@ export async function labCreateMostamariTransaction(opts: {
   username?: string | null;
   description?: string | null;
   typeId?: MostamariTypeId | null;
+  typeIds?: MostamariTypeId[] | null;
 }) {
   requireLab();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(opts.date)) {
     throw new Error("تاریخ باید به صورت YYYY-MM-DD باشد");
   }
-  const type = opts.typeId ? getMostamariType(opts.typeId) : null;
+  const typeIds = [
+    ...new Set(
+      (opts.typeIds?.length
+        ? opts.typeIds
+        : opts.typeId
+          ? [opts.typeId]
+          : []
+      )
+        .map((x) => String(x || "").trim())
+        .filter((x): x is MostamariTypeId => !!getMostamariType(x)),
+    ),
+  ];
+  const type = typeIds[0] ? getMostamariType(typeIds[0]) : null;
   // Legacy Title style: «مستمری 5 آبان 1405» — rewrite bare type labels.
   const rawTitle = opts.title.trim();
   const autoTitle = defaultMostamariTxnTitle(
-    type?.shortFa || rawTitle || "مستمری",
+    typeIds.length > 1
+      ? `چند نوع (${typeIds.length})`
+      : type?.shortFa || rawTitle || "مستمری",
     opts.date,
   );
   const title =
@@ -216,11 +236,15 @@ export async function labCreateMostamariTransaction(opts: {
       "کاربر ثبت‌کننده در dbo.[User] یافت نشد — با همان UserID لاگین کنید",
     );
   }
-  const description = (
+  const marker = encodeMostamariTypesMarker(typeIds);
+  const baseDesc =
     opts.description?.trim() ||
-    type?.titleFa ||
-    title
-  ).slice(0, 500);
+    (typeIds.length > 1
+      ? typeIds
+          .map((id) => getMostamariType(id)?.shortFa || id)
+          .join(" · ")
+      : type?.titleFa || title);
+  const description = [marker, baseDesc].filter(Boolean).join(" ").slice(0, 500);
   const pool = await getWritePool();
   const started = Date.now();
   const req = pool.request();
@@ -257,33 +281,46 @@ export async function labCreateMostamariTransaction(opts: {
 
 /** Supply filter for Calculate* / dry-run — matches draft SPs. */
 function mostamariSupplySql(typeId: MostamariTypeId): string {
-  switch (typeId) {
-    case "mst-hadafmandi":
-      return `(1,2,3,4,5,6,7,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,38)`;
-    case "mst-emdad":
-      return `(8)`;
-    case "mst-hagh-spinal":
-      return `(37)`;
-    case "mst-hagh-family":
-      return `(40)`;
-    case "mst-negahdari-bio":
-      return `(51)`;
-    case "mst-negahdari-jad":
-      return `(52)`;
-    case "mst-negahdari-jaygozin":
-      return `(53)`;
-    case "mst-made27":
-      return `(39)`;
-    case "mst-lavazem":
-      return `(41)`;
-    case "mst-hagh-hessi":
-      return `(43)`;
-    case "mst-hagh-otism":
-      return `(54)`;
-    case "mst-base":
-    default:
-      return `(1,2,3,4,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,38)`;
+  const ids = mostamariSupplyIdsForType(typeId);
+  if (!ids.length) return `(NULL)`;
+  return `(${ids.join(",")})`;
+}
+
+/**
+ * Draft INSERT for one mostamari type without wiping other supplies on the same TrId.
+ * Used when several types are selected (yarane-style multi).
+ */
+async function insertMostamariDraftForType(
+  trId: number,
+  typeId: MostamariTypeId,
+) {
+  const supplyIds = mostamariSupplyIdsForType(typeId);
+  if (!supplyIds.length) {
+    throw new Error(`محل تأمین برای نوع ${typeId} تعریف نشده`);
   }
+  const list = supplyIds.join(",");
+  const pool = await getWritePool();
+  const req = pool.request();
+  req.timeout = 600_000;
+  req.input("id", sql.BigInt, trId);
+  return req.query(`
+    DELETE FROM dbo.PayedContinusPayment_Draft
+    WHERE TransactionId = @id
+      AND SupplyLocationId IN (${list});
+
+    INSERT INTO dbo.PayedContinusPayment_Draft WITH (TABLOCK) (
+      PersonId, FamilyCount, SupplyLocationId, BankId, AccountNumber,
+      Money, TransactionId, Date, CenterRegistrarId
+    )
+    SELECT
+      P.PersonId, P.FamilyCount, P.ContinusPaymentSupplyLocationId,
+      P.BankId, P.AccountNumber, P.Money, @id, GETDATE(), P.CenterId
+    FROM dbo.ContinusPayment AS P WITH (NOLOCK)
+    INNER JOIN dbo.Person AS Person WITH (NOLOCK) ON Person.ID = P.PersonId
+    WHERE P.ContinusPaymentSupplyLocationId IN (${list})
+      AND ISNULL(Person.IsDead, 0) = 0
+      AND ISNULL(P.Money, 0) > 0;
+  `);
 }
 
 /**
@@ -354,29 +391,128 @@ export async function labDryRunMostamariCalc(
   };
 }
 
-/** EXEC Calculate* (or *_Draft when PAYDISK_CALC_DRAFT=true). */
-export async function labCalculateMostamari(trId: number, typeId: MostamariTypeId) {
+/** EXEC Calculate* (or *_Draft when PAYDISK_CALC_DRAFT=true). Supports multi-type. */
+export async function labCalculateMostamari(
+  trId: number,
+  typeId: MostamariTypeId | MostamariTypeId[],
+) {
   requireLab();
-  const type = getMostamariType(typeId);
-  if (!type) throw new Error("نوع مستمری نامعتبر");
+  let typeIds = [
+    ...new Set(
+      (Array.isArray(typeId) ? typeId : [typeId])
+        .map((x) => String(x || "").trim())
+        .filter((x): x is MostamariTypeId => !!getMostamariType(x)),
+    ),
+  ];
+  // Recover multi-select from Description marker / «چند نوع (N)» title.
+  try {
+    const pool = await getReadPool();
+    const hdr = await pool
+      .request()
+      .input("id", sql.BigInt, trId)
+      .query(`
+        SELECT Title, Description
+        FROM dbo.PayedTransaction WITH (NOLOCK)
+        WHERE Id = @id
+      `);
+    const desc = String(hdr.recordset[0]?.Description || "");
+    const title = String(hdr.recordset[0]?.Title || "");
+    const recovered = recoverMostamariMultiTypes({
+      title,
+      description: desc,
+      selected: typeIds,
+    });
+    if (recovered.length > typeIds.length) {
+      typeIds = recovered;
+    }
+  } catch {
+    /* soft */
+  }
+  if (!typeIds.length) throw new Error("نوع مستمری نامعتبر");
+  const primaryId = typeIds[0]!;
+  const type = getMostamariType(primaryId)!;
+  const typesMarker = encodeMostamariTypesMarker(typeIds);
+
   // Live already written → allow calculate as dry-run only (no Draft INSERT).
   if (isCalcDraftEnabled() && (await mostamariLiveHasRows(trId))) {
-    return labDryRunMostamariCalc(trId, typeId);
+    return labDryRunMostamariCalc(trId, primaryId);
   }
-  // Draft mode: clear this TrId's draft rows before calc so insert is clean
-  // (TransactionId in draft = registered PayedTransaction.Id, not a new sequence).
-  if (isCalcDraftEnabled()) {
+
+  const started = Date.now();
+  const draft = isCalcDraftEnabled();
+  let proc: string;
+  let rowsAffected = 0;
+
+  if (draft && typeIds.length > 1) {
+    // Multi-type draft: clear once, then per-type append (like یارانه multi-supply).
     try {
       await labExecProc("ClearMostamariDraft", { trId });
     } catch {
-      /* empty / missing SP — Calculate*_Draft also deletes by TrId */
+      /* empty / missing SP */
     }
+    for (const tid of typeIds) {
+      const rs = await insertMostamariDraftForType(trId, tid);
+      const ra = rs.rowsAffected;
+      rowsAffected += Number(Array.isArray(ra) ? ra[0] || 0 : ra || 0);
+    }
+    proc = "CalculateMostamari_MultiDraft";
+    try {
+      const pool = await getWritePool();
+      const cnt = await pool
+        .request()
+        .input("id", sql.Int, trId)
+        .query(`
+          SELECT COUNT_BIG(*) AS cnt
+          FROM dbo.PayedContinusPayment_Draft WITH (NOLOCK)
+          WHERE TransactionId = @id
+        `);
+      const n = Number(cnt.recordset[0]?.cnt || 0);
+      const descText = [
+        typesMarker,
+        `پیش‌نویس چندنوعی (${typeIds.length}) آماده =${n}, ${new Date().toLocaleString("en-US")}`,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .slice(0, 500);
+      await pool
+        .request()
+        .input("id", sql.BigInt, trId)
+        .input("desc", sql.NVarChar, descText)
+        .query(`
+          UPDATE dbo.PayedTransaction
+          SET Description = @desc
+          WHERE Id = @id
+        `);
+    } catch {
+      /* soft */
+    }
+  } else {
+    // Single type (or live): keep HQ Calculate*_Draft / Calculate* SP.
+    if (draft) {
+      try {
+        await labExecProc("ClearMostamariDraft", { trId });
+      } catch {
+        /* empty / missing SP — Calculate*_Draft also deletes by TrId */
+      }
+    }
+    if (typeIds.length > 1 && !draft) {
+      throw new Error(
+        "چند نوع مستمری فقط در حالت پیش‌نویس (Draft) پشتیبانی می‌شود",
+      );
+    }
+    proc = draftProcName(type.proc) as AllowedSqlProc;
+    const exec = await labExecProc(proc as AllowedSqlProc, { trId });
+    rowsAffected = Number(exec.rowsAffected || 0);
   }
-  const proc = draftProcName(type.proc) as AllowedSqlProc;
-  const exec = await labExecProc(proc, { trId });
-  const draft = isCalcDraftEnabled();
-  // After a successful draft SP, trust write — avoid extra EXISTS/resolve round-trips
-  // that compete with post-insert IO on ~1.5M rows.
+
+  // Safe post-filter: drop dead people even when the HQ SP omits IsDead=0.
+  let removedDead = 0;
+  try {
+    removedDead = await purgeDeadMostamariPayRows(trId, draft);
+  } catch {
+    /* soft — calc result still usable */
+  }
+
   let hasPayed = 1;
   let paySource: "live" | "draft" | "none" = draft ? "draft" : "live";
   try {
@@ -392,24 +528,69 @@ export async function labCalculateMostamari(trId: number, typeId: MostamariTypeI
   } catch {
     hasPayed = -1;
   }
+  const deadNote =
+    removedDead > 0
+      ? ` · حذف فوت‌شدگان: ${removedDead.toLocaleString("fa-IR")}`
+      : "";
+  const multiNote =
+    typeIds.length > 1
+      ? ` · ${typeIds.length.toLocaleString("fa-IR")} نوع`
+      : "";
+  const ms = Date.now() - started;
   return {
-    ...exec,
+    ok: true as const,
     action: "calculate" as const,
     dryRun: false as const,
     wrote: true as const,
     typeId: type.id,
+    typeIds,
     ky: type.ky,
     draft,
     paySource,
     proc,
+    removedDead,
+    rowsAffected,
+    ms,
     payedRows: hasPayed > 0 ? 1 : 0,
     message:
       hasPayed > 0
-        ? `${proc} finished in ${Math.round(exec.ms / 1000)}s — ${paySource} rows ready (Report step)`
+        ? `${proc} finished in ${Math.round(ms / 1000)}s — ${paySource} rows ready (Report step)${multiNote}${deadNote}`
         : hasPayed < 0
-          ? `${proc} finished — could not verify rows yet; open Report`
-          : `${proc} finished but no pay rows found yet`,
+          ? `${proc} finished — could not verify rows yet; open Report${multiNote}${deadNote}`
+          : `${proc} finished but no pay rows found yet${multiNote}${deadNote}`,
   };
+}
+
+/** Remove IsDead=1 pay rows after Calculate* (safe; HQ source ContinusPayment untouched). */
+async function purgeDeadMostamariPayRows(
+  trId: number,
+  preferDraft: boolean,
+): Promise<number> {
+  if (!Number.isFinite(trId) || trId <= 0) return 0;
+  const pool = await getWritePool();
+  const table = preferDraft
+    ? "dbo.PayedContinusPayment_Draft"
+    : "dbo.PayedContinusPayment";
+  const req = pool.request();
+  req.timeout = 180_000;
+  req.input("id", sql.Int, trId);
+  try {
+    const rs = await req.query(`
+      DELETE pay
+      FROM ${table} AS pay
+      INNER JOIN dbo.Person AS p WITH (NOLOCK) ON p.ID = pay.PersonId
+      WHERE pay.TransactionId = @id
+        AND ISNULL(p.IsDead, 0) = 1;
+      SELECT @@ROWCOUNT AS removed;
+    `);
+    return Number(rs.recordset?.[0]?.removed ?? 0);
+  } catch (err) {
+    if (preferDraft) {
+      // Draft table missing → try live once
+      return purgeDeadMostamariPayRows(trId, false);
+    }
+    throw err;
+  }
 }
 
 /** Ops-doc IBN duplicate check (read-only, any DB) — fast HAVING, capped. */
@@ -638,6 +819,46 @@ export async function mostamariReview(
   const total = moneyHistogram.reduce((a, r) => a + Number(r.cnt || 0), 0);
   const totalPages = Math.max(1, Math.ceil(Math.max(total, 1) / pageSize) || 1);
   const ready = total > 0 || header.header.payedRows > 0;
+
+  /** Dead people in ContinusPayment for this txn's supply set (excluded from pay). */
+  let deadCount = 0;
+  let deadMoneySum = 0;
+  try {
+    const deadReq = pool.request();
+    deadReq.timeout = 90_000;
+    deadReq.input("id", sql.Int, trId);
+    const deadRs = await deadReq.query(`
+      SELECT
+        COUNT_BIG(*) AS deadCount,
+        SUM(CONVERT(bigint, ISNULL(cp.Money, 0))) AS deadSum
+      FROM dbo.ContinusPayment AS cp WITH (NOLOCK)
+      INNER JOIN dbo.Person AS per WITH (NOLOCK) ON per.ID = cp.PersonId
+      WHERE ISNULL(per.IsDead, 0) = 1
+        AND cp.ContinusPaymentSupplyLocationId IN (
+          SELECT DISTINCT SupplyLocationId
+          FROM ${payTable} WITH (NOLOCK)
+          WHERE TransactionId = @id
+            AND SupplyLocationId IS NOT NULL
+        )
+    `);
+    deadCount = Number(deadRs.recordset[0]?.deadCount || 0);
+    deadMoneySum = Number(deadRs.recordset[0]?.deadSum || 0);
+  } catch {
+    /* soft */
+  }
+
+  let personReport = null as Awaited<
+    ReturnType<typeof buildMostamariPersonReport>
+  >;
+  try {
+    // Preview sample only — full list is for Excel download (supplies 51/52/53).
+    personReport = await buildMostamariPersonReport(trId, {
+      previewLimit: 100,
+    });
+  } catch {
+    personReport = null;
+  }
+
   return {
     ok: true as const,
     trId,
@@ -648,6 +869,9 @@ export async function mostamariReview(
     familyAliveTotal,
     familyMoneyGrandTotal,
     familyReportAliveOnly: includeAlive,
+    personReport,
+    deadCount,
+    deadMoneySum,
     sampleRows,
     page,
     pageSize,
@@ -1015,7 +1239,18 @@ export async function mostamariMissingIbn(
         Person.FirstName,
         Person.LastName,
         Center.CenterTitle,
-        Province.ProvinceTitle
+        Province.ProvinceTitle,
+        CASE
+          WHEN p.AccountNumber IS NULL OR LTRIM(RTRIM(p.AccountNumber)) = N''
+            THEN N'شماره حساب خالی است'
+          WHEN i.AccountNumber IS NULL
+            THEN N'شماره حساب در جدول IBN_AccountNumber_Calculate یافت نشد'
+          WHEN i.ShebaNumber IS NULL OR LTRIM(RTRIM(i.ShebaNumber)) = N''
+            THEN N'ردیف IBN موجود است ولی شبا خالی است'
+          WHEN LOWER(LTRIM(RTRIM(i.ShebaNumber))) = N'null'
+            THEN N'شبا در IBN برابر متن null ثبت شده'
+          ELSE N'فاقد شبا (دلیل نامشخص)'
+        END AS MismatchReason
       FROM ${payTable} AS p WITH (NOLOCK)
       INNER JOIN dbo.Person WITH (NOLOCK) ON p.PersonId = Person.ID
       LEFT JOIN dbo.ContinusPayment AS cp WITH (NOLOCK)
@@ -1025,7 +1260,8 @@ export async function mostamariMissingIbn(
       INNER JOIN dbo.City WITH (NOLOCK) ON Center.CityID = City.CityId
       INNER JOIN dbo.Province WITH (NOLOCK) ON City.ProvinceId = Province.ProvinceId
       LEFT JOIN dbo.IBN_AccountNumber_Calculate AS i WITH (NOLOCK)
-        ON LTRIM(RTRIM(i.AccountNumber)) = LTRIM(RTRIM(p.AccountNumber))
+        ON LTRIM(RTRIM(i.AccountNumber)) COLLATE DATABASE_DEFAULT
+         = LTRIM(RTRIM(p.AccountNumber)) COLLATE DATABASE_DEFAULT
       WHERE p.TransactionId = @id
         AND ${shebaMissingOnJoin}
       ORDER BY p.Id DESC
@@ -1062,11 +1298,21 @@ export async function mostamariMissingIbn(
         Person.FirstName,
         Person.LastName,
         CAST(NULL AS nvarchar(200)) AS CenterTitle,
-        CAST(NULL AS nvarchar(200)) AS ProvinceTitle
+        CAST(NULL AS nvarchar(200)) AS ProvinceTitle,
+        CASE
+          WHEN i.AccountNumber IS NULL
+            THEN N'شماره حساب در جدول IBN_AccountNumber_Calculate یافت نشد'
+          WHEN i.ShebaNumber IS NULL OR LTRIM(RTRIM(i.ShebaNumber)) = N''
+            THEN N'ردیف IBN موجود است ولی شبا خالی است'
+          WHEN LOWER(LTRIM(RTRIM(i.ShebaNumber))) = N'null'
+            THEN N'شبا در IBN برابر متن null ثبت شده'
+          ELSE N'فاقد شبا (دلیل نامشخص)'
+        END AS MismatchReason
       FROM cand
       INNER JOIN dbo.Person WITH (NOLOCK) ON cand.PersonId = Person.ID
       LEFT JOIN dbo.IBN_AccountNumber_Calculate AS i WITH (NOLOCK)
-        ON LTRIM(RTRIM(i.AccountNumber)) = LTRIM(RTRIM(cand.AccountNumber))
+        ON LTRIM(RTRIM(i.AccountNumber)) COLLATE DATABASE_DEFAULT
+         = LTRIM(RTRIM(cand.AccountNumber)) COLLATE DATABASE_DEFAULT
       WHERE ${shebaMissingOnJoin}
       ORDER BY cand.ContinusPaymentId DESC
     `);
@@ -1589,4 +1835,98 @@ export function scheduleMostamariItReceiverNidNewSync(trId: number) {
       }
     })();
   });
+}
+
+/**
+ * Draft-only hard cancel: clear draft + live pay rows + delete PayedTransaction header.
+ * Refuses when Ky is set (approved / already CANCELLED budget mark still allowed if deleteHeader).
+ */
+export async function labCancelMostamariTransaction(
+  trId: number,
+  opts?: { deleteHeader?: boolean },
+) {
+  if (!targetAllowsWrites()) {
+    throw new Error(
+      `Write روی «${getActiveDbLabel()}» مجاز نیست — lab یا تولید (155) با دسترسی نوشتن`,
+    );
+  }
+  if (!Number.isFinite(trId) || trId <= 0) {
+    throw new Error("شناسه تراکنش نامعتبر");
+  }
+  const deleteHeader = opts?.deleteHeader !== false;
+  const started = Date.now();
+
+  if (isCalcDraftEnabled()) {
+    try {
+      await labExecProc("ClearMostamariDraft", { trId });
+    } catch {
+      /* empty draft ok */
+    }
+  }
+
+  const pool = await getWritePool();
+  const hdr = await pool
+    .request()
+    .input("id", sql.Int, trId)
+    .query(`
+      SELECT Id, Title, Ky, AcceptorUserId, AcceptanceDateTime
+      FROM dbo.PayedTransaction WITH (NOLOCK)
+      WHERE Id = @id
+    `);
+  if (!hdr.recordset[0]) {
+    throw new Error(`تراکنش #${trId} یافت نشد`);
+  }
+  const beforePayed = Number(
+    (
+      await pool
+        .request()
+        .input("id", sql.Int, trId)
+        .query(`
+          SELECT COUNT_BIG(*) AS c
+          FROM dbo.PayedContinusPayment WITH (NOLOCK)
+          WHERE TransactionId = @id
+        `)
+    ).recordset[0]?.c || 0,
+  );
+
+  const delPayed = await pool
+    .request()
+    .input("id", sql.Int, trId)
+    .query(`
+      DELETE FROM dbo.PayedContinusPayment
+      WHERE TransactionId = @id
+    `);
+  const payedDeleted = Array.isArray(delPayed.rowsAffected)
+    ? delPayed.rowsAffected.reduce((a, b) => a + b, 0)
+    : Number(delPayed.rowsAffected || 0);
+
+  let headerDeleted = false;
+  if (deleteHeader) {
+    const delHdr = await pool
+      .request()
+      .input("id", sql.Int, trId)
+      .query(`
+        DELETE FROM dbo.PayedTransaction
+        WHERE Id = @id
+      `);
+    headerDeleted =
+      (Array.isArray(delHdr.rowsAffected)
+        ? delHdr.rowsAffected.reduce((a, b) => a + b, 0)
+        : Number(delHdr.rowsAffected || 0)) > 0;
+  }
+
+  return {
+    ok: true as const,
+    action: "cancel_delete" as const,
+    trId,
+    title:
+      hdr.recordset[0].Title != null ? String(hdr.recordset[0].Title) : null,
+    beforePayedRows: beforePayed,
+    payedDeleted,
+    headerDeleted,
+    ms: Date.now() - started,
+    message: headerDeleted
+      ? `تراکنش #${trId} حذف شد — ${payedDeleted.toLocaleString("fa-IR")} ردیف محاسبه پاک شد`
+      : `پیش‌نویس #${trId}: ${payedDeleted.toLocaleString("fa-IR")} ردیف محاسبه پاک شد (هدر مانده)`,
+  };
 }

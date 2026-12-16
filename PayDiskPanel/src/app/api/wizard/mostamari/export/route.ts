@@ -18,6 +18,10 @@ import {
   MOSTAMARI_EXPORT_FORMATS,
 } from "@/lib/lab/mostamari-export";
 import { mostamariApproveProgress } from "@/lib/lab/mostamari-writes";
+import {
+  buildMostamariPersonReportXlsx,
+  mostamariPersonReportFilename,
+} from "@/lib/lab/mostamari-person-report";
 
 export const runtime = "nodejs";
 /** Long exports (large PayedContinusPayment) — allow extended streaming. */
@@ -70,6 +74,47 @@ export async function GET(req: Request) {
 
   /** Unapproved → fill Excel/CSV from *_Draft (not empty live). */
   const tableOpts = { preferDraft: !approved };
+
+  if (format === "person-report") {
+    try {
+      if (url.searchParams.get("estimate") === "1") {
+        const rows = await countMostamariExportRows(
+          trId,
+          "all",
+          "all",
+          tableOpts,
+        );
+        const bytes = Math.max(4096, rows * 120);
+        return Response.json({
+          ok: true,
+          trId,
+          format,
+          preferDraft: tableOpts.preferDraft,
+          rows,
+          estBytes: bytes,
+          estSizeFa: formatExportSizeFa(bytes),
+          message: `${rows.toLocaleString("fa-IR")} ردیف · فرم گزارش اکسل`,
+        });
+      }
+      const buf = await buildMostamariPersonReportXlsx(trId);
+      const filename = mostamariPersonReportFilename(trId);
+      return new Response(new Uint8Array(buf), {
+        status: 200,
+        headers: {
+          "Content-Type":
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "Content-Disposition": `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+          "X-PayDisk-Format": "person-report",
+          "X-PayDisk-Pay-Source": tableOpts.preferDraft ? "draft" : "live",
+        },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return Response.json({ ok: false, message: msg }, { status: 500 });
+    }
+  }
 
   // Fast size probe for the UI (no file body).
   if (url.searchParams.get("estimate") === "1") {

@@ -76,6 +76,18 @@ export function formatTxnTitleFa(title: unknown) {
   );
 }
 
+/**
+ * Jalali month label for report headers, e.g. «شهریور ماه».
+ * Input: Gregorian YYYY-MM-DD (MakeOverTransactions.Date).
+ */
+export function formatJalaliMonthTitleFa(isoYmd: string): string {
+  const raw = String(isoYmd || "").trim().slice(0, 10);
+  const shamsi = isoToShamsi(raw);
+  if (!shamsi) return "—";
+  const month = JALALI_MONTHS_FA[shamsi.jm - 1] || "";
+  return month ? `${month} ماه` : "—";
+}
+
 /** Default wizard title: «یارانه مراکز شبانه روزی ۱۴۰۵/۸/۲۶» */
 export function defaultYaraneTxnTitle(shortFa: string, isoYmd: string) {
   const type = shortFa.trim();

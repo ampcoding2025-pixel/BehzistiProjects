@@ -793,7 +793,12 @@ export function mostamariExportFilename(
   const nationSuffix =
     nationScope === "all" ? "" : `-${nationMeta?.fileSuffix || nationScope}`;
   const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-  const prefix = format === "moheb-csv" ? "mostamari-moheb" : "mostamari-paylist";
+  const prefix =
+    format === "moheb-csv"
+      ? "mostamari-moheb"
+      : format === "person-report"
+        ? "mostamari-person-report"
+        : "mostamari-paylist";
   const partSuffix =
     win.part && win.parts && win.parts > 1
       ? `-par${String(win.part).padStart(2, "0")}`

@@ -13,8 +13,11 @@ import { FaDataTable } from "@/components/FaDataTable";
 import { LoadingBlock, LoadingSpinner } from "@/components/LoadingSpinner";
 import { PersianDatePicker } from "@/components/PersianDatePicker";
 import { MostamariDisketteDownloadDialog } from "@/components/MostamariDisketteDownloadDialog";
+import { MostamariPersonReportTable } from "@/components/MostamariPersonReportTable";
 import { SayahMatchPanel } from "@/components/SayahMatchPanel";
+import { downloadRowsAsXlsx } from "@/lib/client/download-xlsx";
 import { UiSelect } from "@/components/UiSelect";
+import type { MostamariPersonReportResult } from "@/lib/lab/mostamari-person-report";
 import {
   MOSTAMARI_TYPES,
   getMostamariType,
@@ -22,7 +25,10 @@ import {
   inferMostamariTypeFromTitle,
   mostamariTypeSelectLabel,
   nextPipelineStep,
+  parseMostamariTypeIdsFromText,
+  recoverMostamariMultiTypes,
   pipelineForType,
+  pipelineForTypes,
   prevPipelineStep,
   stepIndexInPipeline,
   type MostamariStepId,
@@ -184,6 +190,19 @@ export function MostamariWizard() {
   const [typeId, setTypeId] = useState<MostamariTypeId | "">(
     urlType || inferredFromKy || "",
   );
+  /** Multi-select on type step (yarane-style). Primary = typeId = first. */
+  const [selectedTypeIds, setSelectedTypeIds] = useState<MostamariTypeId[]>(
+    () => {
+      const typesQ = (searchParams.get("types") || "")
+        .split(/[,،\s]+/)
+        .map((s) => s.trim())
+        .filter((s): s is MostamariTypeId => !!getMostamariType(s));
+      if (typesQ.length) return typesQ;
+      const one = urlType || inferredFromKy;
+      return one && getMostamariType(one) ? [one as MostamariTypeId] : [];
+    },
+  );
+  const [createConfirmOpen, setCreateConfirmOpen] = useState(false);
   /** ACL-filtered types from API — empty until /me or wizard meta loads. */
   const [allowedTypes, setAllowedTypes] = useState<typeof MOSTAMARI_TYPES>([]);
   const [typesAclReady, setTypesAclReady] = useState(false);
@@ -200,6 +219,8 @@ export function MostamariWizard() {
   const [yearMonth, setYearMonth] = useState(defaultYearMonth());
   const [peerTrId, setPeerTrId] = useState("");
   const [busy, setBusy] = useState(false);
+  /** Separate so cancel btn doesn't spin on other actions. */
+  const [cancelBusy, setCancelBusy] = useState(false);
   /** Panel-local work (e.g. سیاح) — locks step nav without hijacking other button spinners. */
   const [panelBusy, setPanelBusy] = useState(false);
   const [loadingTxn, setLoadingTxn] = useState(false);
@@ -294,8 +315,12 @@ export function MostamariWizard() {
       totalMoney: number;
     }>
   >([]);
+  const [personReport, setPersonReport] =
+    useState<MostamariPersonReportResult | null>(null);
   const [familyAliveTotal, setFamilyAliveTotal] = useState(0);
   const [familyMoneyGrandTotal, setFamilyMoneyGrandTotal] = useState(0);
+  const [deadCount, setDeadCount] = useState(0);
+  const [deadMoneySum, setDeadMoneySum] = useState(0);
   /** Ops IsDead=0 filter for base-pension Excel report (slower). */
   const [familyAliveOnly, setFamilyAliveOnly] = useState(false);
   /** Calculate-step progress (SP is opaque — mix row probe + time estimate). */
@@ -346,11 +371,30 @@ export function MostamariWizard() {
   const [sayahChecked, setSayahChecked] = useState(false);
   const [sayahGateOk, setSayahGateOk] = useState(false);
 
-  const selectedType = useMemo(
-    () => (typeId ? getMostamariType(typeId) : null),
-    [typeId],
+  const selectedTypes = useMemo(
+    () =>
+      selectedTypeIds
+        .map((id) => getMostamariType(id))
+        .filter((t): t is NonNullable<typeof t> => !!t),
+    [selectedTypeIds],
   );
-  const pipeline = useMemo(() => pipelineForType(typeId || null), [typeId]);
+  const selectedType = useMemo(
+    () => selectedTypes[0] || (typeId ? getMostamariType(typeId) : null),
+    [selectedTypes, typeId],
+  );
+  const pipeline = useMemo(
+    () =>
+      selectedTypeIds.length > 1
+        ? pipelineForTypes(selectedTypeIds)
+        : pipelineForType(typeId || selectedTypeIds[0] || null),
+    [selectedTypeIds, typeId],
+  );
+
+  useEffect(() => {
+    const primary = selectedTypeIds[0] || "";
+    if (primary && primary !== typeId) setTypeId(primary);
+    if (!selectedTypeIds.length && typeId) setTypeId("");
+  }, [selectedTypeIds, typeId]);
   const idx = stepIndexInPipeline(pipeline, step);
   const currentStep = pipeline[idx] || pipeline[0];
   const isLastStep =
@@ -861,13 +905,69 @@ export function MostamariWizard() {
 
   useEffect(() => {
     if (!typesAclReady || txnCreated) return;
-    if (typeId && allowedTypes.length && !allowedTypes.some((t) => t.id === typeId)) {
-      setTypeId("");
+    if (allowedTypes.length) {
+      const allowed = new Set(allowedTypes.map((t) => t.id));
+      const filtered = selectedTypeIds.filter((id) => allowed.has(id));
+      if (filtered.length !== selectedTypeIds.length) {
+        setSelectedTypeIds(filtered);
+        setTypeId(filtered[0] || "");
+      }
     }
-    if (!typeId && allowedTypes.length === 1) {
-      setTypeId(allowedTypes[0]!.id);
+    if (
+      selectedTypeIds.length === 0 &&
+      allowedTypes.length === 1 &&
+      !typeId
+    ) {
+      const only = allowedTypes[0]!.id;
+      setSelectedTypeIds([only]);
+      setTypeId(only);
     }
-  }, [typesAclReady, allowedTypes, typeId, txnCreated]);
+  }, [
+    typesAclReady,
+    allowedTypes,
+    typeId,
+    selectedTypeIds,
+    txnCreated,
+  ]);
+
+  async function createMostamariTxn() {
+    const primary = selectedTypeIds[0];
+    if (!primary || !selectedTypes.length) return;
+    const createTitle =
+      title.trim() ||
+      (selectedTypes.length === 1
+        ? defaultMostamariTxnTitle(selectedTypes[0]!.shortFa, date)
+        : defaultMostamariTxnTitle(
+            `چند نوع (${selectedTypes.length})`,
+            date,
+          ));
+    if (!createTitle) return;
+    const data = await post({
+      action: "create",
+      title: createTitle,
+      date,
+      typeId: primary,
+      typeIds: selectedTypeIds,
+    });
+    if (!data) return;
+    setTitle(createTitle);
+    setCreateConfirmOpen(false);
+    const newId = Number(data.trId);
+    setTrId(newId);
+    try {
+      sessionStorage.setItem(
+        `paydisk-mst-types-${newId}`,
+        JSON.stringify(selectedTypeIds),
+      );
+    } catch {
+      /* ignore */
+    }
+    setStep("sayahMatch");
+    const typesQ = selectedTypeIds.join(",");
+    router.replace(
+      `/request/new?family=mostamari&trId=${newId}&type=${primary}&types=${encodeURIComponent(typesQ)}&step=sayahMatch`,
+    );
+  }
 
   const loadMeta = useCallback(async () => {
     try {
@@ -974,7 +1074,72 @@ export function MostamariWizard() {
           `${h.Title || ""} ${h.Description || ""}`,
         ) || "";
       // Prefer server inference / title over a stale empty URL type.
-      setTypeId(fromHeader || fromTitle || urlType || "");
+      const resolvedType = (fromHeader || fromTitle || urlType || "") as
+        | MostamariTypeId
+        | "";
+      setTypeId(resolvedType);
+      const typesFromUrl = (searchParams.get("types") || "")
+        .split(/[,،\s]+/)
+        .map((s) => s.trim())
+        .filter((s): s is MostamariTypeId => !!getMostamariType(s));
+      let typesFromStore: MostamariTypeId[] = [];
+      try {
+        const raw = sessionStorage.getItem(`paydisk-mst-types-${id}`);
+        if (raw) {
+          const parsed = JSON.parse(raw) as unknown;
+          if (Array.isArray(parsed)) {
+            typesFromStore = parsed
+              .map((x) => String(x))
+              .filter((s): s is MostamariTypeId => !!getMostamariType(s));
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+      const typesFromDesc = parseMostamariTypeIdsFromText(
+        `${h.Title || ""} ${h.Description || ""}`,
+      );
+      const seed =
+        typesFromUrl[0] ||
+        typesFromDesc[0] ||
+        typesFromStore[0] ||
+        resolvedType ||
+        "";
+      const recovered = recoverMostamariMultiTypes({
+        title: String(h.Title || ""),
+        description: String(h.Description || ""),
+        selected:
+          typesFromUrl.length > 1
+            ? typesFromUrl
+            : typesFromDesc.length > 1
+              ? typesFromDesc
+              : typesFromStore.length > 1
+                ? typesFromStore
+                : seed && getMostamariType(seed)
+                  ? [seed as MostamariTypeId]
+                  : [],
+      });
+      // Prefer longest known multi-select (URL → marker → recover → session → single).
+      const candidates = [
+        typesFromUrl,
+        typesFromDesc,
+        recovered,
+        typesFromStore,
+      ].sort((a, b) => b.length - a.length);
+      const best = candidates.find((c) => c.length > 0);
+      if (best?.length) {
+        setSelectedTypeIds(best);
+        try {
+          sessionStorage.setItem(
+            `paydisk-mst-types-${id}`,
+            JSON.stringify(best),
+          );
+        } catch {
+          /* ignore */
+        }
+      } else if (resolvedType && getMostamariType(resolvedType)) {
+        setSelectedTypeIds([resolvedType]);
+      }
       setLabOk(!!data.labWrites);
       if (typeof data.calcDraft === "boolean") setCalcDraft(!!data.calcDraft);
       setDb(data.dbLabel || "");
@@ -996,7 +1161,7 @@ export function MostamariWizard() {
     } finally {
       setLoadingTxn(false);
     }
-  }, [urlType, applyAllowedTypes]);
+  }, [urlType, applyAllowedTypes, searchParams]);
 
   useEffect(() => {
     void loadMeta();
@@ -1081,6 +1246,46 @@ export function MostamariWizard() {
     }
   }
 
+  async function cancelDeleteTxn() {
+    if (!trId || !labOk || cancelBusy) return;
+    const warn = approvedLocked
+      ? `تراکنش #${trId} تایید / علامت‌خورده است.\n\nلغو ایمن:\n۱) پاک شدن پیش‌نویس و محاسبه\n۲) حذف ردیف‌های پرداخت\n۳) حذف هدر تراکنش\n\nبرگشت‌پذیر نیست.`
+      : `لغو و حذف پیش‌نویس #${trId}؟\n\n۱) پاک شدن محاسبه پیش‌نویس\n۲) حذف ردیف‌های محاسبه\n۳) حذف هدر تراکنش\n\nبرگشت‌پذیر نیست.`;
+    if (!window.confirm(warn)) return;
+    if (
+      !window.confirm(`تایید نهایی: تراکنش #${trId} برای همیشه حذف شود؟`)
+    ) {
+      return;
+    }
+    setCancelBusy(true);
+    try {
+      const data = await post({
+        action: "cancel-delete",
+        trId,
+        deleteHeader: true,
+      });
+      if (!data) return;
+      setMsg(data.message || `تراکنش #${trId} حذف شد`);
+      router.replace("/request/new?family=mostamari");
+    } finally {
+      setCancelBusy(false);
+    }
+  }
+
+  const cancelTxnBtn =
+    trId && labOk ? (
+      <button
+        type="button"
+        className="btn btn-danger"
+        disabled={busy || cancelBusy || approveRunning || calcRunning}
+        title="لغو ایمن — حذف محاسبه و هدر"
+        onClick={() => void cancelDeleteTxn()}
+      >
+        {cancelBusy ? <LoadingSpinner size="sm" inline /> : null}
+        لغو و حذف تراکنش
+      </button>
+    ) : null;
+
   async function refreshReview(id: number, aliveOnly = familyAliveOnly) {
     // Default: fast GROUP BY Money (no Person join). alive=1 = ops IsDead=0 (slower).
     const aliveQ = aliveOnly ? "&alive=1" : "";
@@ -1100,7 +1305,15 @@ export function MostamariWizard() {
     );
     setFamilyAliveTotal(Number(data.familyAliveTotal || 0));
     setFamilyMoneyGrandTotal(Number(data.familyMoneyGrandTotal || 0));
+    setDeadCount(Number(data.deadCount || 0));
+    setDeadMoneySum(Number(data.deadMoneySum || 0));
     setFamilyAliveOnly(!!data.familyReportAliveOnly);
+    const pr = data.personReport;
+    setPersonReport(
+      pr && typeof pr === "object" && pr.ok === true
+        ? (pr as MostamariPersonReportResult)
+        : null,
+    );
     if (data.header?.Ky) setKy(data.header.Ky);
     if (data.header?.approved != null) setApproved(!!data.header.approved);
     setMsg(data.message || null);
@@ -1220,7 +1433,7 @@ export function MostamariWizard() {
     try {
       const typeQ = typeId ? `&typeId=${encodeURIComponent(typeId)}` : "";
       const res = await fetch(
-        `/api/wizard/mostamari?action=missing-ibn&trId=${trId}&limit=40${typeQ}`,
+        `/api/wizard/mostamari?action=missing-ibn&trId=${trId}&limit=100${typeQ}`,
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
@@ -1377,27 +1590,67 @@ export function MostamariWizard() {
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">نوع مستمری</h2>
           <div className="max-w-xl">
-            <UiSelect
-              id="mst-type-select"
-              label="انتخاب نوع"
-              searchable={!txnCreated}
-              searchPlaceholder="جستجو با کد محل تأمین یا نام… مثلاً 54 یا اتیسم"
-              placeholder="یک نوع را انتخاب کنید"
-              value={typeId || ""}
-              disabled={txnCreated}
-              options={allowedTypes.map((t) => ({
-                value: t.id,
-                label: mostamariTypeSelectLabel(t),
-                title: `${t.titleFa}${t.ky ? ` · Ky=${t.ky}` : ""}`,
-              }))}
-              onChange={(v) => {
-                if (txnCreated) return;
-                setTypeId(v as MostamariTypeId);
-                setSkipped({});
-              }}
-            />
+            {txnCreated ? (
+              <UiSelect
+                id="mst-type-select"
+                label="انتخاب نوع"
+                searchable={false}
+                placeholder="نوع تراکنش"
+                value={typeId || ""}
+                disabled
+                options={allowedTypes.map((t) => ({
+                  value: t.id,
+                  label: mostamariTypeSelectLabel(t),
+                  title: `${t.titleFa}${t.ky ? ` · Ky=${t.ky}` : ""}`,
+                }))}
+                onChange={() => {}}
+              />
+            ) : (
+              <UiSelect
+                id="mst-type-select"
+                label="انتخاب نوع / محل تأمین"
+                multiple
+                searchable
+                searchPlaceholder="جستجو با کد محل تأمین یا نام… مثلاً 54 یا اتیسم"
+                placeholder="یک یا چند نوع را انتخاب کنید…"
+                value={selectedTypeIds}
+                options={allowedTypes.map((t) => ({
+                  value: t.id,
+                  label: mostamariTypeSelectLabel(t),
+                  title: `${t.titleFa}${t.ky ? ` · Ky=${t.ky}` : ""}`,
+                }))}
+                onChange={(vals) => {
+                  const next = vals
+                    .map((v) => v as MostamariTypeId)
+                    .filter((id) => !!getMostamariType(id));
+                  setSelectedTypeIds(next);
+                  setTypeId(next[0] || "");
+                  setSkipped({});
+                }}
+              />
+            )}
           </div>
-          {selectedType ? (
+          {!txnCreated && selectedTypes.length > 0 ? (
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-2)] px-3 py-3 space-y-2">
+              <div className="text-sm font-semibold">
+                توضیحات انواع انتخاب‌شده
+              </div>
+              <ul className="space-y-2">
+                {selectedTypes.map((t) => (
+                  <li key={t.id} className="text-sm leading-7">
+                    <span className="font-medium">
+                      {mostamariTypeSelectLabel(t)}
+                    </span>
+                    <span className="text-[var(--ink-soft)]">
+                      {" — "}
+                      {t.titleFa}
+                      {t.ky ? ` · Ky=${t.ky}` : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : selectedType ? (
             <p className="text-sm text-[var(--ink-soft)]">
               {mostamariTypeSelectLabel(selectedType)}
               {selectedType.ky ? (
@@ -1429,11 +1682,13 @@ export function MostamariWizard() {
           <NavButtons
             busy={navLocked}
             nextDisabled={
-              !typeId ||
+              selectedTypeIds.length === 0 ||
               (!txnCreated &&
                 (!canCreateAccess ||
                   (allowedTypes.length > 0 &&
-                    !allowedTypes.some((t) => t.id === typeId))))
+                    selectedTypeIds.some(
+                      (id) => !allowedTypes.some((t) => t.id === id),
+                    ))))
             }
             nextLabel={txnCreated ? "ادامه" : undefined}
             onNext={() => {
@@ -1444,18 +1699,18 @@ export function MostamariWizard() {
               }
               if (
                 allowedTypes.length &&
-                typeId &&
-                !allowedTypes.some((t) => t.id === typeId)
+                selectedTypeIds.some(
+                  (id) => !allowedTypes.some((t) => t.id === id),
+                )
               ) {
-                setError("این نوع مستمری برای حساب شما مجاز نیست");
+                setError("یکی از انواع انتخاب‌شده برای حساب شما مجاز نیست");
                 return;
               }
-              if (selectedType) {
+              if (selectedTypes.length === 1 && selectedType) {
                 const nextTitle = defaultMostamariTxnTitle(
                   selectedType.shortFa,
                   date,
                 );
-                // Replace empty / bare type label with legacy «مستمری 5 آبان 1405» form.
                 if (
                   !title.trim() ||
                   title.trim() === selectedType.shortFa ||
@@ -1463,10 +1718,24 @@ export function MostamariWizard() {
                 ) {
                   setTitle(nextTitle);
                 }
+              } else if (selectedTypes.length > 1) {
+                const nextTitle = defaultMostamariTxnTitle(
+                  `چند نوع (${selectedTypes.length})`,
+                  date,
+                );
+                if (
+                  !title.trim() ||
+                  title.trim() === "مستمری سازمان" ||
+                  selectedTypes.some((t) => title.trim() === t.shortFa)
+                ) {
+                  setTitle(nextTitle);
+                }
               }
               setStep("define");
             }}
-          />
+          >
+            {cancelTxnBtn}
+          </NavButtons>
         </div>
       ) : null}
 
@@ -1521,7 +1790,11 @@ export function MostamariWizard() {
           <NavButtons
             onPrev={txnCreated ? undefined : goPrev}
             nextLabel={trId ? "ادامه" : "ثبت تراکنش"}
-            nextDisabled={busy || (!trId && (!title.trim() || !labOk))}
+            nextDisabled={
+              busy ||
+              (!trId &&
+                (!title.trim() || !labOk || selectedTypeIds.length === 0))
+            }
             busy={navLocked}
             actionBusy={busy && !trId}
             onNext={async () => {
@@ -1529,29 +1802,12 @@ export function MostamariWizard() {
                 goNext();
                 return;
               }
-              const createTitle =
-                title.trim() ||
-                (selectedType
-                  ? defaultMostamariTxnTitle(selectedType.shortFa, date)
-                  : "");
-              if (!createTitle) return;
-              const data = await post({
-                action: "create",
-                title: createTitle,
-                date,
-                typeId,
-              });
-              if (!data) return;
-              setTitle(createTitle);
-              const newId = Number(data.trId);
-              setTrId(newId);
-              setStep("sayahMatch");
-              // step=sayahMatch in URL so remount after replace does not skip تطبیق شبا
-              router.replace(
-                `/request/new?family=mostamari&trId=${newId}&type=${typeId}&step=sayahMatch`,
-              );
+              if (!selectedTypeIds.length) return;
+              setCreateConfirmOpen(true);
             }}
-          />
+          >
+            {cancelTxnBtn}
+          </NavButtons>
         </div>
       ) : null}
 
@@ -1594,38 +1850,103 @@ export function MostamariWizard() {
             sayahPrimary={bankActionActive !== "missing-ibn"}
             onSayahClick={() => setBankActionActive(null)}
             besideSayah={
-              <button
-                type="button"
-                className={`btn ${bankActionActive === "missing-ibn" ? "btn-primary" : "btn-ghost"}`}
-                disabled={
-                  !trId ||
-                  approvedLocked ||
-                  (busy && bankActionActive === "missing-ibn") ||
-                  panelBusy
-                }
-                title={
-                  approvedLocked
-                    ? "پس از تایید قفل است"
-                    : !trId
-                      ? "ابتدا تراکنش را ثبت کنید"
-                      : "نمایش ردیف‌های فاقد شبا"
-                }
-                onClick={() => {
-                  setBankActionActive("missing-ibn");
-                  setMissingPage(1);
-                  void runMissingIbn();
-                }}
-              >
-                {busy && bankActionActive === "missing-ibn" ? (
-                  <LoadingSpinner size="sm" inline />
+              <>
+                <button
+                  type="button"
+                  className={`btn ${bankActionActive === "missing-ibn" ? "btn-primary" : "btn-ghost"}`}
+                  disabled={
+                    !trId ||
+                    approvedLocked ||
+                    (busy && bankActionActive === "missing-ibn") ||
+                    panelBusy
+                  }
+                  title={
+                    approvedLocked
+                      ? "پس از تایید قفل است"
+                      : !trId
+                        ? "ابتدا تراکنش را ثبت کنید"
+                        : "نمایش ردیف‌های فاقد شبا"
+                  }
+                  onClick={() => {
+                    setBankActionActive("missing-ibn");
+                    setMissingPage(1);
+                    void runMissingIbn();
+                  }}
+                >
+                  {busy && bankActionActive === "missing-ibn" ? (
+                    <LoadingSpinner size="sm" inline />
+                  ) : null}
+                  نمایش فاقد شبا
+                </button>
+                {cancelTxnBtn ? (
+                  <span className="ms-auto inline-flex">{cancelTxnBtn}</span>
                 ) : null}
-                نمایش فاقد شبا
-              </button>
+              </>
             }
           />
           {missingIbnQueried ? (
             <div className="panel p-5 space-y-3">
-              <h3 className="text-sm font-semibold">فاقد شبا</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold">فاقد شبا</h3>
+                {missingIbn.length ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost text-xs"
+                    title="دانلود اکسل مغایرت فاقد شبا"
+                    onClick={() => {
+                      const stamp = new Date()
+                        .toISOString()
+                        .slice(0, 10)
+                        .replace(/-/g, "");
+                      downloadRowsAsXlsx({
+                        filename: `missing-ibn-${trId}-${stamp}`,
+                        sheetName: "فاقد شبا",
+                        columns: [
+                          "MismatchReason",
+                          "NIDMadadjo",
+                          "ReceiverNID",
+                          "nidSame",
+                          "FirstName",
+                          "LastName",
+                          "AccountNumber",
+                          "Money",
+                          "CenterTitle",
+                          "ProvinceTitle",
+                          "PersonId",
+                        ],
+                        columnTitles: {
+                          MismatchReason: "علت مغایرت",
+                          NIDMadadjo: "کد ملی مددجو",
+                          ReceiverNID: "کد ملی صاحب حساب",
+                          nidSame: "یکسان؟",
+                          FirstName: "نام",
+                          LastName: "نام خانوادگی",
+                          AccountNumber: "شماره حساب",
+                          Money: "مبلغ",
+                          CenterTitle: "مرکز",
+                          ProvinceTitle: "استان",
+                          PersonId: "شناسه شخص",
+                        },
+                        rows: missingIbn.map((r) => {
+                          const cid = String(r.NIDMadadjo ?? "").trim();
+                          const recv = String(r.ReceiverNID ?? "").trim();
+                          return {
+                            ...r,
+                            nidSame:
+                              cid && recv
+                                ? cid === recv
+                                  ? "بله"
+                                  : "خیر"
+                                : "—",
+                          };
+                        }),
+                      });
+                    }}
+                  >
+                    دانلود مغایرت
+                  </button>
+                ) : null}
+              </div>
               {!missingIbn.length ? (
                 <p className="text-sm text-[var(--ink-soft)]">
                   {busy && bankActionActive === "missing-ibn"
@@ -1636,6 +1957,7 @@ export function MostamariWizard() {
               {missingIbn.length ? (
               <FaDataTable
                 columns={[
+                  "MismatchReason",
                   "NIDMadadjo",
                   "ReceiverNID",
                   "nidSame",
@@ -1648,6 +1970,7 @@ export function MostamariWizard() {
                   "PersonId",
                 ]}
                 columnTitles={{
+                  MismatchReason: "علت مغایرت",
                   NIDMadadjo: "کد ملی مددجو",
                   ReceiverNID: "کد ملی صاحب حساب",
                   nidSame: "یکسان؟",
@@ -1778,7 +2101,7 @@ export function MostamariWizard() {
             actionPrimary
             actionDisabled={
               !trId ||
-              !typeId ||
+              selectedTypeIds.length === 0 ||
               !labOk ||
               calcRunning ||
               approvedLocked ||
@@ -1790,7 +2113,46 @@ export function MostamariWizard() {
             busy={navLocked}
             actionBusy={calcRunning || busy}
             onAction={async () => {
-              if (!trId || !typeId) return;
+              if (!trId) return;
+              // Prefer stored multi-select (create) if step state lost a type.
+              let calcTypeIds = selectedTypeIds;
+              try {
+                const raw = sessionStorage.getItem(
+                  `paydisk-mst-types-${trId}`,
+                );
+                if (raw) {
+                  const parsed = JSON.parse(raw) as unknown;
+                  if (Array.isArray(parsed)) {
+                    const stored = parsed
+                      .map((x) => String(x))
+                      .filter((s): s is MostamariTypeId =>
+                        !!getMostamariType(s),
+                      );
+                    if (stored.length > calcTypeIds.length) {
+                      calcTypeIds = stored;
+                    }
+                  }
+                }
+              } catch {
+                /* ignore */
+              }
+              calcTypeIds = recoverMostamariMultiTypes({
+                title,
+                description: null,
+                selected: calcTypeIds,
+              });
+              if (calcTypeIds.length > selectedTypeIds.length) {
+                setSelectedTypeIds(calcTypeIds);
+                try {
+                  sessionStorage.setItem(
+                    `paydisk-mst-types-${trId}`,
+                    JSON.stringify(calcTypeIds),
+                  );
+                } catch {
+                  /* ignore */
+                }
+              }
+              if (!calcTypeIds.length) return;
               if (approvedLocked) {
                 setError("پس از تایید نمی‌توان محاسبه را دوباره اجرا کرد.");
                 return;
@@ -1801,14 +2163,18 @@ export function MostamariWizard() {
                 );
                 if (!ok) return;
               }
-              const expectedRows =
-                typeId === "mst-base" || typeId === "mst-hadafmandi"
-                  ? 1_600_000
-                  : typeId === "mst-emdad"
-                    ? 80_000
-                    : 50_000;
-              const expectedSec =
-                typeId === "mst-base" || typeId === "mst-hadafmandi" ? 90 : 60;
+              const expectedRows = calcTypeIds.some(
+                (id) => id === "mst-base" || id === "mst-hadafmandi",
+              )
+                ? 1_600_000
+                : calcTypeIds.includes("mst-emdad")
+                  ? 80_000
+                  : 50_000;
+              const expectedSec = calcTypeIds.some(
+                (id) => id === "mst-base" || id === "mst-hadafmandi",
+              )
+                ? 90
+                : 60;
               setCalcRunning(true);
               setCalcPct(1);
               setCalcElapsed(0);
@@ -1850,7 +2216,8 @@ export function MostamariWizard() {
                 const data = await post({
                   action: "calculate",
                   trId,
-                  typeId,
+                  typeId: calcTypeIds[0],
+                  typeIds: calcTypeIds,
                 });
                 if (!data) return;
                 setPayedRows(Number(data.payedRows || 0) > 0 ? 1 : 0);
@@ -1880,7 +2247,9 @@ export function MostamariWizard() {
             nextLabel="ادامه"
             nextDisabled={payedRows <= 0 || calcRunning}
             onNext={goNext}
-          />
+          >
+            {cancelTxnBtn}
+          </NavButtons>
         </div>
       ) : null}
 
@@ -1944,8 +2313,38 @@ export function MostamariWizard() {
                 <span className="ui-switch__state">فقط در قید حیات</span>
               </button>
             ) : null}
+            {cancelTxnBtn}
           </NavButtons>
-          <div>
+          <div className="space-y-4">
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div className="rounded-xl border border-[var(--line)] p-3">
+                <div className="text-xs text-[var(--ink-soft)]">
+                  فوت‌شدگان (حذف از محاسبه)
+                </div>
+                <div className="font-semibold mt-1 text-lg">
+                  {deadCount.toLocaleString("fa-IR")}
+                </div>
+              </div>
+              <div className="rounded-xl border border-[var(--line)] p-3">
+                <div className="text-xs text-[var(--ink-soft)]">
+                  جمع مبلغ فوت‌شدگان
+                </div>
+                <div className="font-semibold mt-1 text-lg">
+                  {deadMoneySum.toLocaleString("fa-IR")}
+                </div>
+              </div>
+            </div>
+
+            {personReport ? (
+              <div>
+                <MostamariPersonReportTable report={personReport} />
+                <p className="text-[11px] text-[var(--ink-soft)] mt-2 leading-5">
+                  خلاصه به‌ازای هر محل تأمین، سپس فرم گزارش با صفحه‌بندی
+                  ۵تایی. دانلود اکسل کامل از دیسکت (قالب «فرم گزارش»).
+                </p>
+              </div>
+            ) : null}
+
             {typeId === "mst-base" ? (
               <>
                 <div className="text-sm font-semibold text-center mb-2">
@@ -2021,23 +2420,25 @@ export function MostamariWizard() {
                   </p>
                 )}
               </>
-            ) : (
-              <>
-                <div className="text-sm font-semibold mb-2">توزیع مبلغ</div>
-                {busy && !moneyHist.length ? (
-                  <LoadingBlock label="بارگذاری توزیع مبلغ…" />
-                ) : moneyHist.length ? (
-                  (() => {
-                    const histCntTotal = moneyHist.reduce(
-                      (s, r) => s + Number(r.cnt || 0),
-                      0,
-                    );
-                    const histMoneyTotal = moneyHist.reduce(
-                      (s, r) =>
-                        s + Number(r.cnt || 0) * Number(r.Money || 0),
-                      0,
-                    );
-                    return (
+            ) : !personReport ? (
+              busy && !moneyHist.length ? (
+                <LoadingBlock label="بارگذاری گزارش…" />
+              ) : moneyHist.length ? (
+                (() => {
+                  const histCntTotal = moneyHist.reduce(
+                    (s, r) => s + Number(r.cnt || 0),
+                    0,
+                  );
+                  const histMoneyTotal = moneyHist.reduce(
+                    (s, r) =>
+                      s + Number(r.cnt || 0) * Number(r.Money || 0),
+                    0,
+                  );
+                  return (
+                    <div className="space-y-2">
+                      <div className="text-sm font-semibold mb-2">
+                        توزیع مبلغ
+                      </div>
                       <div className="requests-table w-full border border-[var(--line)] rounded-xl overflow-x-auto">
                         <table className="data">
                           <thead>
@@ -2055,7 +2456,9 @@ export function MostamariWizard() {
                               const rowTotal = cnt * money;
                               return (
                                 <tr key={`${money}-${cnt}-${i}`}>
-                                  <td>{(i + 1).toLocaleString("fa-IR")}</td>
+                                  <td>
+                                    {(i + 1).toLocaleString("fa-IR")}
+                                  </td>
                                   <td dir="ltr">
                                     {cnt.toLocaleString("fa-IR")}
                                   </td>
@@ -2083,16 +2486,16 @@ export function MostamariWizard() {
                           </tfoot>
                         </table>
                       </div>
-                    );
-                  })()
-                ) : (
-                  <p className="text-xs text-[var(--ink-soft)]">
-                    گزارشی یافت نشد — «پیش‌نمایش» را بزنید یا محاسبه را دوباره اجرا
-                    کنید.
-                  </p>
-                )}
-              </>
-            )}
+                    </div>
+                  );
+                })()
+              ) : (
+                <p className="text-xs text-[var(--ink-soft)]">
+                  گزارشی یافت نشد — «پیش‌نمایش» را بزنید یا محاسبه را دوباره
+                  اجرا کنید. فرم گزارش افراد فقط برای ۵۱/۵۲/۵۳ است.
+                </p>
+              )
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -2123,7 +2526,9 @@ export function MostamariWizard() {
             }}
             nextLabel="ادامه"
             onNext={goNext}
-          />
+          >
+            {cancelTxnBtn}
+          </NavButtons>
           {!ibnChecked ? (
             <p className="text-xs text-[var(--ink-soft)]">
               هنوز بررسی انجام نشده — دکمهٔ بالا را بزنید.
@@ -2205,6 +2610,7 @@ export function MostamariWizard() {
                 ))}
               </select>
             </label>
+            {cancelTxnBtn}
           </div>
           <FaDataTable
             columns={listColumns}
@@ -2254,7 +2660,9 @@ export function MostamariWizard() {
             onAction={() => void runPairDiff()}
             nextLabel="ادامه"
             onNext={goNext}
-          />
+          >
+            {cancelTxnBtn}
+          </NavButtons>
           {pairOnlyA.length || pairOnlyB.length || pairMoney.length ? (
             <div className="space-y-3">
               <div>
@@ -2344,6 +2752,9 @@ export function MostamariWizard() {
             >
               ادامه
             </button>
+            {cancelTxnBtn ? (
+              <span className="ms-auto inline-flex">{cancelTxnBtn}</span>
+            ) : null}
           </div>
           {bankToken ? (
             <p className="text-xs text-[var(--brand)]" dir="ltr">
@@ -2612,6 +3023,7 @@ export function MostamariWizard() {
                 ))}
               </select>
             </label>
+            {cancelTxnBtn}
           </div>
           <FaDataTable
             columns={listColumns}
@@ -2658,7 +3070,9 @@ export function MostamariWizard() {
               setMsg("پایان مسیر مستمری");
               router.push("/?family=mostamari");
             }}
-          />
+          >
+            {cancelTxnBtn}
+          </NavButtons>
           <div className="grid sm:grid-cols-2 gap-3">
             <Link
               href="/mostamari/returns"
@@ -2713,7 +3127,7 @@ export function MostamariWizard() {
             className="w-full max-w-lg max-h-[85vh] overflow-hidden rounded-2xl bg-white shadow-xl border border-[var(--line)] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-4 py-3 border-b border-[var(--line)] flex items-start justify-between gap-3">
+            <div className="px-4 py-3 border-b border-[var(--line)] flex items-start justify-between gap-3 shrink-0">
               <div>
                 <h2
                   id="mostamari-export-title"
@@ -2743,7 +3157,7 @@ export function MostamariWizard() {
               </button>
             </div>
 
-            <div className="p-4 overflow-auto space-y-4 text-sm">
+            <div className="p-4 overflow-y-auto min-h-0 flex-1 space-y-4 text-sm">
               <div className="rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 space-y-1.5">
                 <p className="text-xs font-semibold">پیشنهاد بر اساس تعداد ردیف</p>
                 <p className="text-xs leading-6 text-[var(--ink-soft)]">
@@ -2841,6 +3255,64 @@ export function MostamariWizard() {
                 onClick={() => setExportModalOpen(false)}
               >
                 انصراف
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {createConfirmOpen ? (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mst-create-confirm-title"
+          onClick={() => !busy && setCreateConfirmOpen(false)}
+        >
+          <div
+            className="panel w-full max-w-lg p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3
+              id="mst-create-confirm-title"
+              className="font-[family-name:var(--font-display)] text-xl"
+            >
+              تایید ایجاد تراکنش
+            </h3>
+            <p className="text-sm leading-7">
+              آیا از ایجاد تراکنش برای{" "}
+              {selectedTypes.length.toLocaleString("fa-IR")} نوع انتخاب‌شده
+              مطمئن هستید؟
+            </p>
+            <ul className="max-h-56 overflow-auto space-y-2 rounded-xl border border-[var(--line)] bg-[var(--paper-2)] px-3 py-3 text-sm">
+              {selectedTypes.map((t) => (
+                <li key={t.id} className="leading-6">
+                  <div className="font-medium">
+                    {mostamariTypeSelectLabel(t)}
+                  </div>
+                  <div className="text-xs text-[var(--ink-soft)] mt-0.5">
+                    {t.titleFa}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div className="flex flex-wrap gap-2 justify-end">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={busy}
+                onClick={() => setCreateConfirmOpen(false)}
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy || !selectedTypes.length}
+                onClick={() => void createMostamariTxn()}
+              >
+                {busy ? <LoadingSpinner size="sm" inline /> : null}
+                بله، ایجاد کن
               </button>
             </div>
           </div>

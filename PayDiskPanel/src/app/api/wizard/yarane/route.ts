@@ -94,14 +94,17 @@ export async function GET(req: Request) {
       );
     }
 
-    const step = inferWizardStep({
-      payedRows: t.payedRows,
-      key2: t.key2,
-      approved: t.approved,
-    });
     const hasDraft = await yaraneDraftHasRows(t.trId);
     const hasLive = await yaraneLiveHasRows(t.trId);
     const paySource = hasLive ? "live" : hasDraft ? "draft" : "none";
+    // Draft calc rows already counted in loadYaraneWizardTxn; fallback if flag/table race.
+    const effectivePayed =
+      t.payedRows > 0 ? t.payedRows : hasDraft || hasLive ? 1 : 0;
+    const step = inferWizardStep({
+      payedRows: effectivePayed,
+      key2: t.key2,
+      approved: t.approved,
+    });
 
     return NextResponse.json({
       ...base,
@@ -112,13 +115,18 @@ export async function GET(req: Request) {
         key2: t.key2,
         key3: t.key3,
         supplyLocationId: t.supplyLocationId,
-        payedRows: t.payedRows,
+        supplyLocationIds: Array.isArray(t.supplyLocationIds)
+          ? t.supplyLocationIds
+          : t.supplyLocationId
+            ? [t.supplyLocationId]
+            : [],
+        payedRows: effectivePayed > 0 && t.payedRows === 0 ? effectivePayed : t.payedRows,
         supplyCount: t.supplyCount,
         subsidySum: t.subsidySum,
         sampleRows: [],
         samplePage: 1,
         sampleTotalPages: 1,
-        sampleTotal: t.payedRows,
+        sampleTotal: t.payedRows > 0 ? t.payedRows : effectivePayed,
         supplies: [],
         approved: t.approved,
         paySource,
@@ -143,6 +151,8 @@ type Body = {
   date?: string;
   description?: string;
   supplyLocationId?: number;
+  /** Multi-supply calc (CalculateMarakezYarane / draft append). */
+  supplyLocationIds?: number[];
   trId?: number;
   page?: number;
   pageSize?: number;
@@ -223,17 +233,35 @@ export async function POST(req: Request) {
       }
       case "calculate": {
         const trId = Number(body.trId);
-        const supply = Number(body.supplyLocationId);
-        if (!isKnownYaraneSupply(supply)) {
+        const supplyIds = [
+          ...new Set(
+            (
+              Array.isArray(body.supplyLocationIds) && body.supplyLocationIds.length
+                ? body.supplyLocationIds
+                : [body.supplyLocationId]
+            )
+              .map((n) => Number(n))
+              .filter((n) => Number.isFinite(n) && n > 0),
+          ),
+        ];
+        if (!supplyIds.length) {
           return NextResponse.json(
             { ok: false, message: "کد محل تأمین اعتبار نامعتبر است" },
             { status: 400 },
           );
         }
-        if (!canUseSupply(access, supply)) {
-          return forbidden("این نوع تراکنش برای شما مجاز نیست");
+        for (const supply of supplyIds) {
+          if (!isKnownYaraneSupply(supply)) {
+            return NextResponse.json(
+              { ok: false, message: `کد محل تأمین اعتبار نامعتبر است: ${supply}` },
+              { status: 400 },
+            );
+          }
+          if (!canUseSupply(access, supply)) {
+            return forbidden(`این نوع تراکنش برای شما مجاز نیست: #${supply}`);
+          }
         }
-        const result = await labCalculateYarane(trId, supply);
+        const result = await labCalculateYarane(trId, supplyIds);
         clearYaraneDeviationCache(trId);
         return NextResponse.json({
           ok: true,

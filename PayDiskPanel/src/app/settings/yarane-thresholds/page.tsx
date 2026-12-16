@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
+import { YaraneReportFormatsPanel } from "@/components/YaraneReportFormatsPanel";
 import { YaraneThresholdsPanel } from "@/components/YaraneThresholdsPanel";
 
 export default function YaraneThresholdsSettingsPage() {
@@ -13,7 +14,7 @@ export default function YaraneThresholdsSettingsPage() {
         { label: "مبالغ یارانه" },
       ]}
     >
-      <div className="space-y-4 max-w-5xl">
+      <div className="space-y-6 max-w-5xl">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className="font-[family-name:var(--font-display)] text-2xl">
             مبالغ یارانه (سقف و کف)
@@ -23,6 +24,7 @@ export default function YaraneThresholdsSettingsPage() {
           </Link>
         </div>
         <YaraneThresholdsPanel />
+        <YaraneReportFormatsPanel />
       </div>
     </AppShell>
   );

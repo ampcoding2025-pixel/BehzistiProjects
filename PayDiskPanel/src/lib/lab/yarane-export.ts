@@ -5,12 +5,18 @@ import { getReadPool, sql } from "@/lib/db/pool";
 import {
   YARANE_EXPORT_FORMATS,
   YARANE_EXPORT_IBN_SCOPES,
+  YARANE_EXPORT_NATION_SCOPES,
   type YaraneExportFormat,
   type YaraneExportIbnScope,
+  type YaraneExportNationScope,
 } from "@/lib/yarane/export-formats";
 
-export type { YaraneExportFormat, YaraneExportIbnScope };
-export { YARANE_EXPORT_FORMATS, YARANE_EXPORT_IBN_SCOPES };
+export type { YaraneExportFormat, YaraneExportIbnScope, YaraneExportNationScope };
+export {
+  YARANE_EXPORT_FORMATS,
+  YARANE_EXPORT_IBN_SCOPES,
+  YARANE_EXPORT_NATION_SCOPES,
+};
 
 /** Armaghan ListExporMarakez BCP target folder. */
 export function yaraneDisketteUncRoot(): string {
@@ -62,7 +68,7 @@ export const YARANE_ARMAGHAN_LIST_SELECT = `
 
 function csvEscape(
   v: unknown,
-  format: Exclude<YaraneExportFormat, "financial-doc">,
+  format: Exclude<YaraneExportFormat, "financial-doc" | "budget-form">,
   col: Col,
 ): string {
   let s = v == null ? "" : String(v);
@@ -80,13 +86,15 @@ function csvEscape(
 
 function rowLine(
   row: Record<string, unknown>,
-  format: Exclude<YaraneExportFormat, "financial-doc">,
+  format: Exclude<YaraneExportFormat, "financial-doc" | "budget-form">,
 ): string {
   const sep = format === "tsv" ? "\t" : ",";
   return COLS.map((c) => csvEscape(row[c], format, c)).join(sep);
 }
 
-function headerLine(format: Exclude<YaraneExportFormat, "financial-doc">): string {
+function headerLine(
+  format: Exclude<YaraneExportFormat, "financial-doc" | "budget-form">,
+): string {
   const sep = format === "tsv" ? "\t" : ",";
   // Armaghan writes English header names (FirstName, LastName, …)
   return COLS.map((c) => (format === "tsv" ? c : `"${c}"`)).join(sep);
@@ -94,6 +102,15 @@ function headerLine(format: Exclude<YaraneExportFormat, "financial-doc">): strin
 
 function normalizeIbnScope(scope?: string | null): YaraneExportIbnScope {
   if (scope === "with-ibn" || scope === "without-ibn" || scope === "all") {
+    return scope;
+  }
+  return "all";
+}
+
+function normalizeNationScope(
+  scope?: string | null,
+): YaraneExportNationScope {
+  if (scope === "iranian" || scope === "non-iranian" || scope === "all") {
     return scope;
   }
   return "all";
@@ -110,23 +127,44 @@ export function yaraneIbnScopeSql(scope: YaraneExportIbnScope): string {
   return "";
 }
 
+/** Predicate on Person.IsIranian (same as mostamari diskette). */
+export function yaraneNationScopeSql(scope: YaraneExportNationScope): string {
+  if (scope === "iranian") {
+    return `AND ISNULL(Person.IsIranian, 0) = 1`;
+  }
+  if (scope === "non-iranian") {
+    return `AND ISNULL(Person.IsIranian, 0) = 0`;
+  }
+  return "";
+}
+
 function ibnScopeSql(scope: YaraneExportIbnScope): string {
   return yaraneIbnScopeSql(scope);
 }
 
 /**
  * Stream diskette rows matching Armaghan ListExporMarakez column set.
- * Optional ibnScope only filters rows (with/without/all); columns stay Armaghan.
+ * Optional ibnScope / nationScope filter rows; columns stay Armaghan.
+ * `payTable` = live or draft (`dbo.PayedMakeOvers_Draft`).
  */
 export async function* iterateYaranePayListExport(
   trId: number,
   format: YaraneExportFormat,
   ibnScope: YaraneExportIbnScope = "all",
+  opts?: {
+    payTable?: "dbo.PayedMakeOvers" | "dbo.PayedMakeOvers_Draft";
+    nationScope?: YaraneExportNationScope;
+  },
 ): AsyncGenerator<string, void, unknown> {
   if (!Number.isFinite(trId) || trId <= 0) {
     throw new Error("TransactionId نامعتبر");
   }
   const scope = normalizeIbnScope(ibnScope);
+  const nation = normalizeNationScope(opts?.nationScope);
+  const payTable =
+    opts?.payTable === "dbo.PayedMakeOvers_Draft"
+      ? "dbo.PayedMakeOvers_Draft"
+      : "dbo.PayedMakeOvers";
 
   if (format === "financial-doc") {
     // Binary .xlsx is served by the export route via buildYaraneFinancialDocXlsx.
@@ -137,14 +175,21 @@ export async function* iterateYaranePayListExport(
     yield* iterateYaraneFinancialDocExport(trId, scope);
     return;
   }
+  if (format === "budget-form") {
+    throw new Error("فرم بودجه فقط به‌صورت فایل اکسل از مسیر export باینری سرو می‌شود");
+  }
 
   const scopePred = ibnScopeSql(scope);
+  const nationPred = yaraneNationScopeSql(nation).replace(/Person\./g, "per.");
   const pool = await getReadPool();
 
   if (format === "csv" || format === "csv-excel") {
     yield "\uFEFF";
   }
-  const listFormat = format as Exclude<YaraneExportFormat, "financial-doc">;
+  const listFormat = format as Exclude<
+    YaraneExportFormat,
+    "financial-doc" | "budget-form"
+  >;
   yield `${headerLine(listFormat)}\r\n`;
 
   let offset = 0;
@@ -157,19 +202,21 @@ export async function* iterateYaranePayListExport(
     const rs = await req.query(`
       ;WITH page_ids AS (
         SELECT p.Id
-        FROM dbo.PayedMakeOvers p WITH (NOLOCK)
+        FROM ${payTable} p WITH (NOLOCK)
         INNER JOIN dbo.Center cntr WITH (NOLOCK) ON p.CenterId = cntr.CenterId
+        INNER JOIN dbo.Person per WITH (NOLOCK) ON per.ID = p.PersonId
         INNER JOIN dbo.CenterSubCatagory ssc WITH (NOLOCK)
           ON ssc.CenterSubCatagoryId = cntr.CenterSubCatagoryId
         WHERE p.TransactionId = @id
           ${scopePred.replace(/Center\./g, "cntr.")}
+          ${nationPred}
         ORDER BY p.Id DESC
         OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
       )
       SELECT
         ${YARANE_ARMAGHAN_LIST_SELECT}
       FROM page_ids pid
-      INNER JOIN dbo.PayedMakeOvers AS p WITH (NOLOCK) ON p.Id = pid.Id
+      INNER JOIN ${payTable} AS p WITH (NOLOCK) ON p.Id = pid.Id
       INNER JOIN dbo.Person AS per WITH (NOLOCK) ON per.ID = p.PersonId
       INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON cntr.CenterId = p.CenterId
       INNER JOIN dbo.City AS cit WITH (NOLOCK) ON cit.CityId = cntr.CityID
@@ -194,13 +241,19 @@ export function yaraneExportFilename(
   trId: number,
   format: YaraneExportFormat,
   ibnScope: YaraneExportIbnScope = "all",
+  opts?: { draft?: boolean; nationScope?: YaraneExportNationScope },
 ) {
   const meta = YARANE_EXPORT_FORMATS.find((f) => f.id === format);
   const scopeMeta = YARANE_EXPORT_IBN_SCOPES.find((s) => s.id === ibnScope);
+  const nation = normalizeNationScope(opts?.nationScope);
+  const nationMeta = YARANE_EXPORT_NATION_SCOPES.find((s) => s.id === nation);
   const ext = meta?.ext || "csv";
   const suffix = scopeMeta?.fileSuffix || "all";
+  const nationSuffix =
+    nation === "all" ? "" : `-${nationMeta?.fileSuffix || nation}`;
   const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-  return `yarane-paylist-${trId}-${suffix}-${stamp}.${ext}`;
+  const kind = opts?.draft ? "draft" : "paylist";
+  return `yarane-${kind}-${trId}-${suffix}${nationSuffix}-${stamp}.${ext}`;
 }
 
 export function yaraneExportMime(format: YaraneExportFormat) {
@@ -214,6 +267,12 @@ export function parseYaraneExportIbnScope(
   raw: string | null | undefined,
 ): YaraneExportIbnScope {
   return normalizeIbnScope((raw || "").toLowerCase());
+}
+
+export function parseYaraneExportNationScope(
+  raw: string | null | undefined,
+): YaraneExportNationScope {
+  return normalizeNationScope((raw || "").toLowerCase());
 }
 
 /**

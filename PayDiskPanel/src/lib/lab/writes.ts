@@ -22,6 +22,7 @@ import {
   YARANE_ARMAGHAN_LIST_COLS,
   YARANE_ARMAGHAN_LIST_SELECT,
 } from "@/lib/lab/yarane-export";
+import { buildYaraneCenterReport } from "@/lib/lab/yarane-center-report";
 
 /** True when the active DB may create/calculate/mark list (lab or HQ writes). */
 export function labWritesEnabled() {
@@ -54,13 +55,63 @@ function requireLab() {
   }
 }
 
-/** EXEC CalculateMarakezYarane (_Draft when PAYDISK_CALC_DRAFT=true). */
-export async function labCalculateYarane(trId: number, supplyLocationId: number) {
+/**
+ * Draft INSERT for one supply without wiping other supplies on the same TrId.
+ * Matches CalculateMarakezYarane_Draft body (per-supply DELETE + INSERT).
+ */
+async function insertYaraneDraftSupply(trId: number, supplyLocationId: number) {
+  const pool = await getWritePool();
+  const req = pool.request();
+  req.timeout = 600_000;
+  req.input("id", sql.BigInt, trId);
+  req.input("sid", sql.BigInt, supplyLocationId);
+  return req.query(`
+    DELETE FROM dbo.PayedMakeOvers_Draft
+    WHERE TransactionId = @id
+      AND MakeOverSupplyLocationId = @sid;
+
+    INSERT INTO dbo.PayedMakeOvers_Draft (
+      PersonId, UserRegistrarId, RegistrationDateTime,
+      MakeOverSupplyLocationId, MakeOverActivityId, FromDate,
+      CenterId, Detail, LocalSubsidy, UniverseSubsidy,
+      IsNoName, IsSpecial, DefenitionId, Mosharekat,
+      TransactionId, NewUniversalSubsidy, Ver, CenterAccount, BankId
+    )
+    SELECT
+      MO.PersonId, MO.UserRegistrarId, MO.RegistrationDateTime,
+      MO.MakeOverSupplyLocationId, MO.MakeOverActivityId, MO.FromDate,
+      cntr.CenterId, ISNULL(MO.Detail, N''), MO.LocalSubsidy, MO.UniverseSubsidy,
+      MO.IsNoName, MO.IsSpecial, MO.DefenitionId, MO.Mosharekat,
+      @id, MO.UniverseSubsidy, 1, cntr.Account, cntr.BankId
+    FROM dbo.MakeOver AS MO WITH (NOLOCK)
+    INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON cntr.CenterId = MO.CenterId
+    INNER JOIN dbo.Person AS Person WITH (NOLOCK) ON Person.ID = MO.PersonId
+    WHERE MO.MakeOverSupplyLocationId = @sid
+      AND Person.IsDead = 0
+      AND MO.UniverseSubsidy > 0;
+  `);
+}
+
+/** EXEC CalculateMarakezYarane (_Draft when PAYDISK_CALC_DRAFT=true). Supports multi-supply. */
+export async function labCalculateYarane(
+  trId: number,
+  supplyLocationId: number | number[],
+) {
   requireLab();
   if (!Number.isFinite(trId) || trId <= 0) throw new Error("TransactionId نامعتبر");
-  if (!Number.isFinite(supplyLocationId) || supplyLocationId <= 0) {
-    throw new Error("SupplyLocationId نامعتبر");
-  }
+  const supplyIds = [
+    ...new Set(
+      (Array.isArray(supplyLocationId)
+        ? supplyLocationId
+        : [supplyLocationId]
+      )
+        .map(Number)
+        .filter((n) => Number.isFinite(n) && n > 0),
+    ),
+  ];
+  if (!supplyIds.length) throw new Error("SupplyLocationId نامعتبر");
+  const primarySupply = supplyIds[0]!;
+
   // Live already written → dry-run only (no Draft INSERT).
   if (isCalcDraftEnabled() && (await yaraneLiveHasRows(trId))) {
     const pool = await getReadPool();
@@ -81,7 +132,8 @@ export async function labCalculateYarane(trId: number, supplyLocationId: number)
       proc: "CalculateMarakezYarane_Draft",
       draft: true as const,
       trId,
-      supplyLocationId,
+      supplyLocationId: primarySupply,
+      supplyLocationIds: supplyIds,
       ms: Date.now() - started,
       rowsAffected: 0,
       payedRows,
@@ -90,17 +142,41 @@ export async function labCalculateYarane(trId: number, supplyLocationId: number)
     };
   }
 
-  // Draft mode: clear this TrId's yarane draft before calc (SP also deletes by TrId).
+  const started = Date.now();
+  let rowsAffected = 0;
+  let proc: string;
+
   if (isCalcDraftEnabled()) {
     try {
       await labExecProc("ClearYaraneDraft", { trId });
     } catch {
       /* empty / missing SP */
     }
+    // Multi (or single): per-supply draft insert so rows accumulate.
+    for (const sid of supplyIds) {
+      const rs = await insertYaraneDraftSupply(trId, sid);
+      const ra = rs.rowsAffected;
+      rowsAffected += Number(
+        Array.isArray(ra) ? ra[0] || 0 : ra || 0,
+      );
+    }
+    proc = "CalculateMarakezYarane_Draft";
+  } else {
+    proc = "CalculateMarakezYarane";
+    for (const sid of supplyIds) {
+      const exec = await labExecProc(proc as AllowedSqlProc, {
+        trId,
+        supplyLocationId: sid,
+      });
+      rowsAffected += Number(exec.rowsAffected || 0);
+    }
   }
 
-  const proc = draftProcName("CalculateMarakezYarane") as AllowedSqlProc;
-  const exec = await labExecProc(proc, { trId, supplyLocationId });
+  try {
+    await purgeDeadYaranePayRows(trId, isCalcDraftEnabled());
+  } catch {
+    /* soft */
+  }
   const payTable = await resolveYaranePayTable(trId);
 
   const pool = await getWritePool();
@@ -121,13 +197,41 @@ export async function labCalculateYarane(trId: number, supplyLocationId: number)
     proc,
     draft: isCalcDraftEnabled(),
     trId,
-    supplyLocationId,
-    ms: exec.ms,
-    rowsAffected: exec.rowsAffected,
+    supplyLocationId: primarySupply,
+    supplyLocationIds: supplyIds,
+    ms: Date.now() - started,
+    rowsAffected,
     payedRows,
     supplyCount,
-    message: `${proc} اجرا شد — ${isCalcDraftEnabled() ? "پیش‌نویس" : "PayedMakeOvers"}=${payedRows}`,
+    message: `${proc} اجرا شد — ${supplyIds.length.toLocaleString("fa-IR")} محل تأمین · ${isCalcDraftEnabled() ? "پیش‌نویس" : "PayedMakeOvers"}=${payedRows.toLocaleString("fa-IR")}`,
   };
+}
+
+/** Drop IsDead=1 yarane pay rows after calc (safe; MakeOver source untouched). */
+async function purgeDeadYaranePayRows(
+  trId: number,
+  preferDraft: boolean,
+): Promise<number> {
+  if (!Number.isFinite(trId) || trId <= 0) return 0;
+  const pool = await getWritePool();
+  const table = preferDraft ? "dbo.PayedMakeOvers_Draft" : "dbo.PayedMakeOvers";
+  const req = pool.request();
+  req.timeout = 120_000;
+  req.input("id", sql.Int, trId);
+  try {
+    const rs = await req.query(`
+      DELETE pay
+      FROM ${table} AS pay
+      INNER JOIN dbo.Person AS p WITH (NOLOCK) ON p.ID = pay.PersonId
+      WHERE pay.TransactionId = @id
+        AND ISNULL(p.IsDead, 0) = 1;
+      SELECT @@ROWCOUNT AS removed;
+    `);
+    return Number(rs.recordset?.[0]?.removed ?? 0);
+  } catch (err) {
+    if (preferDraft) return purgeDeadYaranePayRows(trId, false);
+    throw err;
+  }
 }
 
 /** Whitelisted Calculate* SP (lab only). Long-running — 30 min request timeout. */
@@ -418,6 +522,33 @@ export async function labReviewYarane(
   const payedRows = Number(a.payedRows || 0);
   const totalPages = Math.max(1, Math.ceil(payedRows / pageSize) || 1);
 
+  /** Excluded dead people for this txn's supply(ies) — from MakeOver source. */
+  let deadCount = 0;
+  let deadSubsidySum = 0;
+  try {
+    const deadReq = pool.request();
+    deadReq.timeout = 60_000;
+    deadReq.input("id", sql.Int, trId);
+    const deadRs = await deadReq.query(`
+      SELECT
+        COUNT_BIG(*) AS deadCount,
+        SUM(CONVERT(bigint, ISNULL(mo.UniverseSubsidy, 0))) AS deadSum
+      FROM dbo.MakeOver AS mo WITH (NOLOCK)
+      INNER JOIN dbo.Person AS per WITH (NOLOCK) ON per.ID = mo.PersonId
+      WHERE ISNULL(per.IsDead, 0) = 1
+        AND mo.MakeOverSupplyLocationId IN (
+          SELECT DISTINCT MakeOverSupplyLocationId
+          FROM ${payTable} WITH (NOLOCK)
+          WHERE TransactionId = @id
+            AND MakeOverSupplyLocationId IS NOT NULL
+        )
+    `);
+    deadCount = Number(deadRs.recordset[0]?.deadCount || 0);
+    deadSubsidySum = Number(deadRs.recordset[0]?.deadSum || 0);
+  } catch {
+    /* soft — report still usable without dead stats */
+  }
+
   if (payedRows === 0) {
     return {
       ok: true as const,
@@ -426,6 +557,8 @@ export async function labReviewYarane(
       payedRows: 0,
       supplyCount: 0,
       subsidySum: 0,
+      deadCount,
+      deadSubsidySum,
       supplies: [],
       sampleRows: [] as Record<string, unknown>[],
       page,
@@ -433,6 +566,7 @@ export async function labReviewYarane(
       total: 0,
       totalPages: 1,
       readyToApprove: false,
+      centerReport: null,
       message: "هنوز ردیف محاسبه‌ای نیست — محاسبه را اجرا کنید",
     };
   }
@@ -440,16 +574,17 @@ export async function labReviewYarane(
   const supplies = pool.request();
   supplies.input("id", sql.Int, trId);
   const supplyRows = await supplies.query(`
-    SELECT TOP 20
+    SELECT TOP 50
       p.MakeOverSupplyLocationId AS Id,
       ISNULL(s.MakeOverSupplyLocationTitle, N'(نامشخص)') AS Title,
-      COUNT(*) AS cnt
+      COUNT_BIG(*) AS cnt,
+      SUM(CONVERT(bigint, ISNULL(p.UniverseSubsidy, 0))) AS subsidySum
     FROM ${payTable} p WITH (NOLOCK)
     LEFT JOIN dbo.MakeOverSupplyLocation s WITH (NOLOCK)
       ON s.MakeOverSupplyLocationId = p.MakeOverSupplyLocationId
     WHERE p.TransactionId = @id
     GROUP BY p.MakeOverSupplyLocationId, s.MakeOverSupplyLocationTitle
-    ORDER BY COUNT(*) DESC
+    ORDER BY COUNT_BIG(*) DESC
   `);
 
   let sampleRows: Record<string, unknown>[] = [];
@@ -462,7 +597,7 @@ export async function labReviewYarane(
       SELECT
         p.Id, Person.FirstName, Person.LastName, Person.NID,
         Center.CenterTitle, City.CityTitle, Province.ProvinceTitle,
-        p.LocalSubsidy, p.UniverseSubsidy,
+        p.UniverseSubsidy,
         p.MakeOverSupplyLocationId
       FROM ${payTable} AS p WITH (NOLOCK)
       INNER JOIN dbo.Person WITH (NOLOCK) ON p.PersonId = Person.ID
@@ -476,6 +611,15 @@ export async function labReviewYarane(
     sampleRows = sampleRs.recordset as Record<string, unknown>[];
   }
 
+  let centerReport = null as Awaited<
+    ReturnType<typeof buildYaraneCenterReport>
+  >;
+  try {
+    centerReport = await buildYaraneCenterReport(trId);
+  } catch {
+    centerReport = null;
+  }
+
   return {
     ok: true as const,
     trId,
@@ -483,6 +627,8 @@ export async function labReviewYarane(
     payedRows,
     supplyCount: Number(a.supplyCount || 0),
     subsidySum: Number(a.subsidySum || 0),
+    deadCount,
+    deadSubsidySum,
     supplies: supplyRows.recordset,
     sampleRows,
     page,
@@ -490,6 +636,7 @@ export async function labReviewYarane(
     total: payedRows,
     totalPages,
     readyToApprove: payedRows > 0,
+    centerReport,
     message: `${payedRows.toLocaleString("fa-IR")} ردیف محاسبه آماده بررسی است`,
   };
 }
@@ -541,10 +688,12 @@ export async function labYaranePersonList(
   req.input("id", sql.Int, trId);
   req.input("offset", sql.Int, offset);
   req.input("pageSize", sql.Int, pageSize);
-  // Same 11 columns as Armaghan ListExporMarakez / diskette CSV
+  // Armaghan diskette cols + wizard preview extras (Tel / active).
   const result = await req.query(`
     SELECT
-      ${YARANE_ARMAGHAN_LIST_SELECT}
+      ${YARANE_ARMAGHAN_LIST_SELECT},
+      LTRIM(RTRIM(ISNULL(cntr.Tel, N''))) AS Tel,
+      CASE WHEN ISNULL(cntr.IsEnabled, 0) = 1 THEN N'فعال' ELSE N'غیرفعال' END AS CenterActive
     FROM ${payTable} AS p WITH (NOLOCK)
     INNER JOIN dbo.Person AS per WITH (NOLOCK) ON per.ID = p.PersonId
     INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON cntr.CenterId = p.CenterId
@@ -566,7 +715,7 @@ export async function labYaranePersonList(
     pageSize,
     total,
     totalPages,
-    columns: [...YARANE_ARMAGHAN_LIST_COLS],
+    columns: [...YARANE_ARMAGHAN_LIST_COLS, "Tel", "CenterActive"],
     rows: result.recordset as Record<string, unknown>[],
     message:
       ibnScope === "without-ibn"
@@ -847,7 +996,6 @@ export async function labCancelYaraneTransaction(
   if (!hdr.recordset[0]) {
     throw new Error(`تراکنش #${trId} یافت نشد`);
   }
-
   const beforePayed = Number(
     (
       await pool

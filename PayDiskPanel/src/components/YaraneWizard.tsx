@@ -21,13 +21,17 @@ import {
 } from "@/lib/wizard/yarane-types";
 import {
   MOSTAMARI_EXPORT_IBN_SCOPES,
+  MOSTAMARI_EXPORT_NATION_SCOPES,
   suggestMostamariExport,
   type MostamariExportIbnScope,
+  type MostamariExportNationScope,
 } from "@/lib/mostamari/export-formats";
 import {
   YARANE_EXPORT_FORMATS,
   type YaraneExportFormat,
 } from "@/lib/yarane/export-formats";
+import { YaraneCenterReportTable } from "@/components/YaraneCenterReportTable";
+import type { YaraneCenterReportResult } from "@/lib/lab/yarane-center-report";
 import { UiSelect } from "@/components/UiSelect";
 
 type Family = "yarane" | "mostamari" | null;
@@ -44,22 +48,8 @@ function stepIndex(id: WizardStepId) {
   return WIZARD_STEPS.findIndex((s) => s.id === id);
 }
 
-function SupplySelect({
-  id,
-  value,
-  onChange,
-  docTypes,
-  extraTypes,
-  disabled,
-}: {
-  id: string;
-  value: number | "";
-  onChange: (v: number | "") => void;
-  docTypes: YaraneDocType[];
-  extraTypes: YaraneDocType[];
-  disabled?: boolean;
-}) {
-  const options = [
+function supplySelectOptions(docTypes: YaraneDocType[], extraTypes: YaraneDocType[]) {
+  return [
     ...docTypes.map((t) => ({
       value: String(t.supplyLocationId),
       label: `#${t.supplyLocationId} · ${t.shortFa}`,
@@ -71,6 +61,56 @@ function SupplySelect({
       title: `${t.titleFa || t.shortFa} · خارج از فهرست اصلی سند`,
     })),
   ];
+}
+
+function SupplySelect({
+  id,
+  value,
+  onChange,
+  docTypes,
+  extraTypes,
+  disabled,
+  multiple,
+}: {
+  id: string;
+  value: number | "";
+  onChange: (v: number | "") => void;
+  docTypes: YaraneDocType[];
+  extraTypes: YaraneDocType[];
+  disabled?: boolean;
+  multiple?: false;
+} | {
+  id: string;
+  value: number[];
+  onChange: (v: number[]) => void;
+  docTypes: YaraneDocType[];
+  extraTypes: YaraneDocType[];
+  disabled?: boolean;
+  multiple: true;
+}) {
+  const options = supplySelectOptions(docTypes, extraTypes);
+  if (multiple) {
+    return (
+      <UiSelect
+        id={id}
+        multiple
+        searchable={!disabled}
+        searchPlaceholder="جستجوی کد یا عنوان…"
+        placeholder="یک یا چند محل تأمین را انتخاب کنید…"
+        value={value.map(String)}
+        options={options}
+        disabled={disabled}
+        onChange={(vals) => {
+          if (disabled) return;
+          onChange(
+            vals
+              .map(Number)
+              .filter((n) => Number.isFinite(n) && n > 0),
+          );
+        }}
+      />
+    );
+  }
   return (
     <UiSelect
       id={id}
@@ -129,6 +169,16 @@ export function YaraneWizard() {
   const [supplyLocationId, setSupplyLocationId] = useState<number | "">(
     () => (urlType && urlType > 0 ? urlType : ""),
   );
+  /** Multi-select on create (one txn, several supplies in draft calc). */
+  const [selectedSupplyIds, setSelectedSupplyIds] = useState<number[]>(() =>
+    urlType && urlType > 0 ? [urlType] : [],
+  );
+  const [createConfirmOpen, setCreateConfirmOpen] = useState(false);
+  const [supplyBreakdown, setSupplyBreakdown] = useState<
+    Array<{ Id: number; Title: string; cnt: number; subsidySum: number }>
+  >([]);
+  const [centerReport, setCenterReport] =
+    useState<YaraneCenterReportResult | null>(null);
   /** After leaving «محل تأمین»، supply (and family) stay read-only. */
   const [priorStepsLocked, setPriorStepsLocked] = useState(
     () => !!(urlTrId || (urlType && urlType > 0)),
@@ -137,6 +187,8 @@ export function YaraneWizard() {
   const [date, setDate] = useState(todayIso());
   const [trId, setTrId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Separate from review/calc busy so cancel btn doesn't spin on «بروزرسانی خلاصه». */
+  const [cancelBusy, setCancelBusy] = useState(false);
   const [loadingTxn, setLoadingTxn] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -145,6 +197,8 @@ export function YaraneWizard() {
   const [payedRows, setPayedRows] = useState(0);
   const [supplyCount, setSupplyCount] = useState(0);
   const [subsidySum, setSubsidySum] = useState(0);
+  const [deadCount, setDeadCount] = useState(0);
+  const [deadSubsidySum, setDeadSubsidySum] = useState(0);
   const [sampleRows, setSampleRows] = useState<Record<string, unknown>[]>([]);
   const [samplePage, setSamplePage] = useState(1);
   const [sampleTotalPages, setSampleTotalPages] = useState(1);
@@ -171,6 +225,13 @@ export function YaraneWizard() {
   /** ACL: تنظیمات دسترسی → دانلود دیسکت */
   const [canDownloadDisketteAccess, setCanDownloadDisketteAccess] =
     useState(true);
+  /** ACL: تنظیمات دسترسی → دانلود پیش‌نویس */
+  const [canDownloadDraftAccess, setCanDownloadDraftAccess] = useState(false);
+  /** Export modal: live diskette vs draft table */
+  const [exportFromDraft, setExportFromDraft] = useState(false);
+  /** Same nationality filter as mostamari diskette dialog */
+  const [exportNationScope, setExportNationScope] =
+    useState<MostamariExportNationScope>("all");
   const [isAdmin, setIsAdmin] = useState(false);
   /** null = unrestricted; [] = none; number[] = granted یارانه supplies */
   const [allowedSupplyIds, setAllowedSupplyIds] = useState<number[] | null>(null);
@@ -230,6 +291,29 @@ export function YaraneWizard() {
     );
   }, [supplyLocationId, docTypes, extraTypes]);
 
+  const selectedTypes = useMemo(() => {
+    const ids =
+      selectedSupplyIds.length > 0
+        ? selectedSupplyIds
+        : supplyLocationId !== ""
+          ? [Number(supplyLocationId)]
+          : [];
+    return ids
+      .map(
+        (id) =>
+          docTypes.find((t) => t.supplyLocationId === id) ||
+          extraTypes.find((t) => t.supplyLocationId === id) ||
+          getYaraneDocType(id),
+      )
+      .filter((t): t is YaraneDocType => !!t);
+  }, [selectedSupplyIds, supplyLocationId, docTypes, extraTypes]);
+
+  const calcSupplyIds = useMemo(() => {
+    if (selectedSupplyIds.length > 0) return selectedSupplyIds;
+    if (supplyLocationId !== "") return [Number(supplyLocationId)];
+    return [];
+  }, [selectedSupplyIds, supplyLocationId]);
+
   const idx = stepIndex(step);
 
   const loadTxn = useCallback(async (id: number) => {
@@ -246,6 +330,7 @@ export function YaraneWizard() {
         setCanCreate(!!data.access.canCreate);
         setCanApproveAccess(!!data.access.canApprove);
         setCanDownloadDisketteAccess(data.access.canDownloadDiskette !== false);
+        setCanDownloadDraftAccess(!!data.access.canDownloadDraft);
         setIsAdmin(data.access.role === "admin");
       }
       if (!res.ok || !data.ok || !data.transaction) {
@@ -286,7 +371,10 @@ export function YaraneWizard() {
         // After calc, known API supply from pay rows is authoritative.
         const apiKnown = fromApi > 0 && !!getYaraneDocType(fromApi);
         const urlKnown = fromUrl > 0 && !!getYaraneDocType(fromUrl);
-        const hasPay = Number(t.payedRows || 0) > 0;
+        const hasPay =
+          Number(t.payedRows || 0) > 0 ||
+          t.paySource === "draft" ||
+          t.paySource === "live";
         let nextSupply =
           hasPay && fromApi > 0
             ? fromApi
@@ -301,6 +389,14 @@ export function YaraneWizard() {
         }
         if (nextSupply > 0) {
           setSupplyLocationId(nextSupply);
+          const multiIds = Array.isArray(t.supplyLocationIds)
+            ? (t.supplyLocationIds as unknown[])
+                .map(Number)
+                .filter((n) => Number.isFinite(n) && n > 0)
+            : [];
+          setSelectedSupplyIds(
+            multiIds.length > 0 ? multiIds : [nextSupply],
+          );
           setPriorStepsLocked(!!getYaraneDocType(nextSupply) && hasPay);
           const want = `/request/new?trId=${Number(t.trId)}&type=${nextSupply}`;
           if (
@@ -311,12 +407,17 @@ export function YaraneWizard() {
           }
         } else {
           setSupplyLocationId("");
+          setSelectedSupplyIds([]);
           setPriorStepsLocked(false);
         }
       }
       setPayedRows(Number(t.payedRows || 0));
       setSupplyCount(Number(t.supplyCount || 0));
       setSubsidySum(Number(t.subsidySum || 0));
+      setDeadCount(Number(t.deadCount || 0));
+      setDeadSubsidySum(Number(t.deadSubsidySum || 0));
+      setSupplyBreakdown([]);
+      setCenterReport(null);
       setSampleRows(t.sampleRows || []);
       setSamplePage(Number(t.samplePage || 1));
       setSampleTotalPages(Number(t.sampleTotalPages || 1));
@@ -354,6 +455,10 @@ export function YaraneWizard() {
     setStep("family");
     setFamily(null);
     setSupplyLocationId("");
+    setSelectedSupplyIds([]);
+    setSupplyBreakdown([]);
+    setCenterReport(null);
+    setCreateConfirmOpen(false);
     setPriorStepsLocked(false);
     setTitle("");
     setDate(todayIso());
@@ -361,6 +466,8 @@ export function YaraneWizard() {
     setPayedRows(0);
     setSupplyCount(0);
     setSubsidySum(0);
+    setDeadCount(0);
+    setDeadSubsidySum(0);
     setSampleRows([]);
     setSamplePage(1);
     setSampleTotalPages(1);
@@ -375,6 +482,8 @@ export function YaraneWizard() {
     setListActionActive(null);
     setExportModalOpen(false);
     setExportBusy(false);
+    setExportFromDraft(false);
+    setExportNationScope("all");
     setApproved(false);
     setKey2(null);
     setKey3(null);
@@ -399,9 +508,10 @@ export function YaraneWizard() {
       if (Array.isArray(d.types)) setDocTypes(d.types);
       if (Array.isArray(d.extraTypes)) setExtraTypes(d.extraTypes);
       if (d.access) {
-          setCanCreate(!!d.access.canCreate);
-          setCanApproveAccess(!!d.access.canApprove);
-          setCanDownloadDisketteAccess(d.access.canDownloadDiskette !== false);
+        setCanCreate(!!d.access.canCreate);
+        setCanApproveAccess(!!d.access.canApprove);
+        setCanDownloadDisketteAccess(d.access.canDownloadDiskette !== false);
+        setCanDownloadDraftAccess(!!d.access.canDownloadDraft);
         setIsAdmin(d.access.role === "admin");
         if ("allowedSupplyIds" in d.access) {
           setAllowedSupplyIds(
@@ -477,32 +587,56 @@ export function YaraneWizard() {
     }
   }
 
-  async function createTxn() {
-    if (!selectedType) return;
+  async function createTxn(ids?: number[]) {
+    const supplyIds =
+      ids && ids.length
+        ? ids
+        : selectedSupplyIds.length
+          ? selectedSupplyIds
+          : selectedType
+            ? [selectedType.supplyLocationId]
+            : [];
+    if (!supplyIds.length) return;
+    const types = supplyIds
+      .map((id) => getYaraneDocType(id))
+      .filter((t): t is YaraneDocType => !!t);
+    if (!types.length) return;
+    const primary = types[0]!;
     const defaultTitle =
-      title.trim() || defaultYaraneTxnTitle(selectedType.shortFa, date);
+      title.trim() ||
+      (types.length === 1
+        ? defaultYaraneTxnTitle(primary.shortFa, date)
+        : defaultYaraneTxnTitle(
+            `چند محل تأمین (${types.length})`,
+            date,
+          ));
+    // Compact multi ids so nvarchar(100) Description keeps all for reload.
+    const description = (
+      types.length === 1
+        ? `#${primary.supplyLocationId} · ${primary.shortFa || primary.titleFa || ""}`
+        : types.map((t) => `#${t.supplyLocationId}`).join(",")
+    ).slice(0, 100);
     const data = await post("create", {
       title: defaultTitle,
       date,
-      // Persist supply id in Description so reload does not fuzzy-match junk HQ rows.
-      description: `#${selectedType.supplyLocationId} · ${selectedType.shortFa || selectedType.titleFa || ""}`.slice(
-        0,
-        100,
-      ),
-      supplyLocationId: selectedType.supplyLocationId,
+      description,
+      supplyLocationId: primary.supplyLocationId,
     });
     if (!data) return;
     const newId = Number(data.result.trId);
     setTitle(defaultTitle);
     setTrId(newId);
-    if (data.result.supplyLocationId) {
-      setSupplyLocationId(Number(data.result.supplyLocationId));
-    } else {
-      setSupplyLocationId(selectedType.supplyLocationId);
-    }
+    setSelectedSupplyIds(supplyIds);
+    setSupplyLocationId(primary.supplyLocationId);
+    setCreateConfirmOpen(false);
     setStep("sayahMatch");
+    setMsg(
+      types.length > 1
+        ? `تراکنش #${newId} با ${types.length.toLocaleString("fa-IR")} محل تأمین ثبت شد`
+        : `تراکنش #${newId} ثبت شد`,
+    );
     router.replace(
-      `/request/new?trId=${newId}&type=${selectedType.supplyLocationId}`,
+      `/request/new?trId=${newId}&type=${primary.supplyLocationId}`,
     );
   }
 
@@ -639,23 +773,26 @@ export function YaraneWizard() {
     ) : null;
 
   async function runCalculate() {
-    if (!trId || supplyLocationId === "") return;
+    if (!trId || !calcSupplyIds.length) return;
     if (approved) {
       setError("پس از تایید نمی‌توان محاسبه را دوباره اجرا کرد.");
       return;
     }
     const data = await post("calculate", {
       trId,
-      supplyLocationId: Number(supplyLocationId),
+      supplyLocationId: calcSupplyIds[0],
+      supplyLocationIds: calcSupplyIds,
     });
     if (!data) return;
-    setPayedRows(Number(data.result.payedRows || 0));
+    const nextPayed = Number(data.result.payedRows || 0);
+    setPayedRows(nextPayed);
     setSupplyCount(Number(data.result.supplyCount || 0));
     setCheckShowDeviations(false);
     setCheckDevRows([]);
     if (data.result?.dryRun) setPaySource("live");
     else if (data.result?.draft) setPaySource("draft");
-    else if (Number(data.result.payedRows || 0) > 0) setPaySource("live");
+    else if (nextPayed > 0) setPaySource("live");
+    // Keep Sayah soft-pass — otherwise report/payList stepper jumps back to sayahMatch.
     setStep("report");
     await loadReviewSummary();
   }
@@ -673,6 +810,32 @@ export function YaraneWizard() {
     setPayedRows(Number(data.result.payedRows || 0));
     setSupplyCount(Number(data.result.supplyCount || 0));
     setSubsidySum(Number(data.result.subsidySum || 0));
+    setDeadCount(Number(data.result.deadCount || 0));
+    setDeadSubsidySum(Number(data.result.deadSubsidySum || 0));
+    const supplies = Array.isArray(data.result.supplies)
+      ? (data.result.supplies as Array<Record<string, unknown>>)
+      : [];
+    setSupplyBreakdown(
+      supplies.map((r) => ({
+        Id: Number(r.Id || 0),
+        Title: String(r.Title || ""),
+        cnt: Number(r.cnt || 0),
+        subsidySum: Number(r.subsidySum || 0),
+      })),
+    );
+    // Prefer supply ids from calculated breakdown when present.
+    if (supplies.length > 1) {
+      const ids = supplies
+        .map((r) => Number(r.Id || 0))
+        .filter((n) => n > 0);
+      if (ids.length) setSelectedSupplyIds(ids);
+    }
+    const cr = data.result.centerReport;
+    setCenterReport(
+      cr && typeof cr === "object" && cr.ok === true
+        ? (cr as YaraneCenterReportResult)
+        : null,
+    );
     setSampleRows([]);
     setSampleTotal(Number(data.result.payedRows || 0));
   }
@@ -740,38 +903,116 @@ export function YaraneWizard() {
     [listTotal, payedRows],
   );
 
-  // After approve (Key2) or when calc rows exist — stream export; no Key3/FileName.
+  // After approve (Key2) or when live calc rows exist — stream export; no Key3/FileName.
   const canDownloadDiskette =
     canDownloadDisketteAccess &&
     !!trId &&
-    (approved || payedRows > 0 || listLoaded || listTotal > 0);
+    (approved ||
+      paySource === "live" ||
+      ((payedRows > 0 || listLoaded || listTotal > 0) && paySource !== "draft"));
+  /** Show «دانلود پیش‌نویس» after draft calc (ACL may still deny). */
+  const showDraftDownloadBtn =
+    !!trId && !approved && paySource === "draft" && payedRows > 0;
+  /** ACL: تنظیمات دسترسی → دانلود پیش‌نویس */
+  const canDownloadDraft = showDraftDownloadBtn && canDownloadDraftAccess;
 
-  function openExportModal() {
-    if (!canDownloadDiskette) return;
-    setExportFormat(exportAdvice.format);
+  function denyDraftDownloadAccess() {
+    setMsg(null);
+    setError(
+      "شما دسترسی «دانلود پیش‌نویس» ندارید — از ادمین در تنظیمات دسترسی بخواهید.",
+    );
+  }
+
+  function openExportModal(opts?: { draft?: boolean }) {
+    const fromDraft = !!opts?.draft;
+    if (fromDraft) {
+      if (!showDraftDownloadBtn) return;
+      if (!canDownloadDraftAccess) {
+        denyDraftDownloadAccess();
+        return;
+      }
+    } else if (!canDownloadDiskette) {
+      return;
+    }
+    setError(null);
+    setExportFromDraft(fromDraft);
+    const nextFmt =
+      centerReport
+        ? "budget-form"
+        : fromDraft &&
+            (exportAdvice.format === "financial-doc" ||
+              exportFormat === "financial-doc")
+          ? "csv-excel"
+          : exportAdvice.format === "financial-doc" ||
+              exportAdvice.format === "budget-form"
+            ? "csv-excel"
+            : exportAdvice.format;
+    setExportFormat(nextFmt);
+    setExportNationScope("all");
     setExportModalOpen(true);
   }
 
   async function startDisketteDownload(
     format: YaraneExportFormat,
     ibnScope: MostamariExportIbnScope,
+    opts?: { draft?: boolean; nationScope?: MostamariExportNationScope },
   ) {
-    if (!canDownloadDiskette || !trId) return;
-    const scopeLabel =
-      MOSTAMARI_EXPORT_IBN_SCOPES.find((s) => s.id === ibnScope)?.labelFa ||
-      ibnScope;
+    const fromDraft = opts?.draft ?? exportFromDraft;
+    const nationScope = opts?.nationScope ?? exportNationScope;
+    if (fromDraft) {
+      if (!trId || !showDraftDownloadBtn) return;
+      if (!canDownloadDraftAccess) {
+        denyDraftDownloadAccess();
+        return;
+      }
+      if (format === "financial-doc") {
+        setError("سند مالی فقط پس از تایید از جدول live");
+        return;
+      }
+    } else if (!canDownloadDiskette || !trId) {
+      return;
+    }
+    const isBudget = format === "budget-form";
+    const scopeLabel = isBudget
+      ? "فرم بودجه"
+      : MOSTAMARI_EXPORT_IBN_SCOPES.find((s) => s.id === ibnScope)?.labelFa ||
+        ibnScope;
+    const nationLabel = isBudget
+      ? "—"
+      : MOSTAMARI_EXPORT_NATION_SCOPES.find((s) => s.id === nationScope)
+          ?.labelFa || nationScope;
     const ext =
       YARANE_EXPORT_FORMATS.find((f) => f.id === format)?.ext || "csv";
     setExportBusy(true);
     setExportModalOpen(false);
     setError(null);
-    setMsg(`دانلود دیسکت (${scopeLabel}) شروع شد…`);
-    const url = `/api/wizard/yarane/export?trId=${trId}&format=${encodeURIComponent(format)}&ibn=${encodeURIComponent(ibnScope)}`;
-    const fallback = `yarane-diskette-${trId}.${ext}`;
+    const kindLabel = isBudget
+      ? "فرم بودجه"
+      : fromDraft
+        ? "پیش‌نویس"
+        : "دیسکت";
+    setMsg(
+      isBudget
+        ? `دانلود فرم بودجه شروع شد…`
+        : `دانلود ${kindLabel} (${scopeLabel} · ${nationLabel}) شروع شد…`,
+    );
+    const sourceQ = fromDraft ? "&source=draft" : "";
+    const nationQ = isBudget
+      ? ""
+      : `&nation=${encodeURIComponent(nationScope)}`;
+    const ibnQ = isBudget ? "all" : ibnScope;
+    const url = `/api/wizard/yarane/export?trId=${trId}&format=${encodeURIComponent(format)}&ibn=${encodeURIComponent(ibnQ)}${nationQ}${sourceQ}`;
+    const nationSuffix =
+      !isBudget && nationScope !== "all" ? `-${nationScope}` : "";
+    const fallback = isBudget
+      ? `yarane-budget-form-${trId}.${ext}`
+      : fromDraft
+        ? `yarane-draft-${trId}${nationSuffix}.${ext}`
+        : `yarane-diskette-${trId}${nationSuffix}.${ext}`;
     try {
       const { downloadUrlAsFile } = await import("@/lib/browser-download");
       await downloadUrlAsFile(url, fallback);
-      setMsg(`دانلود دیسکت تمام شد — ${fallback}`);
+      setMsg(`دانلود ${kindLabel} تمام شد — ${fallback}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setMsg(null);
@@ -804,31 +1045,58 @@ export function YaraneWizard() {
   }
 
   async function cancelTxn() {
-    if (!trId || !labOk) return;
-    const ok = window.confirm(
-      `لغو ایمن تراکنش #${trId}؟\n\n۱) پاک شدن Key2/Key3\n۲) حذف ردیف‌های محاسبه (PayedMakeOvers)\n۳) حذف هدر تراکنش\n\nاین کار برگشت‌پذیر نیست.`,
-    );
-    if (!ok) return;
-    const again = window.confirm(
-      `تایید نهایی: تراکنش #${trId} برای همیشه لغو شود؟`,
-    );
-    if (!again) return;
-    const data = await post("cancel", { trId, deleteHeader: true });
-    if (!data) return;
-    setMsg(data.result?.message || `تراکنش #${trId} لغو شد`);
-    clearWizardState();
-    router.replace("/request/new");
+    if (!trId || !labOk || cancelBusy) return;
+    const warn = approved
+      ? `تراکنش #${trId} تایید شده است.\n\nلغو ایمن:\n۱) پاک شدن Key2/Key3\n۲) حذف ردیف‌های محاسبه (live + پیش‌نویس)\n۳) حذف هدر تراکنش\n\nاین کار برگشت‌پذیر نیست.`
+      : `لغو و حذف پیش‌نویس #${trId}؟\n\n۱) پاک شدن محاسبه پیش‌نویس\n۲) حذف ردیف‌های محاسبه\n۳) حذف هدر تراکنش\n\nبرگشت‌پذیر نیست.`;
+    if (!window.confirm(warn)) return;
+    if (
+      !window.confirm(`تایید نهایی: تراکنش #${trId} برای همیشه حذف شود؟`)
+    ) {
+      return;
+    }
+    setCancelBusy(true);
+    setError(null);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/wizard/yarane", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "cancel",
+          trId,
+          deleteHeader: true,
+        }),
+      });
+      const data = await res.json();
+      if (data.db) setDb(String(data.db));
+      if (typeof data.labWrites === "boolean") setLabOk(!!data.labWrites);
+      if (!res.ok || !data.ok) {
+        setError(data.message || "لغو ناموفق");
+        return;
+      }
+      setMsg(data.result?.message || `تراکنش #${trId} لغو شد`);
+      clearWizardState();
+      router.replace("/request/new");
+    } catch {
+      setError("خطای شبکه");
+    } finally {
+      setCancelBusy(false);
+    }
   }
 
   function goToStep(next: WizardStepId) {
     setError(null);
     const normalized = normalizeWizardStep(next);
+    const alreadyCalculated =
+      paySource === "draft" || paySource === "live" || payedRows > 0;
     if (
       normalized !== "sayahMatch" &&
       stepIndex(normalized) > stepIndex("sayahMatch") &&
       !sayahGateOk &&
       !sayahAdminSkip &&
-      !approved
+      !approved &&
+      !alreadyCalculated
     ) {
       setError("ابتدا تطبیق شبا را کامل کنید یا (ادمین) رد شوید");
       setStep("sayahMatch");
@@ -887,18 +1155,22 @@ export function YaraneWizard() {
         style={{ gridTemplateColumns: `repeat(${WIZARD_STEPS.length}, minmax(0, 1fr))` }}
       >
         {WIZARD_STEPS.map((s, i) => {
+          const alreadyCalculated =
+            paySource === "draft" ||
+            paySource === "live" ||
+            payedRows > 0;
           const progressDone = (() => {
             switch (s.id) {
               case "family":
               case "type":
                 return !!trId;
               case "sayahMatch":
-                return payedRows > 0 || approved;
+                return alreadyCalculated || approved;
               case "calculate":
-                return payedRows > 0 || approved;
+                return alreadyCalculated || approved;
               case "report":
               case "payList":
-                return payedRows > 0 || approved || i < idx;
+                return alreadyCalculated || approved || i < idx;
               case "approve":
                 return approved;
               default:
@@ -1026,32 +1298,62 @@ export function YaraneWizard() {
           </h2>
           <div className="field max-w-xl">
             <label htmlFor="yrn-type">کد محل تأمین اعتبار</label>
-            {priorStepsLocked && supplyLocationId !== "" ? (
+            {priorStepsLocked && (supplyLocationId !== "" || selectedTypes.length > 0) ? (
               <>
-                <SupplyLockedLabel
-                  selectedType={selectedType}
-                  supplyLocationId={supplyLocationId}
-                />
+                {selectedTypes.length > 1 ? (
+                  <ul className="mt-2 space-y-2">
+                    {selectedTypes.map((t) => (
+                      <li key={t.supplyLocationId} className="text-sm">
+                        <div className="font-semibold">
+                          #{t.supplyLocationId} · {t.shortFa}
+                        </div>
+                        <div className="text-xs font-normal text-[var(--ink-soft)] mt-0.5 leading-5">
+                          {t.titleFa}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <SupplyLockedLabel
+                    selectedType={selectedType}
+                    supplyLocationId={supplyLocationId}
+                  />
+                )}
                 <p className="text-[11px] text-[var(--ink-soft)] mt-2">
                   انتخاب‌های مراحل قبل قفل است و قابل تغییر نیست.
                 </p>
               </>
-            ) : (
+            ) : trId ? (
               <>
                 <SupplySelect
                   id="yrn-type"
                   value={supplyLocationId}
-                  onChange={setSupplyLocationId}
+                  onChange={(v) => {
+                    setSupplyLocationId(v);
+                    setSelectedSupplyIds(v === "" ? [] : [Number(v)]);
+                  }}
                   docTypes={docTypes}
                   extraTypes={extraTypes}
                 />
-                {trId && supplyLocationId === "" ? (
+                {supplyLocationId === "" ? (
                   <p className="text-[11px] text-[var(--bad)] mt-2 leading-5">
                     محل تأمین این تراکنش از دیتابیس مشخص نشد — قبل از محاسبه یک نوع
                     انتخاب کنید.
                   </p>
                 ) : null}
               </>
+            ) : (
+              <SupplySelect
+                id="yrn-type"
+                multiple
+                value={selectedSupplyIds}
+                onChange={(ids) => {
+                  setSelectedSupplyIds(ids);
+                  setSupplyLocationId(ids[0] ?? "");
+                }}
+                docTypes={docTypes}
+                extraTypes={extraTypes}
+              />
             )}
           </div>
           {!priorStepsLocked && !trId && !docTypes.length && !extraTypes.length ? (
@@ -1059,11 +1361,26 @@ export function YaraneWizard() {
               هیچ نوع تراکنشی برای حساب شما تعریف نشده — از ادمین در تنظیمات دسترسی بخواهید.
             </p>
           ) : null}
-          {!priorStepsLocked && !trId && selectedType ? (
-            <p className="text-sm text-[var(--ink-soft)] leading-7">
-              {selectedType.titleFa}
-              {!selectedType.fromDoc ? " · خارج از فهرست اصلی سند" : ""}
-            </p>
+          {!priorStepsLocked && !trId && selectedTypes.length > 0 ? (
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-2)] px-3 py-3 space-y-2">
+              <div className="text-sm font-semibold">
+                توضیحات محل‌های تأمین انتخاب‌شده
+              </div>
+              <ul className="space-y-2">
+                {selectedTypes.map((t) => (
+                  <li key={t.supplyLocationId} className="text-sm leading-7">
+                    <span className="font-medium">
+                      #{t.supplyLocationId} · {t.shortFa}
+                    </span>
+                    <span className="text-[var(--ink-soft)]">
+                      {" — "}
+                      {t.titleFa}
+                      {!t.fromDoc ? " · خارج از فهرست اصلی سند" : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           ) : null}
           <div className="flex flex-wrap gap-2">
             <button
@@ -1078,25 +1395,49 @@ export function YaraneWizard() {
               type="button"
               className={trId ? "btn btn-ghost" : "btn btn-primary"}
               disabled={
-                supplyLocationId === "" ||
+                (trId
+                  ? supplyLocationId === ""
+                  : selectedSupplyIds.length === 0) ||
                 busy ||
                 (!trId && (!labOk || !canCreate || !date))
               }
               onClick={() => {
-                if (selectedType) {
-                  setTitle(defaultYaraneTxnTitle(selectedType.shortFa, date));
-                }
-                setPriorStepsLocked(true);
                 if (trId) {
+                  setPriorStepsLocked(true);
                   goToStep("sayahMatch");
                   return;
                 }
-                void createTxn();
+                if (!selectedTypes.length) return;
+                if (selectedTypes.length === 1) {
+                  setTitle(
+                    defaultYaraneTxnTitle(selectedTypes[0]!.shortFa, date),
+                  );
+                } else {
+                  setTitle(
+                    defaultYaraneTxnTitle(
+                      `چند محل تأمین (${selectedTypes.length})`,
+                      date,
+                    ),
+                  );
+                }
+                setCreateConfirmOpen(true);
               }}
             >
               {busy && !trId ? <LoadingSpinner size="sm" inline /> : null}
-              {trId ? "ادامه" : "ثبت تراکنش و ادامه"}
+              {trId ? "ادامه" : "ادامه"}
             </button>
+            {trId && labOk ? (
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busy || cancelBusy}
+                title="لغو ایمن — حذف محاسبه و هدر"
+                onClick={() => void cancelTxn()}
+              >
+                {cancelBusy ? <LoadingSpinner size="sm" inline /> : null}
+                لغو و حذف تراکنش
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -1133,21 +1474,35 @@ export function YaraneWizard() {
             </>
           }
           besideSayah={
-            isAdmin && !sayahGateOk ? (
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={busy || sayahBusy}
-                onClick={() => {
-                  setSayahAdminSkip(true);
-                  setSayahChecked(true);
-                  setSayahGateOk(true);
-                  setError(null);
-                }}
-              >
-                رد ادمین
-              </button>
-            ) : null
+            <>
+              {isAdmin && !sayahGateOk ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  disabled={busy || sayahBusy}
+                  onClick={() => {
+                    setSayahAdminSkip(true);
+                    setSayahChecked(true);
+                    setSayahGateOk(true);
+                    setError(null);
+                  }}
+                >
+                  رد ادمین
+                </button>
+              ) : null}
+              {labOk ? (
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  disabled={busy || sayahBusy || cancelBusy}
+                  title="لغو ایمن — حذف محاسبه و هدر"
+                  onClick={() => void cancelTxn()}
+                >
+                  {cancelBusy ? <LoadingSpinner size="sm" inline /> : null}
+                  لغو و حذف تراکنش
+                </button>
+              ) : null}
+            </>
           }
         />
       ) : null}
@@ -1191,15 +1546,17 @@ export function YaraneWizard() {
               شوید.
             </div>
           ) : null}
-          {supplyLocationId === "" && !approved ? (
+          {calcSupplyIds.length === 0 && !approved ? (
             <div className="field max-w-xl space-y-2">
               <label htmlFor="yrn-calc-type">انتخاب محل تأمین برای محاسبه</label>
               <SupplySelect
                 id="yrn-calc-type"
-                value={supplyLocationId}
-                onChange={(v) => {
-                  setSupplyLocationId(v);
-                  if (v !== "") setPriorStepsLocked(true);
+                multiple
+                value={selectedSupplyIds}
+                onChange={(ids) => {
+                  setSelectedSupplyIds(ids);
+                  setSupplyLocationId(ids[0] ?? "");
+                  if (ids.length) setPriorStepsLocked(true);
                 }}
                 docTypes={docTypes}
                 extraTypes={extraTypes}
@@ -1207,6 +1564,23 @@ export function YaraneWizard() {
               <p className="text-xs text-[var(--bad)] leading-5">
                 بدون محل تأمین دکمه محاسبه غیرفعال است — نوع را اینجا انتخاب کنید.
               </p>
+            </div>
+          ) : selectedTypes.length > 0 ? (
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-2)] px-3 py-3 space-y-1.5 text-sm">
+              <div className="font-semibold text-xs text-[var(--ink-soft)]">
+                محل‌های تأمین این محاسبه
+              </div>
+              {selectedTypes.map((t) => (
+                <div key={t.supplyLocationId} className="leading-6">
+                  <span className="font-medium">
+                    #{t.supplyLocationId} · {t.shortFa}
+                  </span>
+                  <span className="text-[var(--ink-soft)]">
+                    {" — "}
+                    {t.titleFa}
+                  </span>
+                </div>
+              ))}
             </div>
           ) : null}
           <div className="flex flex-wrap gap-2">
@@ -1225,19 +1599,21 @@ export function YaraneWizard() {
                 approved ||
                 !labOk ||
                 !trId ||
-                supplyLocationId === "" ||
+                calcSupplyIds.length === 0 ||
                 (!sayahGateOk && !sayahAdminSkip)
               }
               title={
                 approved
                   ? "پس از تایید محاسبه مجدد ممکن نیست"
-                  : supplyLocationId === ""
+                  : calcSupplyIds.length === 0
                     ? "ابتدا محل تأمین اعتبار را انتخاب کنید"
                     : !sayahGateOk && !sayahAdminSkip
                       ? "ابتدا تطبیق شبا را کامل کنید"
                       : !labOk
                         ? "هدف فعلی فقط خواندنی است — lab یا تولید (155) با دسترسی نوشتن را انتخاب کنید"
-                        : "اجرای CalculateMarakezYarane روی دیتابیس فعال"
+                        : calcSupplyIds.length > 1
+                          ? `محاسبه ${calcSupplyIds.length} محل تأمین`
+                          : "اجرای CalculateMarakezYarane روی دیتابیس فعال"
               }
               onClick={runCalculate}
             >
@@ -1246,7 +1622,9 @@ export function YaraneWizard() {
                 ? "محاسبه قفل است"
                 : payedRows > 0
                   ? "اجرای مجدد"
-                  : "اجرای محاسبه"}
+                  : calcSupplyIds.length > 1
+                    ? `اجرای محاسبه (${calcSupplyIds.length.toLocaleString("fa-IR")} محل)`
+                    : "اجرای محاسبه"}
             </button>
             {payedRows > 0 ? (
               <button
@@ -1256,6 +1634,35 @@ export function YaraneWizard() {
                 onClick={() => goToStep("report")}
               >
                 ادامه
+              </button>
+            ) : null}
+            {showDraftDownloadBtn ? (
+              <button
+                type="button"
+                className={`btn btn-ghost${!canDownloadDraftAccess ? " opacity-50" : ""}`}
+                disabled={exportBusy}
+                aria-disabled={!canDownloadDraftAccess}
+                title={
+                  canDownloadDraftAccess
+                    ? "دانلود دیسکت از جدول پیش‌نویس"
+                    : "دسترسی «دانلود پیش‌نویس» ندارید"
+                }
+                onClick={() => openExportModal({ draft: true })}
+              >
+                {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
+                دانلود پیش‌نویس
+              </button>
+            ) : null}
+            {trId && labOk ? (
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busy || cancelBusy}
+                title="لغو ایمن — حذف محاسبه و هدر"
+                onClick={() => void cancelTxn()}
+              >
+                {cancelBusy ? <LoadingSpinner size="sm" inline /> : null}
+                لغو و حذف تراکنش
               </button>
             ) : null}
             {!labOk ? (
@@ -1274,7 +1681,7 @@ export function YaraneWizard() {
             خلاصهٔ محاسبه یارانه (تعداد، مبلغ، محل تأمین). در صورت نیاز جزئیات مغایرت شبا را
             ببینید — تطبیق اصلی در مرحله سیاح انجام شده است.
           </p>
-          <div className="grid sm:grid-cols-3 gap-3">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="rounded-xl border border-[var(--line)] p-3">
               <div className="text-xs text-[var(--ink-soft)]">تعداد ردیف محاسبه</div>
               <div className="font-semibold mt-1 text-lg">
@@ -1284,11 +1691,13 @@ export function YaraneWizard() {
             <div className="rounded-xl border border-[var(--line)] p-3">
               <div className="text-xs text-[var(--ink-soft)]">محل تأمین</div>
               <div className="font-semibold mt-1 text-sm leading-6">
-                {selectedType
-                  ? selectedType.titleFa
-                  : supplyLocationId !== ""
-                    ? `#${supplyLocationId}`
-                    : "—"}
+                {selectedTypes.length > 1
+                  ? `${selectedTypes.length.toLocaleString("fa-IR")} محل تأمین`
+                  : selectedType
+                    ? selectedType.titleFa
+                    : supplyLocationId !== ""
+                      ? `#${supplyLocationId}`
+                      : "—"}
               </div>
             </div>
             <div className="rounded-xl border border-[var(--line)] p-3">
@@ -1297,7 +1706,66 @@ export function YaraneWizard() {
                 {subsidySum.toLocaleString("fa-IR")}
               </div>
             </div>
+            <div className="rounded-xl border border-[var(--line)] p-3">
+              <div className="text-xs text-[var(--ink-soft)]">فوت‌شدگان (حذف از محاسبه)</div>
+              <div className="font-semibold mt-1 text-lg">
+                {deadCount.toLocaleString("fa-IR")}
+              </div>
+              <div className="text-xs text-[var(--ink-soft)] mt-1">
+                جمع مبلغ: {deadSubsidySum.toLocaleString("fa-IR")}
+              </div>
+            </div>
           </div>
+          {supplyBreakdown.length > 1 ? (
+            <div className="requests-table w-full border border-[var(--line)] rounded-xl overflow-x-auto">
+              <table className="data">
+                <thead>
+                  <tr>
+                    <th>ردیف</th>
+                    <th>کد محل تأمین</th>
+                    <th>عنوان</th>
+                    <th>تعداد</th>
+                    <th>جمع یارانه</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {supplyBreakdown.map((r, i) => (
+                    <tr key={`${r.Id}-${i}`}>
+                      <td>{(i + 1).toLocaleString("fa-IR")}</td>
+                      <td dir="ltr">#{r.Id}</td>
+                      <td>{r.Title || "—"}</td>
+                      <td dir="ltr">{r.cnt.toLocaleString("fa-IR")}</td>
+                      <td dir="ltr">
+                        {r.subsidySum.toLocaleString("fa-IR")}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="font-semibold border-t border-[var(--line)]">
+                    <td>جمع</td>
+                    <td />
+                    <td>
+                      {supplyBreakdown.length.toLocaleString("fa-IR")} محل تأمین
+                    </td>
+                    <td dir="ltr">
+                      {supplyBreakdown
+                        .reduce((s, r) => s + r.cnt, 0)
+                        .toLocaleString("fa-IR")}
+                    </td>
+                    <td dir="ltr">
+                      {supplyBreakdown
+                        .reduce((s, r) => s + r.subsidySum, 0)
+                        .toLocaleString("fa-IR")}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          ) : null}
+          {centerReport ? (
+            <YaraneCenterReportTable report={centerReport} />
+          ) : null}
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn btn-ghost" onClick={() => setStep("calculate")}>
               قبلی
@@ -1335,6 +1803,35 @@ export function YaraneWizard() {
             >
               ادامه
             </button>
+            {showDraftDownloadBtn ? (
+              <button
+                type="button"
+                className={`btn btn-primary${!canDownloadDraftAccess ? " opacity-50" : ""}`}
+                disabled={exportBusy}
+                aria-disabled={!canDownloadDraftAccess}
+                title={
+                  canDownloadDraftAccess
+                    ? "دانلود دیسکت از جدول پیش‌نویس"
+                    : "دسترسی «دانلود پیش‌نویس» ندارید"
+                }
+                onClick={() => openExportModal({ draft: true })}
+              >
+                {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
+                دانلود پیش‌نویس
+              </button>
+            ) : null}
+            {trId && labOk ? (
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busy || cancelBusy}
+                title="لغو ایمن — حذف محاسبه و هدر"
+                onClick={() => void cancelTxn()}
+              >
+                {cancelBusy ? <LoadingSpinner size="sm" inline /> : null}
+                لغو و حذف تراکنش
+              </button>
+            ) : null}
           </div>
           {checkDevMsg && checkShowDeviations ? (
             <div className="rounded-xl bg-[#fff8e6] text-[#8a6d1d] px-4 py-3 text-sm">
@@ -1349,6 +1846,8 @@ export function YaraneWizard() {
                 LastName: "نام خانوادگی",
                 NID: "کد ملی",
                 Center: "مرکز",
+                Tel: "تلفن تماس",
+                CenterActive: "وضعیت مرکز",
                 Account: "حساب",
                 NationalId: "شناسه مرکز",
                 ibn: "شبا",
@@ -1377,8 +1876,10 @@ export function YaraneWizard() {
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">لیست پرداخت</h2>
           <p className="text-sm text-[var(--ink-soft)] leading-7">
-            لیست افراد محاسبه‌شده را بروزرسانی کنید. دانلود کامل دیسکت در مرحله بعد از
-            تایید انجام می‌شود.
+            لیست افراد محاسبه‌شده را بروزرسانی کنید.
+            {paySource === "draft"
+              ? " در حالت پیش‌نویس با دسترسی ACL «دانلود پیش‌نویس» می‌توانید فایل بگیرید؛ دیسکت نهایی پس از تایید."
+              : " دانلود کامل دیسکت در مرحله بعد از تایید انجام می‌شود."}
           </p>
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn btn-ghost" onClick={() => setStep("report")}>
@@ -1410,25 +1911,46 @@ export function YaraneWizard() {
             >
               مغایرت شبا
             </button>
-            <button
-              type="button"
-              className={`btn ${listActionActive === "download" ? "btn-primary" : "btn-ghost"}`}
-              disabled={!canDownloadDiskette || exportBusy}
-              title={
-                !canDownloadDisketteAccess
-                  ? "دانلود دیسکت در دسترسی شما فعال نیست"
-                  : canDownloadDiskette
-                    ? "انتخاب قالب و نوع لیست (با شبا / بدون شبا / همه)"
-                    : "پس از محاسبه و وجود ردیف پرداخت فعال می‌شود"
-              }
-              onClick={() => {
-                setListActionActive("download");
-                openExportModal();
-              }}
-            >
-              {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
-              دانلود دیسکت
-            </button>
+            {showDraftDownloadBtn ? (
+              <button
+                type="button"
+                className={`btn ${listActionActive === "download" ? "btn-primary" : "btn-ghost"}${!canDownloadDraftAccess ? " opacity-50" : ""}`}
+                disabled={exportBusy}
+                aria-disabled={!canDownloadDraftAccess}
+                title={
+                  canDownloadDraftAccess
+                    ? "دانلود دیسکت از جدول پیش‌نویس"
+                    : "دسترسی «دانلود پیش‌نویس» ندارید"
+                }
+                onClick={() => {
+                  setListActionActive("download");
+                  openExportModal({ draft: true });
+                }}
+              >
+                {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
+                دانلود پیش‌نویس
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`btn ${listActionActive === "download" ? "btn-primary" : "btn-ghost"}`}
+                disabled={!canDownloadDiskette || exportBusy}
+                title={
+                  !canDownloadDisketteAccess
+                    ? "دانلود دیسکت در دسترسی شما فعال نیست"
+                    : canDownloadDiskette
+                      ? "انتخاب قالب و نوع لیست (با شبا / بدون شبا / همه)"
+                      : "پس از محاسبه و وجود ردیف پرداخت فعال می‌شود"
+                }
+                onClick={() => {
+                  setListActionActive("download");
+                  openExportModal();
+                }}
+              >
+                {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
+                دانلود دیسکت
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-ghost"
@@ -1439,6 +1961,18 @@ export function YaraneWizard() {
             >
               ادامه
             </button>
+            {trId && labOk ? (
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busy || cancelBusy}
+                title="لغو ایمن — حذف محاسبه و هدر"
+                onClick={() => void cancelTxn()}
+              >
+                {cancelBusy ? <LoadingSpinner size="sm" inline /> : null}
+                لغو و حذف تراکنش
+              </button>
+            ) : null}
           </div>
           {listIbnScope === "deviations" && listLoaded ? (
             <p className="text-xs text-[var(--ink-soft)]">
@@ -1469,6 +2003,8 @@ export function YaraneWizard() {
                 LastName: "نام خانوادگی",
                 NID: "کد ملی",
                 Center: "مرکز",
+                Tel: "تلفن تماس",
+                CenterActive: "وضعیت مرکز",
                 Account: "حساب",
                 NationalId: "شناسه مرکز",
                 ibn: "شبا",
@@ -1503,6 +2039,67 @@ export function YaraneWizard() {
         </div>
       ) : null}
 
+      {createConfirmOpen ? (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="yarane-create-confirm-title"
+          onClick={() => !busy && setCreateConfirmOpen(false)}
+        >
+          <div
+            className="panel w-full max-w-lg p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3
+              id="yarane-create-confirm-title"
+              className="font-[family-name:var(--font-display)] text-xl"
+            >
+              تایید ایجاد تراکنش
+            </h3>
+            <p className="text-sm leading-7">
+              آیا از ایجاد تراکنش برای{" "}
+              {selectedTypes.length.toLocaleString("fa-IR")} محل تأمین
+              انتخاب‌شده مطمئن هستید؟
+            </p>
+            <ul className="max-h-56 overflow-auto space-y-2 rounded-xl border border-[var(--line)] bg-[var(--paper-2)] px-3 py-3 text-sm">
+              {selectedTypes.map((t) => (
+                <li key={t.supplyLocationId} className="leading-6">
+                  <div className="font-medium">
+                    #{t.supplyLocationId} · {t.shortFa}
+                  </div>
+                  <div className="text-xs text-[var(--ink-soft)] mt-0.5">
+                    {t.titleFa}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div className="flex flex-wrap gap-2 justify-end">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={busy}
+                onClick={() => setCreateConfirmOpen(false)}
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy || !selectedTypes.length}
+                onClick={() => {
+                  setPriorStepsLocked(true);
+                  void createTxn(selectedSupplyIds);
+                }}
+              >
+                {busy ? <LoadingSpinner size="sm" inline /> : null}
+                بله، ایجاد کن
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {exportModalOpen ? (
         <div
           className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
@@ -1521,10 +2118,13 @@ export function YaraneWizard() {
                   id="yarane-export-title"
                   className="font-[family-name:var(--font-display)] text-xl"
                 >
-                  دانلود دیسکت یارانه
+                  {exportFromDraft
+                    ? "دانلود پیش‌نویس یارانه"
+                    : "دانلود دیسکت یارانه"}
                 </h3>
                 <p className="text-xs text-[var(--ink-soft)] mt-1">
                   تراکنش #{trId}
+                  {exportFromDraft ? " · از جدول پیش‌نویس" : ""}
                   {listTotal > 0
                     ? ` · حدود ${listTotal.toLocaleString("fa-IR")} ردیف`
                     : payedRows > 0
@@ -1568,7 +2168,9 @@ export function YaraneWizard() {
 
             <fieldset className="space-y-2">
               <legend className="text-sm font-semibold">قالب فایل</legend>
-              {YARANE_EXPORT_FORMATS.map((f) => {
+              {YARANE_EXPORT_FORMATS.filter(
+                (f) => !(exportFromDraft && f.id === "financial-doc"),
+              ).map((f) => {
                 const suggested = f.id === exportAdvice.format;
                 return (
                   <label
@@ -1601,26 +2203,88 @@ export function YaraneWizard() {
               })}
             </fieldset>
 
-            <div className="space-y-2">
-              <p className="font-semibold text-sm">دانلود بر اساس شبا (مرکز)</p>
-              <div className="grid gap-2">
-                {MOSTAMARI_EXPORT_IBN_SCOPES.map((scope) => (
-                  <button
-                    key={scope.id}
-                    type="button"
-                    className="btn btn-primary w-full justify-center"
-                    disabled={exportBusy || !canDownloadDiskette}
-                    title={scope.hintFa}
-                    onClick={() =>
-                      void startDisketteDownload(exportFormat, scope.id)
-                    }
-                  >
-                    {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
-                    {scope.labelFa}
-                  </button>
-                ))}
+            {exportFormat === "budget-form" ? (
+              <div className="space-y-2">
+                <p className="font-semibold text-sm">فرم بودجه</p>
+                <p className="text-xs text-[var(--ink-soft)] leading-5">
+                  خروجی اکسل محوری مراکز — فیلتر شبا/ملیت اعمال نمی‌شود.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary w-full justify-center"
+                  disabled={
+                    exportBusy ||
+                    (exportFromDraft
+                      ? !canDownloadDraftAccess
+                      : !canDownloadDiskette)
+                  }
+                  onClick={() =>
+                    void startDisketteDownload("budget-form", "all", {
+                      draft: exportFromDraft,
+                    })
+                  }
+                >
+                  {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
+                  دانلود فرم بودجه (اکسل)
+                </button>
               </div>
-            </div>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <p className="font-semibold text-sm">ملیت دریافت‌کننده</p>
+                  <p className="text-xs text-[var(--ink-soft)] leading-5">
+                    فیلتر بر اساس ایرانی بودن شخص — مانند دیسکت مستمری.
+                  </p>
+                  <UiSelect
+                    value={exportNationScope}
+                    onChange={(v) => {
+                      const next = (
+                        v === "iranian" || v === "non-iranian" || v === "all"
+                          ? v
+                          : "all"
+                      ) as MostamariExportNationScope;
+                      setExportNationScope(next);
+                    }}
+                    options={MOSTAMARI_EXPORT_NATION_SCOPES.map((s) => ({
+                      value: s.id,
+                      label: s.labelFa,
+                    }))}
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <p className="font-semibold text-sm">دانلود بر اساس شبا (مرکز)</p>
+                  <p className="text-xs text-[var(--ink-soft)] leading-5">
+                    قالب و ملیت انتخاب‌شده برای هر سه خروجی استفاده می‌شود.
+                  </p>
+                  <div className="grid gap-2">
+                    {MOSTAMARI_EXPORT_IBN_SCOPES.map((scope) => (
+                      <button
+                        key={scope.id}
+                        type="button"
+                        className="btn btn-primary w-full justify-center"
+                        disabled={
+                          exportBusy ||
+                          (exportFromDraft
+                            ? !canDownloadDraftAccess
+                            : !canDownloadDiskette)
+                        }
+                        title={scope.hintFa}
+                        onClick={() =>
+                          void startDisketteDownload(exportFormat, scope.id, {
+                            draft: exportFromDraft,
+                            nationScope: exportNationScope,
+                          })
+                        }
+                      >
+                        {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
+                        {scope.labelFa}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
       ) : null}
@@ -1669,13 +2333,13 @@ export function YaraneWizard() {
                 </button>
                 <button
                   type="button"
-                  className="btn btn-ghost text-[var(--bad)]"
-                  disabled={busy || !trId || !labOk}
-                  title="پاک کردن Key2/Key3، حذف محاسبه و حذف هدر"
+                  className="btn btn-danger"
+                  disabled={busy || cancelBusy || !trId || !labOk}
+                  title="لغو ایمن — حتی پس از تایید"
                   onClick={() => void cancelTxn()}
                 >
-                  {busy ? <LoadingSpinner size="sm" inline /> : null}
-                  لغو تراکنش
+                  {cancelBusy ? <LoadingSpinner size="sm" inline /> : null}
+                  لغو و حذف تراکنش
                 </button>
               </div>
             </>
@@ -1695,13 +2359,13 @@ export function YaraneWizard() {
               </button>
               <button
                 type="button"
-                className="btn btn-ghost text-[var(--bad)]"
-                disabled={busy || !trId || !labOk}
-                title="اگر محاسبه اشتباه بود — قبل یا بعد از تایید"
+                className="btn btn-danger"
+                disabled={busy || cancelBusy || !trId || !labOk}
+                title="لغو ایمن — حذف محاسبه و هدر"
                 onClick={() => void cancelTxn()}
               >
-                {busy ? <LoadingSpinner size="sm" inline /> : null}
-                لغو تراکنش
+                {cancelBusy ? <LoadingSpinner size="sm" inline /> : null}
+                لغو و حذف تراکنش
               </button>
             </div>
           )}
@@ -1755,6 +2419,18 @@ export function YaraneWizard() {
             >
               ادامه به مالی
             </button>
+            {trId && labOk ? (
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busy || cancelBusy}
+                title="لغو ایمن — حتی پس از تایید"
+                onClick={() => void cancelTxn()}
+              >
+                {cancelBusy ? <LoadingSpinner size="sm" inline /> : null}
+                لغو و حذف تراکنش
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -1805,6 +2481,18 @@ export function YaraneWizard() {
             <Link href="/" className="btn btn-ghost">
               بازگشت به فهرست
             </Link>
+            {trId && labOk ? (
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busy || cancelBusy}
+                title="لغو ایمن — حتی پس از تایید"
+                onClick={() => void cancelTxn()}
+              >
+                {cancelBusy ? <LoadingSpinner size="sm" inline /> : null}
+                لغو و حذف تراکنش
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}

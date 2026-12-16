@@ -17,10 +17,18 @@ export type YaraneShebaDeviationRow = {
   NationalId: string;
   ibn: string;
   IsPersonal: string;
+  /** Center.Tel — only on deviation rows (paged), not a full centers dump. */
+  Tel?: string;
+  /** فعال / غیرفعال from Center.IsEnabled */
+  CenterActive?: string;
   sayahDeviation: string;
   /** Present when searching across transactions (no trId). */
   TransactionId?: string;
 };
+
+const CENTER_CONTACT_SELECT = `
+  LTRIM(RTRIM(ISNULL(cntr.Tel, N''))) AS Tel,
+  CASE WHEN ISNULL(cntr.IsEnabled, 0) = 1 THEN N'فعال' ELSE N'غیرفعال' END AS CenterActive`;
 
 /** Text filters for reports / tables (contains, case-insensitive via SQL LIKE). */
 export type YaraneShebaDeviationFilters = {
@@ -277,12 +285,15 @@ export async function labYaraneShebaDeviations(
     const centersReq = pool.request();
     centersReq.timeout = 90_000;
     centersReq.input("id", sql.Int, trId);
+    // Sheba = PayedMakeOvers.CenterAccount (Armaghan diskette), not Center.Account.
+    // NID = Center.NationalId (مرکز) — not Person.NID (مددجو / mostamari path).
     const centersRs = await centersReq.query(`
       SELECT
         cntr.CenterId,
         LTRIM(RTRIM(cntr.CenterTitle)) AS CenterTitle,
         LTRIM(RTRIM(cntr.IBN)) AS ibn,
-        LTRIM(RTRIM(cntr.Account)) AS CenterAccount,
+        MAX(NULLIF(LTRIM(RTRIM(p.CenterAccount)), N'')) AS PayCenterAccount,
+        LTRIM(RTRIM(cntr.Account)) AS CenterAccountFallback,
         LTRIM(RTRIM(cntr.NationalId)) AS NationalId,
         ISNULL(cntr.IsPersonal, 0) AS IsPersonal,
         COUNT_BIG(*) AS payRows
@@ -316,13 +327,25 @@ export async function labYaraneShebaDeviations(
     for (const c of centersRs.recordset as Array<{
       CenterId: number;
       ibn: string | null;
-      CenterAccount: string | null;
+      PayCenterAccount: string | null;
+      CenterAccountFallback: string | null;
       NationalId: string | null;
       IsPersonal: number;
     }>) {
       const centerId = Number(c.CenterId);
-      const resolved = resolveCenterSheba(c.ibn, c.CenterAccount);
-      const raw = String(c.ibn || c.CenterAccount || "").trim();
+      const paySheba = fixShebaId(c.PayCenterAccount);
+      const resolved = paySheba.sheba
+        ? {
+            sheba: paySheba.sheba,
+            addedIr: paySheba.addedIr,
+            padded: paySheba.padded,
+            hadIr: paySheba.hadIr,
+            source: "pay" as const,
+          }
+        : resolveCenterSheba(c.ibn, c.CenterAccountFallback);
+      const raw = String(
+        c.PayCenterAccount || c.ibn || c.CenterAccountFallback || "",
+      ).trim();
 
       if (!resolved.sheba) {
         if (!raw || /^null$/i.test(raw)) {
@@ -494,6 +517,7 @@ export async function labYaraneShebaDeviations(
         LTRIM(RTRIM(cntr.NationalId)) AS NationalId,
         LTRIM(RTRIM(cntr.IBN)) AS ibn,
         LTRIM(STR(ISNULL(cntr.IsPersonal, 0))) AS IsPersonal,
+        ${CENTER_CONTACT_SELECT},
         cntr.CenterId AS CenterId
       FROM ${payTable} AS p WITH (NOLOCK)
       INNER JOIN dbo.Person AS per WITH (NOLOCK) ON per.ID = p.PersonId
@@ -514,6 +538,8 @@ export async function labYaraneShebaDeviations(
       NationalId: String(r.NationalId || ""),
       ibn: String(r.ibn || ""),
       IsPersonal: String(r.IsPersonal || ""),
+      Tel: String(r.Tel || ""),
+      CenterActive: String(r.CenterActive || ""),
       sayahDeviation: reasonById.get(Number(r.CenterId)) || "مغایرت شبا",
     }));
   }
@@ -580,7 +606,8 @@ export async function labYaraneShebaDeviations(
         p.CenterAccount AS Account,
         LTRIM(RTRIM(cntr.NationalId)) AS NationalId,
         LTRIM(RTRIM(cntr.IBN)) AS ibn,
-        LTRIM(STR(ISNULL(cntr.IsPersonal, 0))) AS IsPersonal
+        LTRIM(STR(ISNULL(cntr.IsPersonal, 0))) AS IsPersonal,
+        ${CENTER_CONTACT_SELECT}
       FROM ${payTable} AS p WITH (NOLOCK)
       INNER JOIN dbo.Person AS per WITH (NOLOCK) ON per.ID = p.PersonId
       INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON cntr.CenterId = p.CenterId
@@ -602,6 +629,8 @@ export async function labYaraneShebaDeviations(
         NationalId: String(r.NationalId || ""),
         ibn: String(r.ibn || ""),
         IsPersonal: String(r.IsPersonal || ""),
+        Tel: String(r.Tel || ""),
+        CenterActive: String(r.CenterActive || ""),
         sayahDeviation: MISSING_SHEBA_REASON,
       });
     }
@@ -640,6 +669,8 @@ export async function labYaraneShebaDeviations(
       "LastName",
       "NID",
       "Center",
+      "Tel",
+      "CenterActive",
       "Province",
       "Account",
       "NationalId",
@@ -810,6 +841,8 @@ export async function labYaraneShebaDeviationsCrossTxn(opts: {
     "LastName",
     "NID",
     "Center",
+    "Tel",
+    "CenterActive",
     "Province",
     "Account",
     "NationalId",
@@ -849,7 +882,8 @@ export async function labYaraneShebaDeviationsCrossTxn(opts: {
         p.CenterAccount AS Account,
         LTRIM(RTRIM(cntr.NationalId)) AS NationalId,
         LTRIM(RTRIM(cntr.IBN)) AS ibn,
-        LTRIM(STR(ISNULL(cntr.IsPersonal, 0))) AS IsPersonal
+        LTRIM(STR(ISNULL(cntr.IsPersonal, 0))) AS IsPersonal,
+        ${CENTER_CONTACT_SELECT}
       FROM dbo.PayedMakeOvers AS p WITH (NOLOCK)
       INNER JOIN dbo.Person AS per WITH (NOLOCK) ON per.ID = p.PersonId
       INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON cntr.CenterId = p.CenterId
@@ -874,6 +908,8 @@ export async function labYaraneShebaDeviationsCrossTxn(opts: {
       NationalId: String(r.NationalId || ""),
       ibn: String(r.ibn || ""),
       IsPersonal: String(r.IsPersonal || ""),
+      Tel: String(r.Tel || ""),
+      CenterActive: String(r.CenterActive || ""),
       sayahDeviation: MISSING_SHEBA_REASON,
     }));
 
@@ -911,10 +947,11 @@ export async function labYaraneShebaDeviationsCrossTxn(opts: {
     sayahDeviation: undefined,
   });
   const centersRs = await centersReq.query(`
-    SELECT DISTINCT TOP (${sayahLimit * 3})
+    SELECT TOP (${sayahLimit * 3})
       cntr.CenterId,
       LTRIM(RTRIM(cntr.IBN)) AS ibn,
-      LTRIM(RTRIM(cntr.Account)) AS CenterAccount,
+      MAX(NULLIF(LTRIM(RTRIM(p.CenterAccount)), N'')) AS PayCenterAccount,
+      LTRIM(RTRIM(cntr.Account)) AS CenterAccountFallback,
       LTRIM(RTRIM(cntr.NationalId)) AS NationalId,
       ISNULL(cntr.IsPersonal, 0) AS IsPersonal
     FROM dbo.PayedMakeOvers AS p WITH (NOLOCK)
@@ -922,6 +959,12 @@ export async function labYaraneShebaDeviationsCrossTxn(opts: {
     INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON cntr.CenterId = p.CenterId
     WHERE 1=1
       ${centersFilterSql}
+    GROUP BY
+      cntr.CenterId,
+      cntr.IBN,
+      cntr.Account,
+      cntr.NationalId,
+      cntr.IsPersonal
     ORDER BY cntr.CenterId DESC
   `);
 
@@ -939,11 +982,21 @@ export async function labYaraneShebaDeviationsCrossTxn(opts: {
   for (const c of centersRs.recordset as Array<{
     CenterId: number;
     ibn: string | null;
-    CenterAccount: string | null;
+    PayCenterAccount: string | null;
+    CenterAccountFallback: string | null;
     NationalId: string | null;
     IsPersonal: number;
   }>) {
-    const resolved = resolveCenterSheba(c.ibn, c.CenterAccount);
+    const paySheba = fixShebaId(c.PayCenterAccount);
+    const resolved = paySheba.sheba
+      ? {
+          sheba: paySheba.sheba,
+          addedIr: paySheba.addedIr,
+          padded: paySheba.padded,
+          hadIr: paySheba.hadIr,
+          source: "pay" as const,
+        }
+      : resolveCenterSheba(c.ibn, c.CenterAccountFallback);
     if (!resolved.sheba) {
       if (resolved.hadIr) {
         invalidFormatCount += 1;
@@ -1034,6 +1087,7 @@ export async function labYaraneShebaDeviationsCrossTxn(opts: {
       LTRIM(RTRIM(cntr.NationalId)) AS NationalId,
       LTRIM(RTRIM(cntr.IBN)) AS ibn,
       LTRIM(STR(ISNULL(cntr.IsPersonal, 0))) AS IsPersonal,
+      ${CENTER_CONTACT_SELECT},
       cntr.CenterId AS CenterId
     FROM dbo.PayedMakeOvers AS p WITH (NOLOCK)
     INNER JOIN dbo.Person AS per WITH (NOLOCK) ON per.ID = p.PersonId
@@ -1059,6 +1113,8 @@ export async function labYaraneShebaDeviationsCrossTxn(opts: {
     NationalId: String(r.NationalId || ""),
     ibn: String(r.ibn || ""),
     IsPersonal: String(r.IsPersonal || ""),
+    Tel: String(r.Tel || ""),
+    CenterActive: String(r.CenterActive || ""),
     sayahDeviation:
       reasonById.get(Number(r.CenterId)) || "مغایرت شبا",
   }));

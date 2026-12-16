@@ -5,6 +5,7 @@ import { FaDataTable } from "@/components/FaDataTable";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
 import { UiSelect } from "@/components/UiSelect";
 import { useIsAdmin } from "@/lib/auth/use-is-admin";
+import { downloadRowsAsXlsx } from "@/lib/client/download-xlsx";
 
 export type SayahMatchScope =
   | "mostamari-ibn"
@@ -169,10 +170,14 @@ export function SayahMatchPanel(props: Props) {
     props.onBusy?.(true);
     props.onError?.(null);
     setMsg(null);
+    const ac = new AbortController();
+    /** Keep UI from spinning forever if SQL/Sayah stalls (busy supplies like #51). */
+    const abortTimer = window.setTimeout(() => ac.abort(), 50_000);
     try {
       const res = await fetch("/api/sayah/match", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: ac.signal,
         body: JSON.stringify({
           action: "batch",
           scope: props.scope,
@@ -204,12 +209,19 @@ export function SayahMatchPanel(props: Props) {
         transports: Array.isArray(data.transports) ? data.transports : [],
       });
       setMismatches(Array.isArray(data.mismatches) ? data.mismatches : []);
-    } catch {
+    } catch (err) {
       props.onCheckedChange(true);
       props.onGateChange(false);
-      props.onError?.("خطای شبکه در تطبیق سیاح");
-      setMsg("خطای شبکه در تطبیق سیاح");
+      const aborted =
+        (err instanceof DOMException && err.name === "AbortError") ||
+        (err instanceof Error && /abort/i.test(err.message));
+      const m = aborted
+        ? "مهلت تطبیق سیاح تمام شد — دوباره تلاش کنید (نمونه مراکز محل تأمین ممکن است سنگین باشد)"
+        : "خطای شبکه در تطبیق سیاح";
+      props.onError?.(m);
+      setMsg(m);
     } finally {
+      window.clearTimeout(abortTimer);
       setRunning(false);
       props.onBusy?.(false);
     }
@@ -354,10 +366,52 @@ export function SayahMatchPanel(props: Props) {
 
       {mismatches.length > 0 ? (
         <div className="space-y-2">
-          <p className="text-xs text-[var(--ink-soft)] leading-5">
-            ستون «پاسخ سیاح» متن دقیق سرویس است (نه فقط وضعیت درگاه). «OK» درگاه
-            به‌معنای تطبیق شبا نیست.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-[var(--ink-soft)] leading-5">
+              ستون «پاسخ سیاح» متن دقیق سرویس است (نه فقط وضعیت درگاه). «OK» درگاه
+              به‌معنای تطبیق شبا نیست.
+            </p>
+            <button
+              type="button"
+              className="btn btn-ghost text-xs"
+              title="دانلود اکسل مغایرت سیاح"
+              onClick={() => {
+                const stamp = new Date()
+                  .toISOString()
+                  .slice(0, 10)
+                  .replace(/-/g, "");
+                downloadRowsAsXlsx({
+                  filename: `sayah-mismatch-${props.trId || "batch"}-${stamp}`,
+                  sheetName: "مغایرت سیاح",
+                  columns: [
+                    "nationalId",
+                    "shebaId",
+                    "matched",
+                    "sayahDetail",
+                  ],
+                  columnTitles: {
+                    nationalId: nidColTitle,
+                    shebaId: "شبا",
+                    matched: "تطبیق؟",
+                    sayahDetail: "علت / پاسخ سیاح",
+                  },
+                  rows: mismatches.map((r) => ({
+                    nationalId: r.nationalId,
+                    shebaId: r.shebaId,
+                    matched:
+                      r.result.matched === true
+                        ? "بله"
+                        : r.result.matched === false
+                          ? "خیر"
+                          : "نامشخص",
+                    sayahDetail: formatSayahRowDetail(r),
+                  })),
+                });
+              }}
+            >
+              دانلود مغایرت
+            </button>
+          </div>
           <FaDataTable
             columns={["nationalId", "shebaId", "matched", "sayahDetail"]}
             columnTitles={{

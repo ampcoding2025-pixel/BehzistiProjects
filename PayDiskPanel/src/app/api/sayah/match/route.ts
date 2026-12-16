@@ -80,6 +80,23 @@ export async function POST(req: Request) {
       ? modeRaw
       : "auto";
 
+  const withDeadline = async <T,>(p: Promise<T>, ms: number, label: string) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        p,
+        new Promise<T>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`مهلت ${label} تمام شد (${Math.round(ms / 1000)}ث)`)),
+            ms,
+          );
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
   try {
     if (action === "single" || body?.scope === "single") {
       const accountOwnerType = (String(
@@ -119,7 +136,10 @@ export async function POST(req: Request) {
     }
 
     const scope = String(body?.scope || "mostamari-ibn").toLowerCase();
-    let loaded: Awaited<ReturnType<typeof loadMostamariIbnCandidates>>;
+    let loaded: Awaited<ReturnType<typeof loadMostamariIbnCandidates>> & {
+      source?: "txn" | "supply" | "none";
+      supplyId?: number;
+    };
 
     if (scope === "mostamari-pay") {
       const trId = Number(body?.trId || 0);
@@ -139,14 +159,28 @@ export async function POST(req: Request) {
         );
       }
       const supplyLocationId = Number(body?.supplyLocationId || 0) || undefined;
-      loaded = await loadYaraneCenterCandidates(trId, limit, supplyLocationId);
+      loaded = await withDeadline(
+        loadYaraneCenterCandidates(trId, limit, supplyLocationId),
+        30_000,
+        "بارگذاری مراکز یارانه",
+      );
     } else {
       loaded = await loadMostamariIbnCandidates(limit);
     }
 
     if (loaded.candidates.length === 0) {
-      // Empty Yarane scope must block approve; Mostamari ibn sampling can stay soft.
-      const gateOk = scope !== "yarane-center" && scope !== "mostamari-pay";
+      // Pre-calc Yarane with no txn/supply centers (e.g. supply #52 CBR اتباع
+      // has zero MakeOver history): soft-pass so operators aren't stuck —
+      // admins previously used «رد ادمین» for the same case. After calculate,
+      // wizard resets the gate and a real sample is required.
+      const yaraneNoSampleYet =
+        scope === "yarane-center" &&
+        (loaded.source === "none" || loaded.totalEligible === 0);
+      const gateOk =
+        yaraneNoSampleYet ||
+        (scope !== "yarane-center" && scope !== "mostamari-pay");
+      const supplyHint =
+        loaded.supplyId != null ? ` (محل تأمین #${loaded.supplyId})` : "";
       return NextResponse.json({
         ok: true,
         scope,
@@ -155,11 +189,14 @@ export async function POST(req: Request) {
         mismatchCount: 0,
         errorCount: 0,
         totalEligible: loaded.totalEligible,
+        source: loaded.source,
+        softPass: yaraneNoSampleYet,
         rows: [],
         mismatches: [],
         errors: [],
-        message:
-          loaded.totalEligible === 0
+        message: yaraneNoSampleYet
+          ? `مرکزی با کد ملی/شبا برای این تراکنش یا محل تأمین یافت نشد${supplyHint} — می‌توانید محاسبه را اجرا کنید و پس از آن دوباره تطبیق سیاح را بزنید`
+          : loaded.totalEligible === 0
             ? "ردیفی با کد ملی و شبا برای تطبیق یافت نشد"
             : "نمونه قابل ارسال به سیاح نبود (فرمت شبا/کد ملی)",
         dbLabel: getActiveDbLabel(),
@@ -167,13 +204,18 @@ export async function POST(req: Request) {
       });
     }
 
-    const batch = await customerHasShebaIdBatch(loaded.candidates, {
-      limit,
-      delayMs,
-      concurrency,
-      timeoutMs: 20_000,
-      mode,
-    });
+    const batch = await withDeadline(
+      customerHasShebaIdBatch(loaded.candidates, {
+        limit,
+        delayMs,
+        concurrency,
+        // Keep under client 50s abort; REST usually answers in <1s when reachable.
+        timeoutMs: 12_000,
+        mode,
+      }),
+      40_000,
+      "فراخوانی سیاح",
+    );
 
     const gateOk = batch.mismatchCount === 0 && batch.errorCount === 0;
     const via =

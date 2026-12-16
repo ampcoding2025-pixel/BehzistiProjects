@@ -15,7 +15,12 @@ import {
   warmTargetInBackground,
 } from "@/lib/db/pool";
 import { labWritesEnabled } from "@/lib/lab/writes";
-import { hqWritesEnabled, targetAllowsWrites } from "@/lib/db/config";
+import {
+  hqWritesEnabled,
+  isDbTargetLocked,
+  lockedDbTarget,
+  targetAllowsWrites,
+} from "@/lib/db/config";
 
 function warmPeers(active: DbTargetId) {
   // Only tedious peers — background ODBC/lab opens caused hung connects in the list
@@ -43,13 +48,15 @@ export async function GET() {
       ? "اسکیما: کامل (MakeOverDefinitions)"
       : "اسکیما: AmarDB کلاسیک — نوع از PayedMakeOvers (بدون MakeOverDefinitions)";
 
+  const locked = lockedDbTarget();
   return NextResponse.json({
     ok: true,
     target,
     mode: getDbMode(),
     activeLabel: getActiveDbLabel(),
     labWrites: labWritesEnabled(),
-    canSwitch: user.role === "admin",
+    canSwitch: user.role === "admin" && !isDbTargetLocked(),
+    lockedTarget: locked,
     schema,
     targets: (Object.keys(DB_TARGETS) as DbTargetId[]).map((id) => {
       const t = DB_TARGETS[id];
@@ -82,6 +89,9 @@ export async function GET() {
       database: TEST_DB.database,
     },
     note: [
+      locked
+        ? `قفل دیتابیس: همیشه ${DB_TARGETS[locked].labelFa} (155) — سوییچ خاموش است.`
+        : null,
       targetAllowsWrites(target)
         ? isLabDb(target)
           ? "اتصال فعلی: آزمایشی — نوشتن و محاسبه مجاز است."
@@ -103,6 +113,16 @@ export async function PUT(req: Request) {
   if (!user) return unauthorized();
   if (user.role !== "admin") {
     return forbidden("فقط ادمین می‌تواند دیتابیس فعال را عوض کند");
+  }
+  if (isDbTargetLocked()) {
+    const locked = lockedDbTarget();
+    return NextResponse.json(
+      {
+        ok: false,
+        message: `دیتابیس روی ${locked ? DB_TARGETS[locked].labelFa : "155"} قفل است — سوییچ مجاز نیست`,
+      },
+      { status: 403 },
+    );
   }
 
   const body = (await req.json().catch(() => null)) as {

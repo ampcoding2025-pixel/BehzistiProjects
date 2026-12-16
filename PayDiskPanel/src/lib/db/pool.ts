@@ -10,6 +10,7 @@ import {
   getTargetMeta,
   hqWritesEnabled,
   isLabDb,
+  lockedDbTarget,
   peekActiveTarget,
   persistActiveTarget,
   reloadActiveTargetFromDisk,
@@ -480,6 +481,12 @@ export async function getWritePool() {
 
 export async function switchDbTarget(target: DbTargetId) {
   if (!DB_TARGETS[target]) throw new Error("هدف دیتابیس نامعتبر");
+  const locked = lockedDbTarget();
+  if (locked && target !== locked) {
+    throw new Error(
+      `دیتابیس روی ${DB_TARGETS[locked].labelFa} قفل است (155) — سوییچ غیرفعال`,
+    );
+  }
 
   const run = switchLock.then(async () => {
     if (peekActiveTarget() === target && live.has(target)) {

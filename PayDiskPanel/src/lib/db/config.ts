@@ -146,6 +146,24 @@ function envDefaultTarget(): DbTargetId {
   return "prod";
 }
 
+/**
+ * Lock active DB to 155 (prod). Set PAYDISK_LOCK_DB_TARGET=off to allow UI switch.
+ * Default / unset / prod → always 10.1.0.155 DB_Mostamary.
+ */
+export function lockedDbTarget(): DbTargetId | null {
+  const raw = (process.env.PAYDISK_LOCK_DB_TARGET || "prod").trim().toLowerCase();
+  if (raw === "off" || raw === "0" || raw === "false" || raw === "none") {
+    return null;
+  }
+  if (raw === "prod" || raw === "replica" || raw === "test") return raw;
+  if (raw === "true" || raw === "1" || raw === "lock") return "prod";
+  return "prod";
+}
+
+export function isDbTargetLocked(): boolean {
+  return lockedDbTarget() != null;
+}
+
 let cachedTarget: DbTargetId | null = null;
 let loadPromise: Promise<DbTargetId> | null = null;
 
@@ -162,13 +180,16 @@ async function readTargetFile(): Promise<DbTargetId | null> {
 }
 
 /**
- * Active DB = data/db-target.json (UI switch). Always re-read disk so
- * Next HMR / multi-request never stick on a stale in-memory lab target
- * while Settings shows 155.
+ * Active DB = locked 155 (prod) by default; else data/db-target.json (UI switch).
  */
 export async function ensureActiveTarget(): Promise<DbTargetId> {
   if (loadPromise) return loadPromise;
   loadPromise = (async () => {
+    const locked = lockedDbTarget();
+    if (locked) {
+      cachedTarget = locked;
+      return cachedTarget;
+    }
     const fromFile = await readTargetFile();
     cachedTarget = fromFile || envDefaultTarget();
     return cachedTarget;
@@ -187,18 +208,20 @@ export async function reloadActiveTargetFromDisk(): Promise<DbTargetId> {
 
 /** Sync peek — prefers cache, else env default (may lag one request after boot). */
 export function peekActiveTarget(): DbTargetId {
-  return cachedTarget || envDefaultTarget();
+  return lockedDbTarget() || cachedTarget || envDefaultTarget();
 }
 
 export async function persistActiveTarget(target: DbTargetId) {
   if (!DB_TARGETS[target]) throw new Error("هدف دیتابیس نامعتبر");
+  const locked = lockedDbTarget();
+  const next = locked || target;
   await fs.mkdir(path.dirname(TARGET_FILE), { recursive: true });
   await fs.writeFile(
     TARGET_FILE,
-    JSON.stringify({ target, updatedAt: new Date().toISOString() }, null, 2),
+    JSON.stringify({ target: next, updatedAt: new Date().toISOString() }, null, 2),
     "utf8",
   );
-  cachedTarget = target;
+  cachedTarget = next;
 }
 
 export function getTargetMeta(id?: DbTargetId): DbTargetMeta {

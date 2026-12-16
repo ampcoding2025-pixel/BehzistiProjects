@@ -5,6 +5,8 @@ export type AccessTypeRef = {
   /** یارانه: SupplyLocationId as string; مستمری: catalog id (mst-base, …) */
   typeId: string;
   label: string;
+  /** Full title for hover tooltip (when label is truncated). */
+  description?: string;
 };
 
 /** مستمری types available for ACL (aligned with catalog / MOSTAMARI_TYPES). */
@@ -13,61 +15,76 @@ export const MOSTAMARI_ACCESS_TYPES: AccessTypeRef[] = [
     family: "mostamari",
     typeId: "mst-base",
     label: "Mst_131500 · مستمری (اعتبارات سازمان)",
+    description: "مستمری از محل اعتبارات سازمان (Mst_131500)",
   },
   {
     family: "mostamari",
     typeId: "mst-hadafmandi",
     label: "Mst_HDF · افزایش مستمری (هدفمندی)",
+    description: "افزایش مستمری از محل هدفمندی (Mst_HDF)",
   },
   {
     family: "mostamari",
     typeId: "mst-emdad",
     label: "#8 · کمک هزینه امداد",
+    description: "#8 · کمک هزینه امداد",
   },
   {
     family: "mostamari",
     typeId: "mst-hagh-spinal",
-    label: "#37 · حق پرستاری ضایعه نخاعی",
+    label: "#37 · حق پرستاری نخاعی",
+    description: "#37 · حق پرستاری ضایعه نخاعی",
   },
   {
     family: "mostamari",
     typeId: "mst-made27",
     label: "#39 · ماده ۲۷",
+    description: "#39 · کمک هزینه معیشت ماده ۲۷ قانون حمایت از معلولین",
   },
   {
     family: "mostamari",
     typeId: "mst-hagh-family",
-    label: "#40 · حق پرستاری خانواده محور",
+    label: "#40 · حق پرستاری خانواده",
+    description: "#40 · حق پرستاری خانواده محور",
   },
   {
     family: "mostamari",
     typeId: "mst-lavazem",
     label: "#41 · لوازم بهداشتی",
+    description: "#41 · کمک هزینه تامین لوازم بهداشتی",
   },
   {
     family: "mostamari",
     typeId: "mst-hagh-hessi",
-    label: "#43 · حق پرستاری حسی/چندگانه",
+    label: "#43 · حق پرستاری حسی",
+    description: "#43 · حق پرستاری افراد دارای معلولیت‌های حسی و چندگانه",
   },
   {
     family: "mostamari",
     typeId: "mst-negahdari-bio",
-    label: "#51 · نگهداری فرزندان — پدر/مادر زیستی",
+    label: "#51 · نگهداری — زیستی",
+    description:
+      "#51 · کمک هزینه نگهداری از فرزندان تحت سرپرستی پدر یا مادر زیستی",
   },
   {
     family: "mostamari",
     typeId: "mst-negahdari-jad",
-    label: "#52 · نگهداری فرزندان — جد پدری",
+    label: "#52 · نگهداری — جد پدری",
+    description:
+      "#52 · کمک هزینه نگهداری از فرزندان تحت سرپرستی پدر بزرگ (جد پدری)",
   },
   {
     family: "mostamari",
     typeId: "mst-negahdari-jaygozin",
-    label: "#53 · نگهداری فرزندان — جایگزین",
+    label: "#53 · نگهداری — جایگزین",
+    description:
+      "#53 · کمک هزینه نگهداری از فرزندان در خانواده جایگزین و فرزندان مستقل",
   },
   {
     family: "mostamari",
     typeId: "mst-hagh-otism",
     label: "#54 · حق پرستاری اتیسم",
+    description: "#54 · حق پرستاری افراد دارای اختلال طیف اتیسم",
   },
 ];
 

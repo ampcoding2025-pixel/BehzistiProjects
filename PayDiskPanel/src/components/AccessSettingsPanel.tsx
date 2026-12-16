@@ -28,6 +28,8 @@ type AccessTypeRef = {
   family: DiskFamily;
   typeId: string;
   label: string;
+  /** Full title shown on hover when label is truncated. */
+  description?: string;
 };
 
 type AccessRow = {
@@ -877,6 +879,7 @@ export function AccessSettingsPanel() {
                 {current.typeRefs.map((t) => (
                   <li
                     key={`${t.family}:${t.typeId}`}
+                    title={t.description || t.label || t.typeId}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--brand)]/30 bg-[#e8f6f4] px-2.5 py-1.5 text-xs"
                   >
                     <span className="text-[10px] text-[var(--ink-soft)]">
@@ -1004,6 +1007,7 @@ export function AccessSettingsPanel() {
                       key={`${t.family}:${t.typeId}`}
                       type="button"
                       disabled={locked}
+                      title={t.description || t.label}
                       onClick={() => toggleType(t)}
                       className={`flex items-start gap-2 text-xs rounded-lg px-2 py-2 text-right transition-colors ${
                         on ? "bg-[#e8f6f4]" : "hover:bg-[var(--paper-2)]"
@@ -1017,7 +1021,12 @@ export function AccessSettingsPanel() {
                         }`}
                         aria-hidden
                       />
-                      <span>{t.label}</span>
+                      <span
+                        className="min-w-0 truncate"
+                        title={t.description || t.label}
+                      >
+                        {t.label}
+                      </span>
                     </button>
                   );
                 })

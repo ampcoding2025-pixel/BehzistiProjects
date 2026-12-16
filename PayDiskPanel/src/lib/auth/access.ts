@@ -52,11 +52,13 @@ function allYaraneRefs(): AccessTypeRef[] {
       family: "yarane" as const,
       typeId: String(t.supplyLocationId),
       label: `#${t.supplyLocationId} · ${t.shortFa}`,
+      description: `#${t.supplyLocationId} · ${t.titleFa}`,
     })),
     ...YARANE_EXTRA_TYPES.map((t) => ({
       family: "yarane" as const,
       typeId: String(t.supplyLocationId),
       label: `#${t.supplyLocationId} · ${t.shortFa}`,
+      description: `#${t.supplyLocationId} · ${t.titleFa}`,
     })),
   ];
 }
@@ -184,15 +186,38 @@ export async function writeOneUserAccess(
   return readAccessFile({ allowFallback: false });
 }
 
+function catalogByKey(): Map<string, AccessTypeRef> {
+  const map = new Map<string, AccessTypeRef>();
+  for (const t of [...allYaraneRefs(), ...MOSTAMARI_ACCESS_TYPES]) {
+    map.set(`${t.family}:${t.typeId}`, t);
+  }
+  return map;
+}
+
+/** Fill truncated saved grants with full catalog title for hover tooltips. */
+export function enrichTypeRefs(refs: AccessTypeRef[]): AccessTypeRef[] {
+  const cat = catalogByKey();
+  return refs.map((r) => {
+    const family = r.family === "mostamari" ? "mostamari" : "yarane";
+    const hit = cat.get(`${family}:${r.typeId}`);
+    return {
+      family,
+      typeId: String(r.typeId),
+      label: String(r.label || hit?.label || r.typeId),
+      description:
+        r.description ||
+        hit?.description ||
+        hit?.label ||
+        String(r.label || r.typeId),
+    };
+  });
+}
+
 function dedupeRefs(refs: AccessTypeRef[]): AccessTypeRef[] {
   const map = new Map<string, AccessTypeRef>();
-  for (const r of refs) {
+  for (const r of enrichTypeRefs(refs)) {
     const key = `${r.family}:${r.typeId}`;
-    map.set(key, {
-      family: r.family === "mostamari" ? "mostamari" : "yarane",
-      typeId: String(r.typeId),
-      label: String(r.label || r.typeId),
-    });
+    map.set(key, r);
   }
   return [...map.values()];
 }
@@ -394,11 +419,17 @@ export function filterMostamariTypesByAccess<T extends { id: string }>(
 export function catalogTypeOptions(family: DiskFamily, q = ""): AccessTypeRef[] {
   const needle = q.trim().toLowerCase();
   const list =
-    family === "mostamari" ? MOSTAMARI_ACCESS_TYPES : allYaraneRefs();
+    family === "mostamari"
+      ? MOSTAMARI_ACCESS_TYPES.map((t) => ({
+          ...t,
+          description: t.description || t.label,
+        }))
+      : allYaraneRefs();
   if (!needle) return list;
   return list.filter(
     (t) =>
       t.label.toLowerCase().includes(needle) ||
-      t.typeId.toLowerCase().includes(needle),
+      t.typeId.toLowerCase().includes(needle) ||
+      (t.description || "").toLowerCase().includes(needle),
   );
 }

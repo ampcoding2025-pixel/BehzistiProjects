@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { forbidden, getSessionUser, unauthorized } from "@/lib/auth/http";
 import {
   catalogTypeOptions,
+  enrichTypeRefs,
   readAccessFile,
   writeAccessFile,
   writeOneUserAccess,
@@ -29,7 +30,7 @@ export async function GET(req: Request) {
   /** One-user hydrate — always from App DB (avoids empty blankRow in UI). */
   if (forUsername) {
     const panel = await findPanelUser(forUsername);
-    const typeRefs = await listUserGrants(forUsername);
+    const typeRefs = enrichTypeRefs(await listUserGrants(forUsername));
     const display =
       bestPersonName(
         forUsername,
@@ -91,7 +92,10 @@ export async function GET(req: Request) {
     canEdit,
     canManageAdmins: user.role === "admin",
     enforced: file.enforced,
-    users,
+    users: users.map((u) => ({
+      ...u,
+      typeRefs: enrichTypeRefs(u.typeRefs || []),
+    })),
     typeOptions: catalogTypeOptions(
       family === "mostamari" ? "mostamari" : "yarane",
       typeQ,

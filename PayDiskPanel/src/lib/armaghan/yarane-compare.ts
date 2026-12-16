@@ -56,7 +56,7 @@ export async function compareYaraneCalculation(trId: number) {
   const header = hdrRs.recordset[0] as Record<string, unknown> | undefined;
   if (!header) throw new Error("تراکنش یافت نشد");
 
-  // --- ours (panel): Local + Universe only — NewUniversalSubsidy mirrors Universe on calc rows ---
+  // --- ours (panel): UniverseSubsidy only (= دیسکت / Armaghan Money) ---
   const oursAggReq = pool.request();
   oursAggReq.timeout = 180_000;
   oursAggReq.input("id", sql.Int, trId);
@@ -64,7 +64,7 @@ export async function compareYaraneCalculation(trId: number) {
     SELECT
       COUNT_BIG(*) AS payedRows,
       COUNT(DISTINCT MakeOverSupplyLocationId) AS supplyCount,
-      SUM(ISNULL(LocalSubsidy,0) + ISNULL(UniverseSubsidy,0)) AS subsidySum
+      SUM(CONVERT(bigint, ISNULL(UniverseSubsidy,0))) AS subsidySum
     FROM dbo.PayedMakeOvers WITH (NOLOCK)
     WHERE TransactionId = @id
   `);
@@ -98,8 +98,7 @@ export async function compareYaraneCalculation(trId: number) {
     ORDER BY p.Id DESC
   `);
 
-  // --- ops (doc scripts: yrn-count-payed / yrn-supply / yrn-gate / person TOP ids) ---
-  // Ops money = Local + Universe (official / past calc; do not add NewUniversalSubsidy).
+  // --- ops gate: same UniverseSubsidy-only money as diskette ---
   const opsAggReq = pool.request();
   opsAggReq.timeout = 180_000;
   opsAggReq.input("TrId", sql.Int, trId);
@@ -107,7 +106,7 @@ export async function compareYaraneCalculation(trId: number) {
     SELECT
       COUNT(*) AS payedRows,
       COUNT(DISTINCT MakeOverSupplyLocationId) AS supplyCount,
-      SUM(ISNULL(LocalSubsidy,0) + ISNULL(UniverseSubsidy,0)) AS subsidySum
+      SUM(CONVERT(bigint, ISNULL(UniverseSubsidy,0))) AS subsidySum
     FROM dbo.PayedMakeOvers WITH (NOLOCK)
     WHERE TransactionId = @TrId
   `);
@@ -241,7 +240,7 @@ export async function compareYaraneCalculation(trId: number) {
   );
   push(
     "subsidySum",
-    "جمع یارانه (Local+Universe)",
+    "جمع یارانه (Universe / دیسکت)",
     fmtNum(ours.subsidySum),
     fmtNum(ops.subsidySum),
     Number(ours.subsidySum) === Number(ops.subsidySum),

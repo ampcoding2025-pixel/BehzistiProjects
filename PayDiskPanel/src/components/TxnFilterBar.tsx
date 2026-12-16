@@ -45,7 +45,8 @@ export const EMPTY_TXN_FILTERS: TxnFilterValues = {
   dateTo: "",
   hasBank: "",
   hasPeopleList: "",
-  status: "",
+  /** Armaghan list = تاییدشده; پیش‌نویس فقط با فیلتر «پیش‌نویس». */
+  status: "approved",
   registrar: "",
 };
 

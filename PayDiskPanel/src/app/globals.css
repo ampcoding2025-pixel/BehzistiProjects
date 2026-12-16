@@ -178,6 +178,22 @@ table.data .col-actions {
   background: var(--paper-2);
 }
 
+.btn-danger {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: #fff;
+}
+
+.btn-danger:hover {
+  background: #861824;
+  border-color: #861824;
+  color: #fff;
+}
+
+.btn-danger:disabled {
+  opacity: 0.55;
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -576,12 +592,13 @@ table.data .col-actions {
   color: inherit;
 }
 
-.btn-primary .loading-spinner {
+.btn-primary .loading-spinner,
+.btn-danger .loading-spinner {
   color: #fff;
 }
 
 .btn-ghost .loading-spinner,
-.btn:not(.btn-primary) .loading-spinner {
+.btn:not(.btn-primary):not(.btn-danger) .loading-spinner {
   color: var(--brand-deep, var(--brand));
 }
 

@@ -159,6 +159,11 @@ export type TxnListFilters = {
   hasPeopleList?: TriFilter;
   /** ثبت‌کننده — UserID or name fragment */
   registrar?: string | null;
+  /**
+   * Operators with type ACL: keep their own Key2-empty drafts visible even when
+   * Description/Key1 supply matching is imperfect (wizard uses `#104 · …`).
+   */
+  draftOwnerUserId?: string | null;
 };
 
 function bindListParams(
@@ -173,6 +178,7 @@ function bindListParams(
     typeId: number | null;
     typeIdText: string | null;
     registrar: string | null;
+    draftOwnerUserId?: string | null;
     offset?: number;
     pageSize?: number;
   },
@@ -184,6 +190,9 @@ function bindListParams(
   if (opts.typeIdText) req.input("typeIdText", types.NVarChar, opts.typeIdText);
   if (opts.registrar) {
     req.input("registrar", types.NVarChar, `%${opts.registrar}%`);
+  }
+  if (opts.draftOwnerUserId) {
+    req.input("draftOwner", types.NVarChar, opts.draftOwnerUserId);
   }
   if (opts.offset != null) req.input("offset", types.Int, opts.offset);
   if (opts.pageSize != null) req.input("pageSize", types.Int, opts.pageSize);
@@ -199,6 +208,7 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
   const dateFrom = (opts.dateFrom || "").trim() || null;
   const dateTo = (opts.dateTo || "").trim() || null;
   const registrar = (opts.registrar || "").trim() || null;
+  const draftOwnerUserId = (opts.draftOwnerUserId || "").trim() || null;
 
   const rawFilterIds = [
     ...(Array.isArray(opts.supplyLocationIds) ? opts.supplyLocationIds : []),
@@ -258,6 +268,25 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
         WHERE px.TransactionId = t.Id
           AND px.MakeOverSupplyLocationId IN (${typeListSql || "NULL"})
       )`;
+  // Wizard Description/Title: "#104 · shortFa" (Key1 stays NULL until bank flow).
+  const supplyHashExists =
+    effectiveTypeIds && effectiveTypeIds.length
+      ? `EXISTS (
+        SELECT 1
+        FROM (VALUES ${effectiveTypeIds.map((id) => `(${id})`).join(",")}) AS a(sid)
+        WHERE t.Description LIKE N'%#' + CAST(a.sid AS nvarchar(12)) + N' ·%'
+           OR t.Title LIKE N'%#' + CAST(a.sid AS nvarchar(12)) + N' ·%'
+      )`
+      : "0=1";
+  const draftOwnerOr = draftOwnerUserId
+    ? ` OR (
+        (t.Key2 IS NULL OR t.Key2 = N'')
+        AND LOWER(LTRIM(RTRIM(ISNULL(t.Registrar, N'')))) = LOWER(@draftOwner)
+      )`
+    : "";
+  // Draft list: header-only match (Key1 / "#id ·" hash / draft owner).
+  // Never EXISTS into PayedMakeOvers — drafts rarely have live pay rows and that
+  // probe makes status=draft + type/ACL filters crawl.
   const typeClause = typeListSql
     ? useDefs
       ? ` AND (
@@ -267,10 +296,18 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
         WHERE d1.Id = t.DefinitionId
           AND d1.SupplyLocationId IN (${typeListSql})
       )
+      OR ${supplyHashExists}
+      ${draftOwnerOr}
     )`
-      : approvedOnly
-        ? ` AND ${payedSupplyExists}`
-        : ` AND (
+      : draftOnly
+        ? ` AND (
+      TRY_CONVERT(int, NULLIF(LTRIM(RTRIM(t.Key1)), N'')) IN (${typeListSql})
+      OR ${supplyHashExists}
+      ${draftOwnerOr}
+    )`
+        : approvedOnly
+          ? ` AND ${payedSupplyExists}`
+          : ` AND (
       ${payedSupplyExists}
       OR EXISTS (
         SELECT 1
@@ -280,6 +317,8 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
           AND LTRIM(RTRIM(t.Description)) = LTRIM(RTRIM(s.MakeOverSupplyLocationTitle))
       )
       OR TRY_CONVERT(int, NULLIF(LTRIM(RTRIM(t.Key1)), N'')) IN (${typeListSql})
+      OR ${supplyHashExists}
+      ${draftOwnerOr}
     )`
     : "";
 
@@ -362,6 +401,7 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
     typeId: null as number | null,
     typeIdText: null as string | null,
     registrar,
+    draftOwnerUserId,
   };
 
   type ListRow = {
@@ -489,6 +529,7 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
       : p * pageSize + 1;
 
   // List + count in parallel (mostamari-style latency); count fails soft.
+  // Draft filter: skip exact COUNT_BIG (Key2-empty + type LIKE is enough load).
   let rows: ListRow[];
   let total: number;
   if (!hasFilters) {
@@ -498,6 +539,10 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
     ]);
     rows = pageRows;
     total = approxTotal || estimateFromPage(pageRows, page);
+  } else if (draftOnly) {
+    const pageRows = await runList(page);
+    rows = pageRows;
+    total = estimateFromPage(pageRows, page);
   } else {
     const [pageRows, counted] = await Promise.all([
       runList(page),
@@ -624,19 +669,28 @@ export async function loadYaraneWizardTxn(id: number) {
     if (a.anySupply != null) supplyFromCalc = Number(a.anySupply);
   }
 
-  // Draft calc may hold supply before promote — do not count as payedRows.
-  if (supplyFromCalc == null) {
+  // Draft calc (PAYDISK_CALC_DRAFT): treat draft pay rows as calculated so
+  // wizard reopen lands on report and steps 4/5 show done.
+  if (payedRows === 0) {
     try {
       const dReq = pool.request();
       dReq.input("id", sql.Int, id);
       const dAgg = await dReq.query(`
-        SELECT TOP 1 MakeOverSupplyLocationId AS anySupply
+        SELECT
+          COUNT_BIG(*) AS payedRows,
+          COUNT(DISTINCT MakeOverSupplyLocationId) AS supplyCount,
+          SUM(CONVERT(bigint, ISNULL(UniverseSubsidy, 0))) AS subsidySum,
+          MIN(MakeOverSupplyLocationId) AS anySupply
         FROM dbo.PayedMakeOvers_Draft WITH (NOLOCK)
         WHERE TransactionId = @id
-          AND MakeOverSupplyLocationId IS NOT NULL
       `);
-      if (dAgg.recordset[0]?.anySupply != null) {
-        supplyFromCalc = Number(dAgg.recordset[0].anySupply);
+      const a = dAgg.recordset[0] || {};
+      const dRows = Number(a.payedRows || 0);
+      if (dRows > 0) {
+        payedRows = dRows;
+        supplyCount = Number(a.supplyCount || 0);
+        subsidySum = Number(a.subsidySum || 0);
+        if (a.anySupply != null) supplyFromCalc = Number(a.anySupply);
       }
     } catch {
       /* draft table may be absent on some hosts */
@@ -656,10 +710,25 @@ export async function loadYaraneWizardTxn(id: number) {
   let supplyFromDesc: number | null = null;
   const desc = h.Description != null ? String(h.Description).trim() : "";
   const title = h.Title != null ? String(h.Title).trim() : "";
+  /** All `#id` tokens from Description (multi-supply create). */
+  const supplyIdsFromDesc: number[] = [];
+  {
+    const seen = new Set<number>();
+    for (const m of desc.matchAll(/#\s*(\d{1,6})\b/g)) {
+      const n = Number(m[1]);
+      if (!Number.isFinite(n) || n <= 0 || seen.has(n)) continue;
+      seen.add(n);
+      supplyIdsFromDesc.push(n);
+    }
+  }
   if (!supplyFromCalc && !supplyFromKey1 && !supplyFromDef) {
     // Prefer explicit "#2 · …" written by the wizard — never invent junk ids
     // like HQ #102 («یارانه») via reverse LIKE on short titles.
+    if (supplyIdsFromDesc.length) {
+      supplyFromDesc = supplyIdsFromDesc[0]!;
+    }
     for (const needle of [desc, title]) {
+      if (supplyFromDesc != null) break;
       if (!needle) continue;
       const hash = needle.match(/#\s*(\d{1,6})\b/);
       if (hash) {
@@ -723,6 +792,18 @@ export async function loadYaraneWizardTxn(id: number) {
     key3: (h.Key3 as string | null) || null,
     supplyLocationId:
       supplyFromCalc || supplyFromDef || supplyFromKey1 || supplyFromDesc,
+    supplyLocationIds: supplyIdsFromDesc.length
+      ? supplyIdsFromDesc
+      : supplyFromCalc || supplyFromDef || supplyFromKey1 || supplyFromDesc
+        ? [
+            Number(
+              supplyFromCalc ||
+                supplyFromDef ||
+                supplyFromKey1 ||
+                supplyFromDesc,
+            ),
+          ]
+        : [],
     payedRows,
     supplyCount,
     subsidySum,

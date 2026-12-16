@@ -103,7 +103,7 @@ export const TXN_SCRIPTS: TxnScriptDef[] = [
     buildSql: (limit) => `
       SELECT TOP (${limit})
         PayedMakeOvers.Id, PayedMakeOvers.PersonId, PayedMakeOvers.CenterId,
-        PayedMakeOvers.LocalSubsidy, PayedMakeOvers.UniverseSubsidy,
+        PayedMakeOvers.UniverseSubsidy,
         PayedMakeOvers.IsNoName, PayedMakeOvers.IsSpecial, PayedMakeOvers.Mosharekat,
         PayedMakeOvers.CenterAccount, Person.FirstName, Person.LastName, Person.NID,
         Center.CenterTitle, City.CityTitle, Province.ProvinceTitle, Center.IBN,

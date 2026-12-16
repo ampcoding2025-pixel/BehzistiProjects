@@ -114,6 +114,13 @@ export async function GET(req: Request) {
               supplyLocationIds: supplyLocationIds.length
                 ? supplyLocationIds
                 : null,
+              // Non-admin type ACL: keep this user's Key2-empty drafts visible
+              // (Description is "#id · …", Key1 stays NULL until bank flow).
+              draftOwnerUserId:
+                Array.isArray(access.allowedSupplyIds) &&
+                access.allowedSupplyIds.length > 0
+                  ? user.username
+                  : null,
             });
           })();
 

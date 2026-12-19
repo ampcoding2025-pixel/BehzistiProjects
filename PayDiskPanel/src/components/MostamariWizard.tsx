@@ -14,6 +14,9 @@ import { LoadingBlock, LoadingSpinner } from "@/components/LoadingSpinner";
 import { PersianDatePicker } from "@/components/PersianDatePicker";
 import { MostamariDisketteDownloadDialog } from "@/components/MostamariDisketteDownloadDialog";
 import { MostamariPersonReportTable } from "@/components/MostamariPersonReportTable";
+import { MostamariMultiSupplyReportTable } from "@/components/MostamariMultiSupplyReportTable";
+import { MohebReturnStep } from "@/components/MohebReturnStep";
+import type { MostamariMultiSupplyReport } from "@/lib/lab/mostamari-multi-supply-report";
 import { SayahMatchPanel } from "@/components/SayahMatchPanel";
 import { downloadRowsAsXlsx } from "@/lib/client/download-xlsx";
 import { UiSelect } from "@/components/UiSelect";
@@ -235,6 +238,7 @@ export function MostamariWizard() {
   const [payedRows, setPayedRows] = useState(0);
   const [ky, setKy] = useState<string | null>(null);
   const [listToken, setListToken] = useState<string | null>(null);
+  const [mohebMismatchCount, setMohebMismatchCount] = useState<number | null>(null);
   const [bankToken, setBankToken] = useState<string | null>(null);
   const [approved, setApproved] = useState(false);
   const [compareBusy, setCompareBusy] = useState(false);
@@ -317,6 +321,8 @@ export function MostamariWizard() {
   >([]);
   const [personReport, setPersonReport] =
     useState<MostamariPersonReportResult | null>(null);
+  const [multiSupplyReport, setMultiSupplyReport] =
+    useState<MostamariMultiSupplyReport | null>(null);
   const [familyAliveTotal, setFamilyAliveTotal] = useState(0);
   const [familyMoneyGrandTotal, setFamilyMoneyGrandTotal] = useState(0);
   const [deadCount, setDeadCount] = useState(0);
@@ -345,7 +351,7 @@ export function MostamariWizard() {
   /** Download diskette enabled only after a successful «بارگذاری لیست». */
   const [listLoaded, setListLoaded] = useState(false);
   const [exportFormat, setExportFormat] =
-    useState<MostamariExportFormat>("csv-excel");
+    useState<MostamariExportFormat>("moheb-xlsx");
   const [exportBusy, setExportBusy] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -410,14 +416,14 @@ export function MostamariWizard() {
   /** Status/copy for rows already present — draft only if this txn’s rows are in Draft. */
   const hasDraftRows = paySource === "draft";
   const hasLiveRows = paySource === "live";
-  // After approve: need دانلود دیسکت. Before approve (پیش‌نویس): need دانلود پیش‌نویس.
-  // Export resolves draft vs live pay tables automatically when CALC_DRAFT is on.
+  // Diskette is checked in Moheb before approve, so draft download is allowed
+  // with either «دانلود پیش‌نویس» or «دانلود دیسکت».
   const canDownloadDiskette =
     !!trId &&
+    (hasDraftRows || hasLiveRows || payedRows > 0) &&
     (approved
       ? canDownloadDisketteAccess
-      : canDownloadDraftAccess &&
-        (hasDraftRows || hasLiveRows || payedRows > 0));
+      : canDownloadDraftAccess || canDownloadDisketteAccess);
   /** After approve, prior write steps must not re-run calc / redefine. */
   const approvedLocked = approved || ky === "CANCELLED";
   const defineFieldsLocked =
@@ -797,7 +803,7 @@ export function MostamariWizard() {
 
   function openExportModal() {
     if (!canDownloadDiskette) return;
-    setExportFormat(exportAdvice.format);
+    setExportFormat(!approved ? "moheb-xlsx" : exportAdvice.format);
     setExportModalOpen(true);
     if (trId && !listTotalExact && !listCountBusy) {
       void refreshListCount(trId, listPageSize);
@@ -819,8 +825,11 @@ export function MostamariWizard() {
     setError(null);
     setExportBusy(true);
     setMsg(`دانلود «${fmtLabel}» (${scopeLabel}) شروع شد…`);
-    const url = `/api/wizard/mostamari/export?trId=${trId}&format=${encodeURIComponent(format)}&ibn=${encodeURIComponent(ibnScope)}`;
-    const fallback = `mostamari-paylist-${trId}.${format === "tsv" ? "tsv" : "csv"}`;
+    const mohebXlsx = format === "moheb-xlsx";
+    const url = `/api/wizard/mostamari/export?trId=${trId}&format=${encodeURIComponent(format)}&ibn=${encodeURIComponent(ibnScope)}${mohebXlsx ? "&bundle=zip&partSize=20000" : ""}`;
+    const fallback = mohebXlsx
+      ? `mostamari-moheb-${trId}-parts.zip`
+      : `mostamari-paylist-${trId}.${format === "tsv" ? "tsv" : "csv"}`;
     try {
       const { downloadUrlAsFile } = await import("@/lib/browser-download");
       await downloadUrlAsFile(url, fallback);
@@ -1212,13 +1221,27 @@ export function MostamariWizard() {
     setBankActionActive(null);
   }, [step]);
 
-  /** Approve step: show draft/live pay table without requiring a prior payList visit. */
+  /** After Moheb: draft pay list without saved Moheb mismatches. */
   useEffect(() => {
-    if (step !== "approve" || !trId || listLoading) return;
-    if (listLoaded && listRows.length > 0) return;
+    if (step !== "finalApprove" || !trId) return;
     setListActionActive("load");
-    void loadList(trId, 1, listPageSize);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once when entering approve
+    void loadList(trId, 1, listPageSize, true);
+    void (async () => {
+      try {
+        const res = await fetch(
+          `/api/wizard/moheb-return?family=mostamari&trId=${trId}`,
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          setMohebMismatchCount(0);
+          return;
+        }
+        setMohebMismatchCount(Number(data.labeledCount || 0));
+      } catch {
+        setMohebMismatchCount(0);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load when entering the post-Moheb list
   }, [step, trId]);
 
   async function post(body: Record<string, unknown>) {
@@ -1314,6 +1337,12 @@ export function MostamariWizard() {
         ? (pr as MostamariPersonReportResult)
         : null,
     );
+    const ms = data.multiSupplyReport;
+    setMultiSupplyReport(
+      ms && typeof ms === "object" && ms.ok === true
+        ? (ms as MostamariMultiSupplyReport)
+        : null,
+    );
     if (data.header?.Ky) setKy(data.header.Ky);
     if (data.header?.approved != null) setApproved(!!data.header.approved);
     setMsg(data.message || null);
@@ -1335,11 +1364,15 @@ export function MostamariWizard() {
     return true;
   }
 
-  async function refreshListCount(id: number, pageSize = listPageSize) {
+  async function refreshListCount(
+    id: number,
+    pageSize = listPageSize,
+    excludeMoheb = false,
+  ) {
     setListCountBusy(true);
     try {
       const res = await fetch(
-        `/api/wizard/mostamari?action=list-count&trId=${id}`,
+        `/api/wizard/mostamari?action=list-count&trId=${id}${excludeMoheb ? "&excludeMoheb=1" : ""}`,
       );
       const data = await res.json();
       if (res.ok && data.ok) {
@@ -1356,12 +1389,17 @@ export function MostamariWizard() {
     }
   }
 
-  async function loadList(id: number, page = 1, pageSize = listPageSize) {
+  async function loadList(
+    id: number,
+    page = 1,
+    pageSize = listPageSize,
+    excludeMoheb = false,
+  ) {
     setListLoading(true);
     setError(null);
     try {
       const res = await fetch(
-        `/api/wizard/mostamari?action=list&trId=${id}&page=${page}&pageSize=${pageSize}`,
+        `/api/wizard/mostamari?action=list&trId=${id}&page=${page}&pageSize=${pageSize}${excludeMoheb ? "&excludeMoheb=1" : ""}`,
       );
       const data = await res.json();
       if (res.ok && data.ok) {
@@ -1376,7 +1414,7 @@ export function MostamariWizard() {
           setListTotal(Number(data.total || 0));
           setListTotalPages(Number(data.totalPages || 1));
           setListTotalExact(false);
-          void refreshListCount(id, ps);
+          void refreshListCount(id, ps, excludeMoheb);
         } else {
           setListTotalPages((prev) =>
             Math.max(prev, Number(data.totalPages || pg)),
@@ -1527,6 +1565,10 @@ export function MostamariWizard() {
                 return !!skipped.pairSync || i < idx;
               case "bankPrep":
                 return !!skipped.bankPrep || !!bankToken || i < idx;
+              case "moheb":
+                return !!skipped.moheb || approved || i < idx;
+              case "finalApprove":
+                return approved || ky === "CANCELLED" || i < idx;
               case "approve":
                 return approved || ky === "CANCELLED";
               case "postPay":
@@ -2345,6 +2387,10 @@ export function MostamariWizard() {
               </div>
             ) : null}
 
+            {multiSupplyReport ? (
+              <MostamariMultiSupplyReportTable report={multiSupplyReport} />
+            ) : null}
+
             {typeId === "mst-base" ? (
               <>
                 <div className="text-sm font-semibold text-center mb-2">
@@ -2698,18 +2744,17 @@ export function MostamariWizard() {
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">تهیه دیسکت بانک</h2>
           <p className="text-sm text-[var(--ink-soft)] leading-7">
-            دانلود دیسکت روی رایانه (CSV، اکسل، TSV یا متن بانک).
+            دانلود دیسکت پیش‌نویس برای بررسی در سامانه محب. پس از تایید، ردیف‌های
+            برگشتی محب به جدول اصلی نوشته نمی‌شوند.
           </p>
-          {!approved && !canDownloadDraftAccess ? (
+          {!approved && !canDownloadDiskette ? (
             <p className="text-sm text-[#8a6d1d] bg-[#fff8e6] rounded-xl px-4 py-3">
-              هنوز تایید نشده — ابتدا مرحلهٔ «تایید» را کامل کنید، یا در تنظیمات
-              دسترسی «دانلود پیش‌نویس» را فعال کنید.
+              برای دانلود پیش‌نویس، دسترسی «دانلود پیش‌نویس» یا «دانلود دیسکت» لازم است.
             </p>
           ) : null}
-          {!approved && canDownloadDraftAccess ? (
+          {!approved && canDownloadDiskette ? (
             <p className="text-sm text-[var(--brand)] bg-[#e8f6f4] rounded-xl px-4 py-3">
-              پیش‌نویس — با دسترسی «دانلود پیش‌نویس» می‌توانید دیسکت را از ردیف‌های
-              پیش‌نویس دانلود کنید.
+              پیش‌نویس — دیسکت را دانلود کنید و در مرحله بعد فایل خطای محب را بارگذاری کنید.
             </p>
           ) : null}
           <div className="flex flex-wrap items-center gap-2">
@@ -2764,12 +2809,117 @@ export function MostamariWizard() {
         </div>
       ) : null}
 
+      {step === "moheb" ? (
+        <div className="space-y-3">
+          <MohebReturnStep
+            family="mostamari"
+            trId={trId}
+            locked={navLocked}
+            onPrev={goPrev}
+            onNext={goNext}
+          />
+          {cancelTxnBtn ? (
+            <div className="flex justify-end">{cancelTxnBtn}</div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {step === "finalApprove" ? (
+        <div className="space-y-4">
+          <div className="panel p-5 space-y-2">
+            <h2 className="font-[family-name:var(--font-display)] text-2xl">عدم تطابق محب</h2>
+            <p className="text-sm text-[var(--ink-soft)] leading-7">
+              تعداد ردیف‌هایی که در مرحله محب به‌عنوان برگشتی ذخیره شده‌اند و در پیش‌نویس زیر نیستند.
+            </p>
+            <p className="text-3xl font-semibold">
+              {mohebMismatchCount == null
+                ? "…"
+                : mohebMismatchCount.toLocaleString("fa-IR")}
+            </p>
+          </div>
+          <div className="panel p-5 space-y-4">
+            <h2 className="font-[family-name:var(--font-display)] text-2xl">لیست پرداخت</h2>
+            <p className="text-sm text-[var(--ink-soft)] leading-7">
+              پیش‌نویس این تراکنش بدون ردیف‌های عدم تطابق محب.
+            </p>
+            <div className="flex flex-wrap items-center gap-2 w-full">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={navLocked}
+                onClick={goPrev}
+              >
+                قبلی
+              </button>
+              <button
+                type="button"
+                className={`btn ${listActionActive === "load" ? "btn-primary" : "btn-ghost"}`}
+                disabled={!trId || listLoading}
+                onClick={() => {
+                  if (!trId) return;
+                  setListActionActive("load");
+                  void loadList(trId, 1, listPageSize, true);
+                }}
+              >
+                {listLoading ? <LoadingSpinner size="sm" inline /> : null}
+                بارگذاری لیست
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={!trId || navLocked}
+                onClick={goNext}
+              >
+                ادامه به تایید و ارتقا
+              </button>
+              <label className="text-sm flex items-center gap-2 ms-auto shrink-0">
+                <span>تعداد در هر صفحه</span>
+                <select
+                  className="btn btn-ghost"
+                  value={listPageSize}
+                  disabled={listLoading || !trId}
+                  onChange={(e) => {
+                    const n = Number(e.target.value) || 10;
+                    setListPageSize(n);
+                    setListActionActive("load");
+                    if (trId) void loadList(trId, 1, n, true);
+                  }}
+                >
+                  {PAGE_SIZE_OPTIONS.map((n) => (
+                    <option key={n} value={n}>
+                      {n.toLocaleString("fa-IR")}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {cancelTxnBtn}
+            </div>
+            <FaDataTable
+              columns={listColumns}
+              columnTitles={listColumnTitlesFa}
+              rows={listRows}
+              empty="ردیفی نیست — «بارگذاری لیست» را بزنید"
+              page={listPage}
+              totalPages={listTotalPages}
+              total={listTotal}
+              loading={listLoading}
+              onPageChange={(p) => {
+                if (!trId) return;
+                void loadList(trId, p, listPageSize, true);
+              }}
+            />
+          </div>
+        </div>
+      ) : null}
+
       {step === "approve" ? (
         <div className="panel p-5 space-y-4">
-          <h2 className="font-[family-name:var(--font-display)] text-2xl">تایید پرداخت</h2>
+          <h2 className="font-[family-name:var(--font-display)] text-2xl">
+            تایید و ارتقا
+          </h2>
           <p className="text-sm text-[var(--ink-soft)] leading-7">
-            همان لیست مرحله قبل را ببینید و تایید کنید. پس از تایید، دانلود دیسکت برای
-            همهٔ دارندگان «دانلود دیسکت» فعال است؛ قبل از تایید فقط با «دانلود پیش‌نویس».
+            ردیف‌های پیش‌نویس که از مرحله محب گذشته‌اند به جدول اصلی نوشته می‌شوند.
+            برگشتی‌های محب با شناسه همین تراکنش در جدول برگشتی می‌مانند و به جدول اصلی نمی‌روند.
             {yearMonth ? (
               <>
                 {" "}
@@ -2783,7 +2933,7 @@ export function MostamariWizard() {
           ) : null}
           {approved ? (
             <p className="text-sm text-[var(--brand)]">
-              تایید شده — می‌توانید دیسکت را دانلود کنید.
+              تایید شده — ردیف‌های برگشتی محب به جدول اصلی نوشته نشده‌اند.
             </p>
           ) : null}
           {!approved &&
@@ -2953,7 +3103,7 @@ export function MostamariWizard() {
                 }}
               >
                 {approveRunning ? <LoadingSpinner size="sm" inline /> : null}
-                {approveRunning ? "در حال ارتقا…" : "تایید"}
+                {approveRunning ? "در حال ارتقا…" : "تایید و ارتقا"}
               </button>
             ) : (
               <button
@@ -3161,14 +3311,18 @@ export function MostamariWizard() {
               <div className="rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 space-y-1.5">
                 <p className="text-xs font-semibold">پیشنهاد بر اساس تعداد ردیف</p>
                 <p className="text-xs leading-6 text-[var(--ink-soft)]">
-                  {exportAdvice.reasonFa}
+                  {!approved
+                    ? "در حالت پیش‌نویس، قالب محب برای ارسال به سامانه محب انتخاب شده است."
+                    : exportAdvice.reasonFa}
                 </p>
                 <p className="text-xs leading-6">
                   قالب پیشنهادی:{" "}
                   <span className="font-semibold">
-                    {MOSTAMARI_EXPORT_FORMATS.find(
-                      (f) => f.id === exportAdvice.format,
-                    )?.labelFa || exportAdvice.format}
+                    {!approved
+                      ? "فرمت محب (Excel)"
+                      : MOSTAMARI_EXPORT_FORMATS.find(
+                          (f) => f.id === exportAdvice.format,
+                        )?.labelFa || exportAdvice.format}
                   </span>
                   {" — "}
                   زمان تقریبی: {exportAdvice.etaFa}
@@ -3179,7 +3333,9 @@ export function MostamariWizard() {
                 <button
                   type="button"
                   className="btn btn-ghost text-xs mt-1"
-                  onClick={() => setExportFormat(exportAdvice.format)}
+                  onClick={() =>
+                    setExportFormat(!approved ? "moheb-xlsx" : exportAdvice.format)
+                  }
                 >
                   اعمال قالب پیشنهادی
                 </button>
@@ -3188,7 +3344,9 @@ export function MostamariWizard() {
               <fieldset className="space-y-2">
                 <legend className="font-semibold text-sm mb-1">انتخاب قالب</legend>
                 {MOSTAMARI_EXPORT_FORMATS.map((f) => {
-                  const suggested = f.id === exportAdvice.format;
+                  const suggested = !approved
+                    ? f.id === "moheb-xlsx"
+                    : f.id === exportAdvice.format;
                   return (
                     <label
                       key={f.id}

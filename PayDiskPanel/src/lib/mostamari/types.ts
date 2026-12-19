@@ -36,6 +36,8 @@ export type MostamariStepId =
   | "payList"
   | "pairSync"
   | "bankPrep"
+  | "moheb"
+  | "finalApprove"
   | "approve"
   | "postPay";
 
@@ -100,9 +102,20 @@ export const MOSTAMARI_STEP_CATALOG: Record<MostamariStepId, MostamariStepDef> =
     labelEn: "Bank disk prep",
     optional: true,
   },
+  moheb: {
+    id: "moheb",
+    label: "سامانه محب",
+    labelEn: "Moheb",
+    optional: true,
+  },
+  finalApprove: {
+    id: "finalApprove",
+    label: "لیست پرداخت",
+    labelEn: "Pay list after Moheb",
+  },
   approve: {
     id: "approve",
-    label: "تایید",
+    label: "تایید و ارتقا",
     labelEn: "Approve",
   },
   postPay: {
@@ -160,8 +173,10 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "payList",
       "pairSync",
-      "approve",
       "bankPrep",
+      "moheb",
+      "finalApprove",
+      "approve",
       "postPay",
     ],
     note: "مستمری پایه؛ در صورت نیاز با افزایش هم‌تراز شود.",
@@ -180,6 +195,8 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "calculate",
       "report",
       "pairSync",
+      "moheb",
+      "finalApprove",
       "approve",
       "postPay",
     ],
@@ -200,8 +217,10 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "approve",
       "bankPrep",
+      "moheb",
+      "finalApprove",
+      "approve",
       "postPay",
     ],
     note: "همان مسیر تعریف؛ قبل از لیست، شباهای تکراری را بررسی کنید.",
@@ -221,8 +240,10 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "approve",
       "bankPrep",
+      "moheb",
+      "finalApprove",
+      "approve",
       "postPay",
     ],
     note: "همان مسیر تعریف؛ قبل از لیست، شباهای تکراری را بررسی کنید.",
@@ -242,8 +263,10 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "approve",
       "bankPrep",
+      "moheb",
+      "finalApprove",
+      "approve",
       "postPay",
     ],
     note: "همان مسیر تعریف؛ شبا تکراری و به‌روزرسانی شبای مددجویان جدید.",
@@ -263,8 +286,10 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "approve",
       "bankPrep",
+      "moheb",
+      "finalApprove",
+      "approve",
       "postPay",
     ],
     note: "ContinusPaymentSupplyLocationId=51",
@@ -284,8 +309,10 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "approve",
       "bankPrep",
+      "moheb",
+      "finalApprove",
+      "approve",
       "postPay",
     ],
     note: "ContinusPaymentSupplyLocationId=52",
@@ -306,8 +333,10 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "approve",
       "bankPrep",
+      "moheb",
+      "finalApprove",
+      "approve",
       "postPay",
     ],
     note: "ContinusPaymentSupplyLocationId=53",
@@ -327,8 +356,10 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "approve",
       "bankPrep",
+      "moheb",
+      "finalApprove",
+      "approve",
       "postPay",
     ],
     note: "ContinusPaymentSupplyLocationId=39 · Ky=MADE27",
@@ -348,8 +379,10 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "approve",
       "bankPrep",
+      "moheb",
+      "finalApprove",
+      "approve",
       "postPay",
     ],
     note: "ContinusPaymentSupplyLocationId=41 · Ky=Behdashti",
@@ -369,8 +402,10 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "approve",
       "bankPrep",
+      "moheb",
+      "finalApprove",
+      "approve",
       "postPay",
     ],
     note: "ContinusPaymentSupplyLocationId=43 · Ky=Mst_H_PRSTRI",
@@ -390,8 +425,10 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "approve",
       "bankPrep",
+      "moheb",
+      "finalApprove",
+      "approve",
       "postPay",
     ],
     note: "ContinusPaymentSupplyLocationId=54 · Ky=Mst_O_PARASTARI",
@@ -541,7 +578,7 @@ export function pipelineForType(typeId: MostamariTypeId | "" | null | undefined)
   const t = typeId ? getMostamariType(typeId) : null;
   const ids =
     t?.pipeline ??
-    ["type", "define", "sayahMatch", "calculate", "report", "payList", "approve"];
+    ["type", "define", "sayahMatch", "calculate", "report", "payList", "moheb", "finalApprove", "approve"];
   return ids.map((id) => MOSTAMARI_STEP_CATALOG[id]);
 }
 
@@ -610,8 +647,10 @@ export function pipelineForTypes(
     "ibn",
     "payList",
     "pairSync",
-    "approve",
     "bankPrep",
+    "moheb",
+    "finalApprove",
+    "approve",
     "postPay",
   ];
   const needed = new Set<MostamariStepId>();

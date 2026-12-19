@@ -31,6 +31,7 @@ import {
   type YaraneExportFormat,
 } from "@/lib/yarane/export-formats";
 import { YaraneCenterReportTable } from "@/components/YaraneCenterReportTable";
+import { MohebReturnStep } from "@/components/MohebReturnStep";
 import type { YaraneCenterReportResult } from "@/lib/lab/yarane-center-report";
 import { UiSelect } from "@/components/UiSelect";
 
@@ -209,6 +210,7 @@ export function YaraneWizard() {
   const [listTotalPages, setListTotalPages] = useState(1);
   const [listTotal, setListTotal] = useState(0);
   const [listLoaded, setListLoaded] = useState(false);
+  const [mohebMismatchCount, setMohebMismatchCount] = useState<number | null>(null);
   /** all | deviations — list filter */
   const [listIbnScope, setListIbnScope] = useState<"all" | "deviations">("all");
   const [exportFormat, setExportFormat] =
@@ -560,6 +562,25 @@ export function YaraneWizard() {
     };
   }, [urlTrId, loadTxn, refreshDbMeta]);
 
+  useEffect(() => {
+    if (step !== "finalApprove" || !trId) return;
+    void loadPersonList(1, true);
+    void (async () => {
+      try {
+        const res = await fetch(
+          `/api/wizard/moheb-return?family=yarane&trId=${trId}`,
+        );
+        const data = await res.json().catch(() => ({}));
+        setMohebMismatchCount(
+          res.ok && data.ok ? Number(data.labeledCount || 0) : 0,
+        );
+      } catch {
+        setMohebMismatchCount(0);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load when entering step 9
+  }, [step, trId]);
+
   async function post(action: string, body: Record<string, unknown> = {}) {
     setBusy(true);
     setError(null);
@@ -880,13 +901,14 @@ export function YaraneWizard() {
     }
   }
 
-  async function loadPersonList(page = listPage) {
+  async function loadPersonList(page = listPage, excludeMoheb = false) {
     if (!trId) return;
     const data = await post("person_list", {
       trId,
       page,
       pageSize: 25,
       ibnScope: "all",
+      excludeMoheb,
     });
     if (!data) return;
     setListIbnScope("all");
@@ -905,11 +927,11 @@ export function YaraneWizard() {
 
   // After approve (Key2) or when live calc rows exist — stream export; no Key3/FileName.
   const canDownloadDiskette =
-    canDownloadDisketteAccess &&
     !!trId &&
-    (approved ||
-      paySource === "live" ||
-      ((payedRows > 0 || listLoaded || listTotal > 0) && paySource !== "draft"));
+    (payedRows > 0 || listLoaded || listTotal > 0 || approved) &&
+    (approved || paySource === "live"
+      ? canDownloadDisketteAccess
+      : canDownloadDisketteAccess || canDownloadDraftAccess);
   /** Show «دانلود پیش‌نویس» after draft calc (ACL may still deny). */
   const showDraftDownloadBtn =
     !!trId && !approved && paySource === "draft" && payedRows > 0;
@@ -939,10 +961,8 @@ export function YaraneWizard() {
     const nextFmt =
       centerReport
         ? "budget-form"
-        : fromDraft &&
-            (exportAdvice.format === "financial-doc" ||
-              exportFormat === "financial-doc")
-          ? "csv-excel"
+        : fromDraft
+          ? "moheb-csv"
           : exportAdvice.format === "financial-doc" ||
               exportAdvice.format === "budget-form"
             ? "csv-excel"
@@ -1170,8 +1190,10 @@ export function YaraneWizard() {
                 return alreadyCalculated || approved;
               case "report":
               case "payList":
+              case "diskette":
+              case "moheb":
                 return alreadyCalculated || approved || i < idx;
-              case "approve":
+              case "finalApprove":
                 return approved;
               default:
                 return false;
@@ -1956,7 +1978,7 @@ export function YaraneWizard() {
               className="btn btn-ghost"
               onClick={() => {
                 setListActionActive(null);
-                goToStep("approve");
+                goToStep("diskette");
               }}
             >
               ادامه
@@ -2102,17 +2124,17 @@ export function YaraneWizard() {
 
       {exportModalOpen ? (
         <div
-          className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
+          className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/40 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="yarane-export-title"
           onClick={() => !exportBusy && setExportModalOpen(false)}
         >
           <div
-            className="panel w-full max-w-lg p-5 space-y-4"
+            className="panel w-full max-w-lg max-h-[85vh] overflow-hidden flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start justify-between gap-3 shrink-0 px-5 pt-5 pb-3">
               <div>
                 <h3
                   id="yarane-export-title"
@@ -2142,14 +2164,21 @@ export function YaraneWizard() {
               </button>
             </div>
 
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 space-y-4">
             <div className="rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3 text-xs space-y-1.5">
-              <p className="leading-6">{exportAdvice.reasonFa}</p>
+              <p className="leading-6">
+                {exportFromDraft
+                  ? "در حالت پیش‌نویس، قالب محب برای ارسال به سامانه محب انتخاب شده است."
+                  : exportAdvice.reasonFa}
+              </p>
               <p className="text-[var(--ink-soft)]">
                 پیشنهاد:{" "}
                 <strong>
-                  {YARANE_EXPORT_FORMATS.find(
-                    (f) => f.id === exportAdvice.format,
-                  )?.labelFa || exportAdvice.format}
+                  {exportFromDraft
+                    ? "فرمت محب"
+                    : YARANE_EXPORT_FORMATS.find(
+                        (f) => f.id === exportAdvice.format,
+                      )?.labelFa || exportAdvice.format}
                 </strong>
                 {" · "}
                 زمان تقریبی: {exportAdvice.etaFa}
@@ -2160,7 +2189,9 @@ export function YaraneWizard() {
               <button
                 type="button"
                 className="btn btn-ghost text-xs"
-                onClick={() => setExportFormat(exportAdvice.format)}
+                onClick={() =>
+                  setExportFormat(exportFromDraft ? "moheb-csv" : exportAdvice.format)
+                }
               >
                 اعمال پیشنهاد قالب
               </button>
@@ -2171,7 +2202,9 @@ export function YaraneWizard() {
               {YARANE_EXPORT_FORMATS.filter(
                 (f) => !(exportFromDraft && f.id === "financial-doc"),
               ).map((f) => {
-                const suggested = f.id === exportAdvice.format;
+                const suggested = exportFromDraft
+                  ? f.id === "moheb-csv"
+                  : f.id === exportAdvice.format;
                 return (
                   <label
                     key={f.id}
@@ -2285,15 +2318,76 @@ export function YaraneWizard() {
                 </div>
               </>
             )}
+            </div>
           </div>
         </div>
       ) : null}
 
-      {step === "approve" ? (
+      {step === "finalApprove" ? (
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">
-            {approved ? "تایید شد" : "تایید"}
+            {approved ? "تایید شد" : "تایید و ارتقا"}
           </h2>
+          {!approved ? (
+            <p className="text-sm text-[var(--ink-soft)] leading-7">
+              ردیف‌های پیش‌نویس که از مرحله محب گذشته‌اند به جدول اصلی نوشته می‌شوند.
+              برگشتی‌های محب با شناسه همین تراکنش در جدول برگشتی می‌مانند.
+            </p>
+          ) : null}
+          <div className="rounded-xl border border-[var(--line)] px-4 py-3 space-y-1">
+            <p className="text-sm font-semibold">عدم تطابق محب</p>
+            <p className="text-xs text-[var(--ink-soft)]">
+              تعداد ردیف‌های برگشتی ذخیره‌شده که از پیش‌نویس زیر کنار گذاشته شده‌اند.
+            </p>
+            <p className="text-2xl font-semibold">
+              {mohebMismatchCount == null
+                ? "…"
+                : mohebMismatchCount.toLocaleString("fa-IR")}
+            </p>
+          </div>
+          <div className="space-y-2">
+            <h3 className="font-[family-name:var(--font-display)] text-xl">لیست پرداخت</h3>
+            <p className="text-sm text-[var(--ink-soft)] leading-7">
+              پیش‌نویس این تراکنش بدون ردیف‌های عدم تطابق محب.
+            </p>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={busy || !trId}
+              onClick={() => void loadPersonList(1, true)}
+            >
+              پیش‌نمایش
+            </button>
+            {listLoaded ? (
+              <FaDataTable
+                columns={listCols}
+                columnTitles={{
+                  FirstName: "نام",
+                  LastName: "نام خانوادگی",
+                  NID: "کد ملی",
+                  Center: "مرکز",
+                  Tel: "تلفن تماس",
+                  CenterActive: "وضعیت مرکز",
+                  Account: "حساب",
+                  NationalId: "شناسه مرکز",
+                  ibn: "شبا",
+                  sayahDeviation: "مغایرت شبا",
+                }}
+                rows={listRows}
+                empty="ردیفی نیست"
+                page={listPage}
+                totalPages={listTotalPages}
+                total={listTotal}
+                loading={busy}
+                onPageChange={(p) => {
+                  setListPage(p);
+                  void loadPersonList(p, true);
+                }}
+              />
+            ) : (
+              <p className="text-xs text-[var(--ink-soft)]">در حال بارگذاری پیش‌نویس…</p>
+            )}
+          </div>
           {isAdmin ? txnDoneStatus : null}
           {approved ? (
             <>
@@ -2345,7 +2439,7 @@ export function YaraneWizard() {
             </>
           ) : (
             <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn btn-ghost" onClick={() => goToStep("payList")}>
+                <button type="button" className="btn btn-ghost" onClick={() => goToStep("moheb")}>
                 قبلی
               </button>
               <button
@@ -2371,13 +2465,13 @@ export function YaraneWizard() {
           )}
           {approved ? (
             <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => goToStep("diskette")}
-              >
-                ادامه به دیسکت
-              </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => goToStep("financial")}
+                >
+                  ادامه به مالی
+                </button>
             </div>
           ) : null}
           {trId && labOk ? (
@@ -2393,13 +2487,13 @@ export function YaraneWizard() {
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">دیسکت بانک</h2>
           <p className="text-sm text-[var(--ink-soft)] leading-7">
-            دانلود دیسکت یارانه برای این تراکنش. پس از دانلود می‌توانید به مرحله مالی بروید.
+            دانلود دیسکت پیش‌نویس یارانه برای بررسی در سامانه محب. پس از محب، تایید انجام می‌شود.
           </p>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               className="btn btn-ghost"
-              onClick={() => goToStep("approve")}
+              onClick={() => goToStep("payList")}
             >
               قبلی
             </button>
@@ -2415,9 +2509,9 @@ export function YaraneWizard() {
             <button
               type="button"
               className="btn btn-ghost"
-              onClick={() => goToStep("financial")}
+              onClick={() => goToStep("moheb")}
             >
-              ادامه به مالی
+              ادامه به سامانه محب
             </button>
             {trId && labOk ? (
               <button
@@ -2435,6 +2529,30 @@ export function YaraneWizard() {
         </div>
       ) : null}
 
+      {step === "moheb" ? (
+        <div className="space-y-3">
+          <MohebReturnStep
+            family="yarane"
+            trId={trId}
+            onPrev={() => goToStep("diskette")}
+            onNext={() => goToStep("finalApprove")}
+          />
+          {trId && labOk ? (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busy || cancelBusy}
+                onClick={() => void cancelTxn()}
+              >
+                {cancelBusy ? <LoadingSpinner size="sm" inline /> : null}
+                لغو و حذف تراکنش
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       {step === "financial" ? (
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">مالی</h2>
@@ -2445,7 +2563,7 @@ export function YaraneWizard() {
             <button
               type="button"
               className="btn btn-ghost"
-              onClick={() => goToStep("diskette")}
+              onClick={() => goToStep("finalApprove")}
             >
               قبلی
             </button>

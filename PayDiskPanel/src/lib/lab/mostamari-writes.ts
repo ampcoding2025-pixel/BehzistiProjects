@@ -41,6 +41,12 @@ import {
   type MostamariTypeId,
 } from "@/lib/mostamari/types";
 import { buildMostamariPersonReport } from "@/lib/lab/mostamari-person-report";
+import { buildMostamariMultiSupplyReport } from "@/lib/lab/mostamari-multi-supply-report";
+import {
+  listMohebReturnIds,
+  promoteDraftExcludingMoheb,
+  deleteMohebReturns,
+} from "@/lib/lab/moheb-return";
 import { assertSqlProc, type AllowedSqlProc } from "@/lib/worker/whitelist";
 import {
   findAllowlistEntry,
@@ -859,6 +865,18 @@ export async function mostamariReview(
     personReport = null;
   }
 
+  let multiSupplyReport = null as Awaited<
+    ReturnType<typeof buildMostamariMultiSupplyReport>
+  >;
+  try {
+    multiSupplyReport = await buildMostamariMultiSupplyReport(trId, {
+      previewLimit: 500,
+    });
+  } catch (err) {
+    console.error("[mostamariReview] multiSupplyReport", err);
+    multiSupplyReport = null;
+  }
+
   return {
     ok: true as const,
     trId,
@@ -870,6 +888,7 @@ export async function mostamariReview(
     familyMoneyGrandTotal,
     familyReportAliveOnly: includeAlive,
     personReport,
+    multiSupplyReport,
     deadCount,
     deadMoneySum,
     sampleRows,
@@ -929,9 +948,14 @@ export async function mostamariCalcProgress(trId: number) {
  * Exact row count for a pay list (can be slow on large lab tables).
  * Kept separate from paging so «بارگذاری لیست» is not blocked by COUNT_BIG.
  */
-export async function mostamariPaymentListCount(trId: number) {
+export async function mostamariPaymentListCount(
+  trId: number,
+  opts?: { excludeMoheb?: boolean },
+) {
   if (!Number.isFinite(trId) || trId <= 0) throw new Error("TransactionId نامعتبر");
-  const total = await countMostamariOpsPayList(trId, "all");
+  const total = await countMostamariOpsPayList(trId, "all", {
+    excludeMoheb: !!opts?.excludeMoheb,
+  });
   return {
     ok: true as const,
     trId,
@@ -956,6 +980,7 @@ export async function mostamariPaymentList(
     /** all = annotate holds; pay = exclude holds; hold = only held rows */
     payScope?: "all" | "pay" | "hold";
     filters?: MostamariOpsPayListFilters | null;
+    excludeMoheb?: boolean;
   },
 ) {
   if (!Number.isFinite(trId) || trId <= 0) throw new Error("TransactionId نامعتبر");
@@ -1061,6 +1086,7 @@ export async function mostamariPaymentList(
       q,
       filters,
       excludeHoldKeys,
+      excludeMoheb: !!opts?.excludeMoheb,
     });
 
   const hasMore = fetched.length > pageSize;
@@ -1476,10 +1502,15 @@ function scheduleMostamariPromoteAndKy(opts: {
     void (async () => {
       const started = Date.now();
       try {
-        await labExecProc("PromoteMostamariDraft", {
-          trId,
-          syncIt: false,
-        });
+        const mohebIds = await listMohebReturnIds("mostamari", trId);
+        if (mohebIds.length) {
+          await promoteDraftExcludingMoheb("mostamari", trId);
+        } else {
+          await labExecProc("PromoteMostamariDraft", {
+            trId,
+            syncIt: false,
+          });
+        }
         await applyMostamariKyYear(opts);
         scheduleMostamariItReceiverNidNewSync(trId);
         console.info(
@@ -1876,6 +1907,20 @@ export async function labCancelMostamariTransaction(
   if (!hdr.recordset[0]) {
     throw new Error(`تراکنش #${trId} یافت نشد`);
   }
+  const returnsDeleted = await deleteMohebReturns("mostamari", trId).catch(() => 0);
+  const draftDel = await pool
+    .request()
+    .input("id", sql.Int, trId)
+    .query(`
+      DECLARE @cnt int = 0;
+      IF OBJECT_ID(N'dbo.PayedContinusPayment_Draft', N'U') IS NOT NULL
+      BEGIN
+        DELETE FROM dbo.PayedContinusPayment_Draft WHERE TransactionId = @id;
+        SET @cnt = @@ROWCOUNT;
+      END
+      SELECT @cnt AS cnt;
+    `);
+  const draftDeleted = Number(draftDel.recordset?.[0]?.cnt || 0);
   const beforePayed = Number(
     (
       await pool
@@ -1923,10 +1968,12 @@ export async function labCancelMostamariTransaction(
       hdr.recordset[0].Title != null ? String(hdr.recordset[0].Title) : null,
     beforePayedRows: beforePayed,
     payedDeleted,
+    draftDeleted,
+    returnsDeleted,
     headerDeleted,
     ms: Date.now() - started,
     message: headerDeleted
-      ? `تراکنش #${trId} حذف شد — ${payedDeleted.toLocaleString("fa-IR")} ردیف محاسبه پاک شد`
-      : `پیش‌نویس #${trId}: ${payedDeleted.toLocaleString("fa-IR")} ردیف محاسبه پاک شد (هدر مانده)`,
+      ? `تراکنش #${trId} حذف شد — ${draftDeleted.toLocaleString("fa-IR")} ردیف پیش‌نویس، ${payedDeleted.toLocaleString("fa-IR")} ردیف جدول اصلی و ${returnsDeleted.toLocaleString("fa-IR")} ردیف برگشتی محب پاک شد`
+      : `پیش‌نویس #${trId}: ${draftDeleted.toLocaleString("fa-IR")} ردیف پیش‌نویس و ${payedDeleted.toLocaleString("fa-IR")} ردیف جدول اصلی پاک شد (هدر مانده)`,
   };
 }

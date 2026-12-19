@@ -311,6 +311,7 @@ export async function POST(req: Request) {
             body.ibnScope === "with-ibn" || body.ibnScope === "without-ibn"
               ? body.ibnScope
               : "all",
+          excludeMoheb: body.excludeMoheb === true || body.excludeMoheb === "1",
         });
         return NextResponse.json({
           ok: true,

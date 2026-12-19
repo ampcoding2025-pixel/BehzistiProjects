@@ -382,13 +382,23 @@ export async function queryMostamariOpsPayListPage(opts: {
    * (active «برگشتی / عدم پرداخت» holds).
    */
   excludeHoldKeys?: Set<string> | null;
+  /** Post-Moheb draft list: hide rows saved as برگشتی از محب. */
+  excludeMoheb?: boolean;
 }): Promise<{
   rows: Record<string, unknown>[];
   listSource: ListSource;
   ibnSource: IbnSource;
 }> {
-  const payResolved = await resolveMostamariPayTable(opts.trId);
+  const payResolved = await resolveMostamariPayTable(
+    opts.trId,
+    opts.excludeMoheb ? { preferDraft: true } : undefined,
+  );
   const preferDraft = payResolved.includes("_Draft");
+  const mohebPred = opts.excludeMoheb
+    ? await import("@/lib/lab/moheb-return").then((m) =>
+        m.mohebReturnDraftFilter("mostamari", payResolved, "l"),
+      )
+    : "";
   // Draft has no IT mirror — always dbo. Live: IT only when this TrId is synced.
   const list = await resolveListSourceForTr(opts.trId, preferDraft);
   let ibn = await resolveIbnSource();
@@ -486,6 +496,7 @@ export async function queryMostamariOpsPayListPage(opts: {
           ${searchPred}
           ${bound.preds}
           ${excludePred}
+          ${mohebPred}
         ORDER BY ${orderBy}
         OFFSET @offset ROWS FETCH NEXT @fetchN ROWS ONLY
       )
@@ -564,10 +575,22 @@ export async function marhaleForMostamariTrId(trId: number): Promise<string> {
 export async function countMostamariOpsPayList(
   trId: number,
   ibnScope: MostamariOpsListIbnScope = "all",
-  opts?: { q?: string | null; excludeHoldKeys?: Set<string> | null },
+  opts?: {
+    q?: string | null;
+    excludeHoldKeys?: Set<string> | null;
+    excludeMoheb?: boolean;
+  },
 ): Promise<number> {
-  const payResolved = await resolveMostamariPayTable(trId);
+  const payResolved = await resolveMostamariPayTable(
+    trId,
+    opts?.excludeMoheb ? { preferDraft: true } : undefined,
+  );
   const preferDraft = payResolved.includes("_Draft");
+  const mohebPred = opts?.excludeMoheb
+    ? await import("@/lib/lab/moheb-return").then((m) =>
+        m.mohebReturnDraftFilter("mostamari", payResolved, "l"),
+      )
+    : "";
   const list = await resolveListSourceForTr(trId, preferDraft);
   const ibn = await resolveIbnSource();
   const scopePred = ibnScopeSql(ibnScope, ibn);
@@ -635,6 +658,7 @@ export async function countMostamariOpsPayList(
       ${needsIbn ? scopePred : ""}
       ${searchPred}
       ${excludePred}
+      ${mohebPred}
   `);
   return Number(rs.recordset[0]?.total || 0);
 }

@@ -124,6 +124,7 @@ export async function GET(req: Request) {
         pageSize: Number(url.searchParams.get("pageSize") || 10),
         q: url.searchParams.get("q"),
         payScope,
+        excludeMoheb: url.searchParams.get("excludeMoheb") === "1",
         filters: {
           nid: url.searchParams.get("nid"),
           birthDate: url.searchParams.get("birthDate"),
@@ -170,7 +171,9 @@ export async function GET(req: Request) {
     }
 
     if (trId > 0 && action === "list-count") {
-      const data = await mostamariPaymentListCount(trId);
+      const data = await mostamariPaymentListCount(trId, {
+        excludeMoheb: url.searchParams.get("excludeMoheb") === "1",
+      });
       return NextResponse.json({ ...data, ...meta(), ok: true });
     }
 

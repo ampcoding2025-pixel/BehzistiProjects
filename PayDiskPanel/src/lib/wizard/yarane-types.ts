@@ -49,7 +49,7 @@ export function isKnownYaraneSupply(supplyLocationId: number) {
 
 /**
  * Yarane pipeline aligned to Mostamari ops order:
- * Sayah → draft calc → report → payList → approve → diskette → مالی
+ * Sayah → draft calc → report → payList → diskette → سامانه محب → approve → مالی
  */
 export const WIZARD_STEPS = [
   { id: "family", label: "خانواده دیسکت", optional: false },
@@ -58,8 +58,9 @@ export const WIZARD_STEPS = [
   { id: "calculate", label: "محاسبه پیش‌نویس", optional: false },
   { id: "report", label: "گزارش پیش‌نویس", optional: false },
   { id: "payList", label: "لیست پرداخت", optional: false },
-  { id: "approve", label: "تایید و ارتقا", optional: false },
   { id: "diskette", label: "دیسکت بانک", optional: true },
+  { id: "moheb", label: "سامانه محب", optional: true },
+  { id: "finalApprove", label: "تایید و ارتقا", optional: false },
   { id: "financial", label: "مالی", optional: true },
 ] as const;
 
@@ -70,6 +71,7 @@ export function normalizeWizardStep(raw: string | null | undefined): WizardStepI
   const id = String(raw || "").trim();
   if (id === "check" || id === "thresholds") return "report";
   if (id === "list") return "payList";
+  if (id === "approve") return "finalApprove";
   if (WIZARD_STEPS.some((s) => s.id === id)) return id as WizardStepId;
   return "sayahMatch";
 }
@@ -81,7 +83,7 @@ export function inferWizardStep(opts: {
   approved?: boolean;
 }): WizardStepId {
   const hasList = opts.key2 != null && String(opts.key2).trim() !== "";
-  if (opts.approved || hasList) return "diskette";
+  if (opts.approved || hasList) return "financial";
   if (Number(opts.payedRows) > 0) return "report";
   return "sayahMatch";
 }

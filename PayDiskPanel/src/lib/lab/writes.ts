@@ -649,6 +649,7 @@ export async function labYaranePersonList(
     pageSize?: number;
     /** all | with-ibn | without-ibn — filter on Center.IBN */
     ibnScope?: "all" | "with-ibn" | "without-ibn";
+    excludeMoheb?: boolean;
   },
 ) {
   const ibnScope = parseYaraneExportIbnScope(opts?.ibnScope || "all");
@@ -659,7 +660,14 @@ export async function labYaranePersonList(
   const offset = (page - 1) * pageSize;
   const started = Date.now();
 
-  const payTable = await resolveYaranePayTable(trId);
+  const payTable =
+    opts?.excludeMoheb && (await yaraneDraftHasRows(trId))
+      ? "dbo.PayedMakeOvers_Draft"
+      : await resolveYaranePayTable(trId);
+  const { mohebReturnDraftFilter } = await import("@/lib/lab/moheb-return");
+  const mohebPred = opts?.excludeMoheb
+    ? await mohebReturnDraftFilter("yarane", payTable, "p")
+    : "";
   const countReq = pool.request();
   countReq.timeout = 60_000;
   countReq.input("id", sql.Int, trId);
@@ -668,16 +676,18 @@ export async function labYaranePersonList(
     ibnScope === "all"
       ? `
     SELECT COUNT(*) AS total
-    FROM ${payTable} WITH (NOLOCK)
-    WHERE TransactionId = @id
+    FROM ${payTable} AS p WITH (NOLOCK)
+    WHERE p.TransactionId = @id
+      ${mohebPred}
   `
       : `
     SELECT COUNT(*) AS total
-    FROM ${payTable} AS PayedMakeOvers WITH (NOLOCK)
+    FROM ${payTable} AS p WITH (NOLOCK)
     INNER JOIN dbo.Center WITH (NOLOCK)
-      ON PayedMakeOvers.CenterId = Center.CenterId
-    WHERE PayedMakeOvers.TransactionId = @id
+      ON p.CenterId = Center.CenterId
+    WHERE p.TransactionId = @id
       ${ibnPred}
+      ${mohebPred}
   `,
   );
   const total = Number(countRs.recordset[0]?.total || 0);
@@ -703,6 +713,7 @@ export async function labYaranePersonList(
       ON ssc.CenterSubCatagoryId = cntr.CenterSubCatagoryId
     WHERE p.TransactionId = @id
       ${ibnPred.replace(/Center\./g, "cntr.")}
+      ${mohebPred}
     ORDER BY p.Id DESC
     OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
   `);
@@ -874,7 +885,15 @@ export async function labApproveYarane(trId: number) {
 
   // Promote draft → live PayedMakeOvers before Key2 / diskette (Armaghan path needs live).
   if (isCalcDraftEnabled() && (await yaraneDraftHasRows(trId))) {
-    await labExecProc("PromoteYaraneDraft", { trId });
+    const { listMohebReturnIds, promoteDraftExcludingMoheb } = await import(
+      "@/lib/lab/moheb-return"
+    );
+    const mohebIds = await listMohebReturnIds("yarane", trId);
+    if (mohebIds.length) {
+      await promoteDraftExcludingMoheb("yarane", trId);
+    } else {
+      await labExecProc("PromoteYaraneDraft", { trId });
+    }
   }
 
   const key2 = defaultLabListFile(trId);
@@ -984,6 +1003,21 @@ export async function labCancelYaraneTransaction(
       /* empty draft ok */
     }
   }
+  const { deleteMohebReturns } = await import("@/lib/lab/moheb-return");
+  await deleteMohebReturns("yarane", trId).catch(() => 0);
+  const draftDel = await pool
+    .request()
+    .input("id", sql.Int, trId)
+    .query(`
+      DECLARE @cnt int = 0;
+      IF OBJECT_ID(N'dbo.PayedMakeOvers_Draft', N'U') IS NOT NULL
+      BEGIN
+        DELETE FROM dbo.PayedMakeOvers_Draft WHERE TransactionId = @id;
+        SET @cnt = @@ROWCOUNT;
+      END
+      SELECT @cnt AS cnt;
+    `);
+  const draftDeleted = Number(draftDel.recordset?.[0]?.cnt || 0);
 
   const hdr = await pool
     .request()
@@ -1072,7 +1106,7 @@ export async function labCancelYaraneTransaction(
     headerDeleted,
     ms: Date.now() - started,
     message: headerDeleted
-      ? `تراکنش #${trId} لغو شد — ${payedDeleted.toLocaleString("fa-IR")} ردیف محاسبه حذف و هدر پاک شد`
-      : `علامت لیست/بانک و ${payedDeleted.toLocaleString("fa-IR")} ردیف محاسبه برای #${trId} پاک شد (هدر مانده)`,
+      ? `تراکنش #${trId} لغو شد — ${draftDeleted.toLocaleString("fa-IR")} ردیف پیش‌نویس، ${payedDeleted.toLocaleString("fa-IR")} ردیف جدول اصلی حذف و هدر پاک شد`
+      : `پیش‌نویس #${trId}: ${draftDeleted.toLocaleString("fa-IR")} ردیف پیش‌نویس و ${payedDeleted.toLocaleString("fa-IR")} ردیف جدول اصلی پاک شد (هدر مانده)`,
   };
 }

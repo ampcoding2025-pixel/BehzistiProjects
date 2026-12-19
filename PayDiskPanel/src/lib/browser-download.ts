@@ -46,6 +46,17 @@ function triggerSave(blob: Blob, fileName: string) {
   window.setTimeout(() => URL.revokeObjectURL(obj), 60_000);
 }
 
+/** Start a server-streamed attachment without buffering its body in JavaScript. */
+export function startUrlDownload(url: string, fileName?: string): void {
+  const a = document.createElement("a");
+  a.href = url;
+  if (fileName) a.download = fileName;
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
 /** Fetch API export URL and save with a correct filename (not PDF / not `export`). */
 export async function downloadUrlAsFile(
   url: string,

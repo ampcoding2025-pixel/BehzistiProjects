@@ -26,7 +26,7 @@ export const YARANE_EXPORT_FORMATS: Array<{
   mime: string;
   hintFa: string;
 }> = [
-  ...MOSTAMARI_EXPORT_FORMATS,
+  ...MOSTAMARI_EXPORT_FORMATS.filter((format) => format.id !== "moheb-xlsx"),
   {
     id: "budget-form",
     labelFa: "فرم بودجه (اکسل)",

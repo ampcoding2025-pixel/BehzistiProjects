@@ -8,13 +8,6 @@ import {
   mostamariNotPaidColumnsPresent,
   sqlIsPayable,
 } from "@/lib/lab/pay-not-paid";
-
-/** `AND ISNULL(alias.IsNotPaid,0)=0` only when the column exists on HQ. */
-async function payableAndClause(alias = "l"): Promise<string> {
-  // Read-only probe — never ALTER here (export must not set a stale "present" cache).
-  const ok = await mostamariNotPaidColumnsPresent().catch(() => false);
-  return ok ? `AND ${sqlIsPayable(alias)}` : "";
-}
 import {
   marhaleForMostamariTrId,
   queryMostamariOpsPayListPage,
@@ -33,6 +26,21 @@ import {
   type MostamariExportNationScope,
 } from "@/lib/mostamari/export-formats";
 import { gregorianToJalali } from "@/lib/shamsi";
+
+/** Hold + Moheb-return predicates. Draft Moheb rows stay out of the diskette. */
+async function payableAndClause(
+  alias = "l",
+  payTable = "",
+): Promise<string> {
+  // Read-only probe — never ALTER here (export must not set a stale "present" cache).
+  const ok = await mostamariNotPaidColumnsPresent().catch(() => false);
+  const hold = ok ? `AND ${sqlIsPayable(alias)}` : "";
+  const { mohebReturnDraftFilter } = await import("@/lib/lab/moheb-return");
+  const moheb = payTable
+    ? await mohebReturnDraftFilter("mostamari", payTable, alias).catch(() => "")
+    : "";
+  return `${hold} ${moheb}`.trim();
+}
 
 export type {
   MostamariExportFormat,
@@ -107,14 +115,19 @@ function formatMohebBirth(v: unknown): string {
   return `${jy}/${String(jm).padStart(2, "0")}/${String(jd).padStart(2, "0")}`;
 }
 
+function mohebReceiverNid(value: unknown): string {
+  const nid = String(value ?? "").trim();
+  return /^\d{1,9}$/.test(nid) ? nid.padStart(10, "0") : nid;
+}
+
 function mohebRowLine(row: Record<string, unknown>): string {
   const vals = [
     "", // شناسه واریز — filled by treasury/Moheb when known
     row.Money == null ? "" : String(row.Money),
     mohebExecutorNid(),
-    "1", // گیرنده حقیقی (مددجو/صاحب حساب شخص حقیقی)
+    "",
     formatMohebBirth(row.BirthDate),
-    String(row.NIDSahebHesab ?? "").trim(),
+    mohebReceiverNid(row.NIDSahebHesab),
     String(row.sheba ?? "").trim(),
   ];
   return vals.map(mohebCell).join(",");
@@ -360,6 +373,7 @@ async function* iterateSqlStream(
   bindExportWindow(req, win);
 
   const queue: Record<string, unknown>[] = [];
+  let queueHead = 0;
   const MAX_Q = 8_000;
   let waiting: (() => void) | null = null;
   let finished = false;
@@ -376,7 +390,10 @@ async function* iterateSqlStream(
 
   req.on("row", (row) => {
     queue.push(row as Record<string, unknown>);
-    if (queue.length >= MAX_Q && typeof req.pause === "function") {
+    if (
+      queue.length - queueHead >= MAX_Q &&
+      typeof req.pause === "function"
+    ) {
       req.pause();
     }
     wake();
@@ -391,7 +408,7 @@ async function* iterateSqlStream(
     wake();
   });
 
-  const payablePred = await payableAndClause("l");
+  const payablePred = await payableAndClause("l", payTable);
   const sqlText = exportSelectSql(
     payTable,
     ibnSrc,
@@ -413,19 +430,26 @@ async function* iterateSqlStream(
 
   let buf: string[] = [];
   for (;;) {
-    while (!queue.length && !finished) {
+    while (queueHead === queue.length && !finished) {
       await new Promise<void>((r) => {
         waiting = r;
       });
     }
     // Fail only before/during rows — not after a full successful drain
     // (mssql stream often surfaces a late reject after 'done').
-    if (failure && !dataRows && !queue.length) throw failure;
-    if (!queue.length && finished) break;
+    if (failure && !dataRows && queueHead === queue.length) throw failure;
+    if (queueHead === queue.length && finished) break;
 
-    const row = queue.shift()!;
+    const row = queue[queueHead++]!;
+    if (queueHead >= 4_096) {
+      queue.splice(0, queueHead);
+      queueHead = 0;
+    }
     dataRows += 1;
-    if (queue.length < MAX_Q / 4 && typeof req.resume === "function") {
+    if (
+      queue.length - queueHead < MAX_Q / 4 &&
+      typeof req.resume === "function"
+    ) {
       req.resume();
     }
     buf.push(`${rowLine(row, format)}\r\n`);
@@ -460,7 +484,7 @@ async function* iterateKeysetFallback(
   let first = true;
   let ibn = ibnSrc;
   let emitted = 0;
-  const payablePred = await payableAndClause("l");
+  const payablePred = await payableAndClause("l", payTable);
   const nationPred = nationScopePred(nationScope);
   const windowed = win.limit != null;
 
@@ -593,7 +617,7 @@ export async function countMostamariExportRows(
 ): Promise<number> {
   if (!Number.isFinite(trId) || trId <= 0) return 0;
   const payTable = await resolveMostamariPayTable(trId, tableOpts);
-  const payablePred = await payableAndClause("l");
+  const payablePred = await payableAndClause("l", payTable);
   const pool = await getReadPool();
   const req = pool.request();
   req.timeout = 60_000;
@@ -652,7 +676,9 @@ export function estimateMostamariExportBytes(
     format === "tsv"
       ? 210
       : format === "moheb-csv"
-        ? 120
+        ? 70
+        : format === "moheb-xlsx"
+          ? 100
         : format === "csv-excel"
           ? 300
           : 250;
@@ -794,7 +820,7 @@ export function mostamariExportFilename(
     nationScope === "all" ? "" : `-${nationMeta?.fileSuffix || nationScope}`;
   const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
   const prefix =
-    format === "moheb-csv"
+    format === "moheb-csv" || format === "moheb-xlsx"
       ? "mostamari-moheb"
       : format === "person-report"
         ? "mostamari-person-report"

@@ -22,6 +22,15 @@ import {
   buildMostamariPersonReportXlsx,
   mostamariPersonReportFilename,
 } from "@/lib/lab/mostamari-person-report";
+import {
+  iterateMostamariExportZip,
+  mohebCsvToXlsx,
+} from "@/lib/lab/mostamari-export-zip";
+import {
+  beginMostamariExportProgress,
+  isValidMostamariExportProgressId,
+  updateMostamariExportProgress,
+} from "@/lib/lab/mostamari-export-progress";
 
 export const runtime = "nodejs";
 /** Long exports (large PayedContinusPayment) — allow extended streaming. */
@@ -30,7 +39,6 @@ export const maxDuration = 300;
 export async function GET(req: Request) {
   const user = await getSessionUser();
   if (!user) return unauthorized();
-  const access = await getEffectiveAccess(user.username, user.role);
 
   const url = new URL(req.url);
   const trId = Number(url.searchParams.get("trId") || 0);
@@ -53,6 +61,22 @@ export async function GET(req: Request) {
     });
   }
 
+  const progressId =
+    url.searchParams.get("bundle") === "zip"
+      ? url.searchParams.get("progressId") || null
+      : null;
+  if (progressId && !isValidMostamariExportProgressId(progressId)) {
+    return Response.json(
+      { ok: false, message: "شناسه پیگیری دانلود نامعتبر است" },
+      { status: 400 },
+    );
+  }
+  if (progressId) {
+    beginMostamariExportProgress(progressId, user.username, trId);
+  }
+
+  const access = await getEffectiveAccess(user.username, user.role);
+
   // Prefer draft until AcceptanceDateTime / Acceptor — Year alone is set earlier
   // and must not force live (empty) export before promote.
   let approved = false;
@@ -64,9 +88,11 @@ export async function GET(req: Request) {
   }
   if (approved) {
     if (!access.canDownloadDiskette) {
+      updateMostamariExportProgress(progressId, { status: "failed" });
       return forbidden("دانلود دیسکت برای این کاربر مجاز نیست");
     }
   } else if (!access.canDownloadDraft) {
+    updateMostamariExportProgress(progressId, { status: "failed" });
     return forbidden(
       "دانلود پیش‌نویس برای این کاربر مجاز نیست — پس از تایید یا با دسترسی «دانلود پیش‌نویس»",
     );
@@ -144,6 +170,48 @@ export async function GET(req: Request) {
     }
   }
 
+  if (
+    format === "moheb-xlsx" &&
+    url.searchParams.get("bundle") !== "zip"
+  ) {
+    try {
+      const chunks: string[] = [];
+      for await (const text of iterateMostamariPayListExport(
+        trId,
+        "moheb-csv",
+        ibnScope,
+        nationScope,
+        window,
+        tableOpts,
+      )) {
+        chunks.push(text);
+      }
+      const buf = mohebCsvToXlsx(chunks.join(""));
+      const xlsxName = mostamariExportFilename(
+        trId,
+        format,
+        ibnScope,
+        nationScope,
+        window,
+      );
+      return new Response(buf, {
+        status: 200,
+        headers: {
+          "Content-Type":
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "Content-Disposition": `attachment; filename="${xlsxName}"; filename*=UTF-8''${encodeURIComponent(xlsxName)}`,
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+          "X-PayDisk-Format": "moheb-xlsx",
+          "X-PayDisk-Pay-Source": tableOpts.preferDraft ? "draft" : "live",
+        },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return Response.json({ ok: false, message: msg }, { status: 500 });
+    }
+  }
+
   const filename = mostamariExportFilename(
     trId,
     format,
@@ -153,6 +221,100 @@ export async function GET(req: Request) {
   );
   const mime = mostamariExportMime(format);
   const encoder = new TextEncoder();
+
+  if (url.searchParams.get("bundle") === "zip") {
+    const partSize = Number(url.searchParams.get("partSize") || 0);
+    const rawParts = url.searchParams.get("parts");
+    let parts = rawParts == null ? null : Number(rawParts);
+    if (
+      !Number.isInteger(partSize) ||
+      partSize <= 0 ||
+      partSize > 5_000_000 ||
+      (parts !== null &&
+        (!Number.isInteger(parts) || parts < 1 || parts > 0xffff))
+    ) {
+      updateMostamariExportProgress(progressId, { status: "failed" });
+      return Response.json(
+        { ok: false, message: "تنظیمات پارتیشن‌بندی نامعتبر است" },
+        { status: 400 },
+      );
+    }
+
+    if (parts === null) {
+      try {
+        const rows = await countMostamariExportRows(
+          trId,
+          ibnScope,
+          nationScope,
+          tableOpts,
+        );
+        parts = Math.max(1, Math.ceil(rows / partSize));
+        updateMostamariExportProgress(progressId, {
+          status: "streaming",
+          rows,
+          parts,
+          estimatedBytes: estimateMostamariExportBytes(rows, format),
+        });
+      } catch (err) {
+        updateMostamariExportProgress(progressId, { status: "failed" });
+        const msg = err instanceof Error ? err.message : String(err);
+        return Response.json({ ok: false, message: msg }, { status: 500 });
+      }
+    } else {
+      updateMostamariExportProgress(progressId, {
+        status: "streaming",
+        parts,
+      });
+    }
+
+    const zipName = `mostamari-${format}-${trId}-${ibnScope}-${nationScope}-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}.zip`;
+    const zipIterator = iterateMostamariExportZip(
+      trId,
+      format,
+      ibnScope,
+      nationScope,
+      partSize,
+      parts,
+      tableOpts,
+      (bytesProduced) =>
+        updateMostamariExportProgress(progressId, { bytesProduced }),
+    );
+    const zipStream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const next = await zipIterator.next();
+          if (next.done) {
+            updateMostamariExportProgress(progressId, { status: "complete" });
+            controller.close();
+            return;
+          }
+          controller.enqueue(next.value);
+        } catch (err) {
+          updateMostamariExportProgress(progressId, { status: "failed" });
+          controller.error(err);
+        }
+      },
+      async cancel() {
+        updateMostamariExportProgress(progressId, { status: "cancelled" });
+        await zipIterator.return(undefined);
+      },
+    }, {
+      highWaterMark: 0,
+    });
+
+    return new Response(zipStream, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/zip",
+        "Content-Disposition": `attachment; filename="${zipName}"; filename*=UTF-8''${encodeURIComponent(zipName)}`,
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "X-PayDisk-Format": format,
+        "X-PayDisk-Parts": String(parts),
+        "X-PayDisk-Pay-Source": tableOpts.preferDraft ? "draft" : "live",
+      },
+    });
+  }
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {

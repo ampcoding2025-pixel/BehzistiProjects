@@ -2,10 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { UiSelect } from "@/components/UiSelect";
-import {
-  downloadUrlAsFile,
-  downloadUrlsAsFiles,
-} from "@/lib/browser-download";
+import { startUrlDownload } from "@/lib/browser-download";
 import {
   MOSTAMARI_EXPORT_FORMATS,
   MOSTAMARI_EXPORT_IBN_SCOPES,
@@ -57,11 +54,11 @@ export function MostamariDisketteDownloadDialog(props: Props) {
   const showOrgExtras = isMst131500(typeId, kyCode);
 
   const [format, setFormat] = useState<MostamariExportFormat | "armaghan-txt">(
-    "tsv",
+    "moheb-xlsx",
   );
   const [nationScope, setNationScope] =
-    useState<MostamariExportNationScope>("iranian");
-  const [partSize, setPartSize] = useState(20_000);
+    useState<MostamariExportNationScope>("all");
+  const [partSize, setPartSize] = useState(0);
   const [est, setEst] = useState<{ rows: number; sizeFa: string } | null>(null);
   const [estBusy, setEstBusy] = useState(false);
   const [partitionOpen, setPartitionOpen] = useState(false);
@@ -242,84 +239,54 @@ export function MostamariDisketteDownloadDialog(props: Props) {
         ? ` · پارتیشن ${parts.toLocaleString("fa-IR")} (هر کدام ${size.toLocaleString("fa-IR")} ردیف)`
         : "";
     const ext =
-      kind === "tsv"
-        ? "tsv"
-        : kind === "armaghan-txt"
-          ? "txt"
-          : kind === "person-report"
-            ? "xlsx"
-            : "csv";
+      kind === "armaghan-txt"
+        ? "txt"
+        : MOSTAMARI_EXPORT_FORMATS.find((f) => f.id === kind)?.ext || "csv";
     const baseName =
       kind === "armaghan-txt"
         ? `mostamari-bank-${trId}`
-        : kind === "moheb-csv"
+        : kind === "moheb-csv" || kind === "moheb-xlsx"
           ? `mostamari-moheb-${trId}`
           : kind === "person-report"
             ? `mostamari-person-report-${trId}`
             : `mostamari-paylist-${trId}`;
 
+    onMessage?.(
+      `دانلود «${fmtLabel}» شروع شد (${scopeLabel} · ${nationLabel})${sizeNote}${partNote}…`,
+    );
     onClose();
 
     try {
       if (kind === "armaghan-txt") {
-        onMessage?.(
-          `دانلود دیسکت «${fmtLabel}» (${scopeLabel} · ${nationLabel})${sizeNote} شروع شد…`,
-        );
-        await downloadUrlAsFile(
+        startUrlDownload(
           `/api/wizard/mostamari/bank-export?trId=${trId}&ibn=${encodeURIComponent(ibnScope)}`,
           `${baseName}.txt`,
-        );
-        onMessage?.(
-          `دانلود دیسکت «${fmtLabel}» تمام شد — فایل ${baseName}.txt`,
         );
         return;
       }
 
       if (kind === "person-report") {
-        onMessage?.(`دانلود «${fmtLabel}» شروع شد…`);
-        await downloadUrlAsFile(
+        startUrlDownload(
           `/api/wizard/mostamari/export?trId=${trId}&format=person-report`,
           `${baseName}.xlsx`,
-        );
-        onMessage?.(
-          `دانلود «${fmtLabel}» تمام شد — فایل ${baseName}.xlsx`,
         );
         return;
       }
 
       const baseQs = `trId=${trId}&format=${encodeURIComponent(kind)}&ibn=${encodeURIComponent(ibnScope)}&nation=${encodeURIComponent(nationScope)}`;
+      // Single file: stream straight to the browser (no ZIP wait / no JS buffer).
       if (parts <= 1) {
-        onMessage?.(
-          `دانلود دیسکت «${fmtLabel}» (${scopeLabel} · ${nationLabel})${sizeNote} شروع شد…`,
-        );
-        await downloadUrlAsFile(
+        startUrlDownload(
           `/api/wizard/mostamari/export?${baseQs}`,
           `${baseName}.${ext}`,
-        );
-        onMessage?.(
-          `دانلود دیسکت «${fmtLabel}» تمام شد — فایل ${baseName}.${ext}`,
         );
         return;
       }
 
-      const jobs = Array.from({ length: parts }, (_, i) => {
-        const p = i + 1;
-        const partPad = String(p).padStart(2, "0");
-        return {
-          url: `/api/wizard/mostamari/export?${baseQs}&part=${p}&partSize=${size}&parts=${parts}`,
-          fileName: `${baseName}-par${partPad}.${ext}`,
-        };
-      });
-      onMessage?.(
-        `دانلود پارتیشن‌های «${fmtLabel}» شروع شد${partNote}${sizeNote}…`,
-      );
-      await downloadUrlsAsFiles(jobs, (done, total) => {
-        onMessage?.(
-          `دانلود پارتیشن ${done.toLocaleString("fa-IR")} از ${total.toLocaleString("fa-IR")}…`,
-        );
-      });
-      onMessage?.(
-        `دانلود «${fmtLabel}» تمام شد${partNote} — فایل‌ها با پسوند .${ext} ذخیره شدند.`,
+      const archiveName = `${baseName}-parts.zip`;
+      startUrlDownload(
+        `/api/wizard/mostamari/export?${baseQs}&bundle=zip&partSize=${size}&parts=${parts}`,
+        archiveName,
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -376,8 +343,7 @@ export function MostamariDisketteDownloadDialog(props: Props) {
               <fieldset className="space-y-2">
                 <legend className="font-semibold text-sm mb-1">قالب فایل</legend>
                 <p className="text-xs text-[var(--ink-soft)] leading-5 mb-1">
-                  «فرم گزارش» جدول افراد با استان/شبا/مبلغ است. «فرمت محب» قالب CSV
-                  هفت‌ستونهٔ سامانه محب است. TSV معمولاً برای لیست کامل سریع‌تر است.
+                  «فرم گزارش» جدول افراد با استان/شبا/مبلغ است. خروجی محب هم CSV و هم Excel دارد؛ در Excel شناسه گیرنده به‌صورت متن ذخیره می‌شود تا صفرهای ابتدایی حفظ شوند. TSV معمولاً برای لیست کامل سریع‌تر است.
                 </p>
                 {MOSTAMARI_EXPORT_FORMATS.map((f) => (
                   <label
@@ -406,7 +372,7 @@ export function MostamariDisketteDownloadDialog(props: Props) {
                             سریع‌تر
                           </span>
                         ) : null}
-                        {f.id === "moheb-csv" ? (
+                        {f.id === "moheb-csv" || f.id === "moheb-xlsx" ? (
                           <span className="ms-2 text-[10px] text-[var(--accent)]">
                             قالب محب
                           </span>
@@ -481,7 +447,7 @@ export function MostamariDisketteDownloadDialog(props: Props) {
                   <div className="space-y-2">
                     <p className="font-semibold text-sm">دانلود بر اساس شبا</p>
                     <p className="text-xs text-[var(--ink-soft)] leading-5">
-                      {format === "moheb-csv"
+                      {format === "moheb-csv" || format === "moheb-xlsx"
                         ? "خروجی محب: شناسه واریز، مبلغ، واحد مجری، حقیقی بودن، تاریخ تولد، کد ملی گیرنده/صاحب حساب، شبا مقصد."
                         : "همه ستون‌ها حفظ می‌شوند."}{" "}
                       {format !== "armaghan-txt"
@@ -635,8 +601,8 @@ export function MostamariDisketteDownloadDialog(props: Props) {
             <div className="p-4 space-y-3 text-sm">
               <p className="text-xs text-[var(--ink-soft)] leading-5">
                 اندازه هر پارتیشن را مشخص کنید. تعداد پارتیشن از روی برآورد ردیف
-                محاسبه می‌شود و همه به‌صورت موازی دانلود می‌شوند (پسوند فایل مثل
-                par02).
+                محاسبه می‌شود؛ همهٔ فایل‌های پارتیشن در یک ZIP قرار می‌گیرند تا
+                مرورگر فقط یک دانلود را مدیریت کند.
               </p>
               <label className="flex flex-wrap items-center gap-2">
                 <span className="text-[var(--ink-soft)]">اندازه پارتیشن</span>

@@ -1,8 +1,9 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FaDataTable } from "@/components/FaDataTable";
+import { startUrlDownload } from "@/lib/browser-download";
 import {
   LazyDashCell,
   LazyPayedRowsCell,
@@ -42,6 +43,23 @@ function statusLabelFa(status: TxnFilterValues["status"]) {
   return "همه";
 }
 
+type MostamariDownloadProgress = {
+  id: string;
+  status: "preparing" | "streaming" | "complete" | "failed" | "cancelled";
+  bytesProduced: number;
+  estimatedBytes: number | null;
+  rows: number | null;
+  parts: number | null;
+  trId: number;
+  speedBps: number | null;
+};
+
+function formatBytesFa(bytes: number) {
+  if (bytes < 1024) return `${Math.round(bytes).toLocaleString("fa-IR")} بایت`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} کیلوبایت`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} مگابایت`;
+}
+
 function DownloadDisketteIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden>
@@ -78,6 +96,13 @@ export function ApprovedTransactionsPanel() {
   /** Same diskette prompt as the wizard stepper (mostamari or yarane). */
   const [disketteTrId, setDisketteTrId] = useState<number | null>(null);
   const [disketteMsg, setDisketteMsg] = useState<string | null>(null);
+  const [mostamariProgress, setMostamariProgress] =
+    useState<MostamariDownloadProgress | null>(null);
+  const lastProgressSample = useRef<{
+    id: string;
+    bytesProduced: number;
+    at: number;
+  } | null>(null);
   const [filters, setFilters] = useState<TxnFilterValues>(() =>
     filtersForFamily(urlFamily),
   );
@@ -98,6 +123,96 @@ export function ApprovedTransactionsPanel() {
   const [key2Map, setKey2Map] = useState<Record<number, string | null>>({});
   const [key3Map, setKey3Map] = useState<Record<number, string | null>>({});
   const [keysLoading, setKeysLoading] = useState<Record<number, boolean>>({});
+
+  const progressId = mostamariProgress?.id ?? null;
+  const progressIsActive =
+    mostamariProgress?.status === "preparing" ||
+    mostamariProgress?.status === "streaming";
+
+  useEffect(() => {
+    if (!progressId || !progressIsActive) return;
+    let active = true;
+    let inFlight = false;
+
+    const pollProgress = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        let res: Response;
+        try {
+          res = await fetch(
+            `/api/wizard/mostamari/export/progress?id=${encodeURIComponent(progressId)}`,
+            { cache: "no-store" },
+          );
+        } catch {
+          return;
+        }
+        if (!active || res.status === 404) return;
+        if (!res.ok) {
+          setMostamariProgress((current) =>
+            current?.id === progressId
+              ? { ...current, status: "failed" }
+              : current,
+          );
+          return;
+        }
+        let data: {
+          ok?: boolean;
+          pending?: boolean;
+          progress?: Omit<MostamariDownloadProgress, "id" | "speedBps">;
+        };
+        try {
+          data = await res.json();
+        } catch {
+          setMostamariProgress((current) =>
+            current?.id === progressId
+              ? { ...current, status: "failed" }
+              : current,
+          );
+          return;
+        }
+        if (!active) return;
+        if (data.pending) return;
+        if (!data.ok || !data.progress) {
+          setMostamariProgress((current) =>
+            current?.id === progressId
+              ? { ...current, status: "failed" }
+              : current,
+          );
+          return;
+        }
+
+        const nextProgress = data.progress;
+        const now = Date.now();
+        const previous = lastProgressSample.current;
+        const speedBps =
+          previous?.id === progressId && now > previous.at
+            ? Math.max(
+                0,
+                ((nextProgress.bytesProduced - previous.bytesProduced) * 1000) /
+                  (now - previous.at),
+              )
+            : null;
+        lastProgressSample.current = {
+          id: progressId,
+          bytesProduced: nextProgress.bytesProduced,
+          at: now,
+        };
+        setMostamariProgress({ ...nextProgress, id: progressId, speedBps });
+      } catch {
+        // Keep polling through transient network errors.
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void pollProgress();
+    const intervalId = window.setInterval(() => void pollProgress(), 1000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, [progressId, progressIsActive]);
 
   useEffect(() => {
     const bump = () => setDbEpoch((n) => n + 1);
@@ -278,6 +393,32 @@ export function ApprovedTransactionsPanel() {
     setDisketteTrId(trId);
   }
 
+  function startMostamariZipDownload(trId: number) {
+    if (!canDownloadDiskette) return;
+    const progressId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    lastProgressSample.current = null;
+    setMostamariProgress({
+      id: progressId,
+      status: "preparing",
+      bytesProduced: 0,
+      estimatedBytes: null,
+      rows: null,
+      parts: null,
+      trId,
+      speedBps: null,
+    });
+    setError(null);
+    setDisketteMsg(
+      `دانلود ZIP اکسل محب تراکنش #${trId} شروع شد (شناسه گیرنده به‌صورت متن · با شبا · همه ملیت‌ها).`,
+    );
+    startUrlDownload(
+      `/api/wizard/mostamari/export?trId=${trId}&format=moheb-xlsx&ibn=with-ibn&nation=all&bundle=zip&partSize=20000&progressId=${encodeURIComponent(progressId)}`,
+    );
+  }
+
   const columns = ["Id", "Title", "Date", "Registrar", "payedRows", "Key2", "Key3"];
   const rows = useMemo(
     () =>
@@ -306,6 +447,21 @@ export function ApprovedTransactionsPanel() {
     }
   }
 
+  const progressPercent = mostamariProgress
+    ? mostamariProgress.status === "complete"
+      ? 100
+      : mostamariProgress.estimatedBytes
+        ? Math.min(
+            99,
+            Math.floor(
+              (mostamariProgress.bytesProduced /
+                mostamariProgress.estimatedBytes) *
+                100,
+            ),
+          )
+        : null
+    : null;
+
   return (
     <div className="txn-layout">
       <aside className="txn-layout__filters panel p-3 space-y-2">
@@ -331,6 +487,76 @@ export function ApprovedTransactionsPanel() {
         {disketteMsg ? (
           <div className="rounded-xl bg-[#e8f4ee] text-[#1f7a4d] px-3 py-2 text-xs">
             {disketteMsg}
+          </div>
+        ) : null}
+        {mostamariProgress ? (
+          <div
+            className="rounded-xl border border-[var(--line)] bg-white/70 px-3 py-2.5 space-y-2 text-xs"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span>
+                {mostamariProgress.status === "preparing"
+                  ? "در حال آماده‌سازی خروجی…"
+                  : mostamariProgress.status === "streaming"
+                    ? "در حال ساخت و ارسال ZIP…"
+                    : mostamariProgress.status === "complete"
+                      ? "ساخت ZIP کامل شد؛ ذخیره مرورگر ممکن است ادامه داشته باشد."
+                      : mostamariProgress.status === "cancelled"
+                        ? "دانلود لغو شد."
+                        : "ساخت ZIP ناموفق بود."}
+              </span>
+              {progressPercent !== null ? (
+                <span className="shrink-0 font-semibold">
+                  {progressPercent.toLocaleString("fa-IR")}٪
+                </span>
+              ) : null}
+            </div>
+            <div
+              className="h-2 overflow-hidden rounded-full bg-[#e7eceb]"
+              role="progressbar"
+              aria-label="پیشرفت ساخت فایل ZIP"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progressPercent ?? undefined}
+              aria-valuetext={
+                progressPercent === null
+                  ? "در حال آماده‌سازی"
+                  : `${progressPercent}٪`
+              }
+            >
+              <div
+                className={`h-full rounded-full bg-[var(--brand)] transition-[width] duration-300 ${
+                  progressPercent === null
+                    ? "w-1/4 motion-safe:animate-pulse"
+                    : ""
+                }`}
+                style={
+                  progressPercent === null
+                    ? undefined
+                    : { width: `${progressPercent}%` }
+                }
+              />
+            </div>
+            {mostamariProgress.estimatedBytes !== null ? (
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[var(--ink-soft)]">
+                <span>
+                  {formatBytesFa(mostamariProgress.bytesProduced)} از حدود{" "}
+                  {formatBytesFa(mostamariProgress.estimatedBytes)}
+                </span>
+                {mostamariProgress.speedBps !== null &&
+                progressIsActive ? (
+                  <span>{formatBytesFa(mostamariProgress.speedBps)} / ثانیه</span>
+                ) : null}
+              </div>
+            ) : null}
+            {mostamariProgress.parts ? (
+              <div className="text-[var(--ink-soft)]">
+                {mostamariProgress.rows?.toLocaleString("fa-IR")} ردیف ·{" "}
+                {mostamariProgress.parts.toLocaleString("fa-IR")} بخش
+              </div>
+            ) : null}
           </div>
         ) : null}
       </aside>
@@ -417,9 +643,9 @@ export function ApprovedTransactionsPanel() {
                       className="inline-flex items-center justify-center rounded-lg p-1.5 text-[var(--brand)] hover:bg-[#e8f6f4]"
                       title={
                         isDraftRow
-                          ? "دانلود دیسکت پیش‌نویس"
+                          ? "دانلود دیسکت پیش‌نویس — انتخاب قالب"
                           : fileOnShare
-                            ? "دانلود دیسکت (فایل ارمغان هم ثبت شده)"
+                            ? "دانلود دیسکت (فایل ارمغان هم ثبت شده) — انتخاب قالب"
                             : "دانلود دیسکت — انتخاب قالب"
                       }
                       aria-label={`دانلود دیسکت تراکنش ${id}${isDraftRow ? " (پیش‌نویس)" : ""}`}
@@ -478,7 +704,11 @@ export function ApprovedTransactionsPanel() {
             (items.find((x) => x.Id === disketteTrId)?.Key1 || "").trim() ||
             null
           }
-          canDownload={canDownloadDiskette}
+          canDownload={
+            isDraftTxn(items.find((x) => x.Id === disketteTrId))
+              ? canDownloadDraft
+              : canDownloadDiskette
+          }
           onClose={() => setDisketteTrId(null)}
           onMessage={(m) => {
             setDisketteMsg(m);

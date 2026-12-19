@@ -181,6 +181,8 @@ export async function* iterateYaranePayListExport(
 
   const scopePred = ibnScopeSql(scope);
   const nationPred = yaraneNationScopeSql(nation).replace(/Person\./g, "per.");
+  const { mohebReturnDraftFilter } = await import("@/lib/lab/moheb-return");
+  const mohebPred = await mohebReturnDraftFilter("yarane", payTable, "p");
   const pool = await getReadPool();
 
   if (format === "csv" || format === "csv-excel") {
@@ -210,6 +212,7 @@ export async function* iterateYaranePayListExport(
         WHERE p.TransactionId = @id
           ${scopePred.replace(/Center\./g, "cntr.")}
           ${nationPred}
+          ${mohebPred}
         ORDER BY p.Id DESC
         OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
       )

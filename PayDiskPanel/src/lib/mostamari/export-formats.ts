@@ -5,6 +5,7 @@ export type MostamariExportFormat =
   | "tsv"
   | "csv-excel"
   | "moheb-csv"
+  | "moheb-xlsx"
   | "person-report";
 
 /** Which pay rows to include in the diskette file. */
@@ -110,7 +111,15 @@ export const MOSTAMARI_EXPORT_FORMATS: Array<{
     ext: "csv",
     mime: "text/csv; charset=utf-8",
     hintFa:
-      "قالب محب: شبا مقصد، کد ملی گیرنده/صاحب حساب، تاریخ تولد، حقیقی بودن، واحد مجری، مبلغ، شناسه واریز",
+      "CSV استاندارد محب؛ شناسه با صفرهای ابتدایی در متن فایل حفظ می‌شود. برای جلوگیری از تبدیل خودکار شناسه، XLSX را انتخاب کنید.",
+  },
+  {
+    id: "moheb-xlsx",
+    labelFa: "فرمت محب (Excel)",
+    ext: "xlsx",
+    mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    hintFa:
+      "قالب هفت‌ستونهٔ محب؛ شناسه/کد ملی گیرنده به‌صورت سلول متنی ذخیره می‌شود تا صفرهای ابتدایی حفظ شوند.",
   },
   {
     id: "person-report",

@@ -282,7 +282,10 @@ AS
 BEGIN
   SET NOCOUNT ON;
   BEGIN TRY
-    DELETE FROM dbo.PayedMakeOvers_Draft WHERE TransactionId = @TransactionId;
+    /* Per-supply replace so multi-supply draft calc can append. */
+    DELETE FROM dbo.PayedMakeOvers_Draft
+    WHERE TransactionId = @TransactionId
+      AND MakeOverSupplyLocationId = @SupplyLocationId;
     INSERT INTO dbo.PayedMakeOvers_Draft (
       PersonId, UserRegistrarId, RegistrationDateTime,
       MakeOverSupplyLocationId, MakeOverActivityId, FromDate,
@@ -300,7 +303,8 @@ BEGIN
     INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON cntr.CenterId = MO.CenterId
     INNER JOIN dbo.Person AS Person WITH (NOLOCK) ON Person.ID = MO.PersonId
     WHERE MO.MakeOverSupplyLocationId = @SupplyLocationId
-      AND Person.IsDead = 0;
+      AND Person.IsDead = 0
+      AND MO.UniverseSubsidy > 0;
   END TRY
   BEGIN CATCH
     THROW;

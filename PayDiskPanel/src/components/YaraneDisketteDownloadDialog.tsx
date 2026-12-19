@@ -90,7 +90,7 @@ export function YaraneDisketteDownloadDialog(props: Props) {
           </button>
         </div>
 
-        <div className="p-4 overflow-auto space-y-4 text-sm">
+        <div className="p-4 overflow-y-auto min-h-0 flex-1 space-y-4 text-sm">
           <fieldset className="space-y-2">
             <legend className="font-semibold text-sm mb-1">قالب فایل</legend>
             {YARANE_EXPORT_FORMATS.map((f) => (

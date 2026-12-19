@@ -15,6 +15,9 @@
 
 # next.js
 /.next/
+/.next-dev/
+/.next-3021/
+/.next-3021-previous-*/
 /out/
 
 # production

@@ -539,7 +539,9 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
     ]);
     rows = pageRows;
     total = approxTotal || estimateFromPage(pageRows, page);
-  } else if (draftOnly) {
+  // ACL-filtered Yarane counts can scan a large PayedMakeOvers cohort; keep
+  // the list responsive and use the same estimate as the count-timeout path.
+  } else if (draftOnly || effectiveTypeIds?.length) {
     const pageRows = await runList(page);
     rows = pageRows;
     total = estimateFromPage(pageRows, page);

@@ -20,8 +20,10 @@ import {
 import { mostamariApproveProgress } from "@/lib/lab/mostamari-writes";
 import {
   buildMostamariPersonReportXlsx,
+  countMostamariPersonReportRows,
   mostamariPersonReportFilename,
 } from "@/lib/lab/mostamari-person-report";
+import { parseExportPartition, zipResponse, zipStreamFromParts } from "@/lib/lab/export-zip";
 import {
   iterateMostamariExportZip,
   mohebCsvToXlsx,
@@ -77,16 +79,15 @@ export async function GET(req: Request) {
 
   const access = await getEffectiveAccess(user.username, user.role);
 
-  // Prefer draft until AcceptanceDateTime / Acceptor — Year alone is set earlier
-  // and must not force live (empty) export before promote.
-  let approved = false;
+  // Written to the main table → download that table. Otherwise the draft table.
+  let written = false;
   try {
     const progress = await mostamariApproveProgress(trId);
-    approved = !!(progress.approved && progress.hasLive);
+    written = !!progress.hasLive;
   } catch {
-    approved = false;
+    written = false;
   }
-  if (approved) {
+  if (written) {
     if (!access.canDownloadDiskette) {
       updateMostamariExportProgress(progressId, { status: "failed" });
       return forbidden("دانلود دیسکت برای این کاربر مجاز نیست");
@@ -98,18 +99,14 @@ export async function GET(req: Request) {
     );
   }
 
-  /** Unapproved → fill Excel/CSV from *_Draft (not empty live). */
-  const tableOpts = { preferDraft: !approved };
+  const tableOpts = { preferDraft: !written };
 
   if (format === "person-report") {
     try {
       if (url.searchParams.get("estimate") === "1") {
-        const rows = await countMostamariExportRows(
-          trId,
-          "all",
-          "all",
-          tableOpts,
-        );
+        const rows = await countMostamariPersonReportRows(trId, {
+          preferDraft: tableOpts.preferDraft,
+        });
         const bytes = Math.max(4096, rows * 120);
         return Response.json({
           ok: true,
@@ -122,8 +119,61 @@ export async function GET(req: Request) {
           message: `${rows.toLocaleString("fa-IR")} ردیف · فرم گزارش اکسل`,
         });
       }
-      const buf = await buildMostamariPersonReportXlsx(trId);
-      const filename = mostamariPersonReportFilename(trId);
+      const partition = parseExportPartition(url.searchParams);
+      if (partition.bundle) {
+        if (
+          partition.partSize <= 0 ||
+          partition.partSize > 5_000_000 ||
+          (partition.parts !== null &&
+            (partition.parts < 1 || partition.parts > 0xffff))
+        ) {
+          return Response.json(
+            { ok: false, message: "تنظیمات پارتیشن‌بندی نامعتبر است" },
+            { status: 400 },
+          );
+        }
+        const rows = await countMostamariPersonReportRows(trId, {
+          preferDraft: tableOpts.preferDraft,
+        });
+        const parts = Math.max(1, Math.ceil(Math.max(rows, 1) / partition.partSize));
+        const zipName = `mostamari-person-report-${trId}-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}.zip`;
+        return zipResponse(
+          zipStreamFromParts(parts, async (part) => {
+            const buf = await buildMostamariPersonReportXlsx(trId, {
+              allSupplies: true,
+              preferDraft: tableOpts.preferDraft,
+              rowOffset: (part - 1) * partition.partSize,
+              rowLimit: partition.partSize,
+            });
+            return {
+              name: mostamariPersonReportFilename(trId, { part, parts }),
+              bytes: [new Uint8Array(buf)],
+            };
+          }),
+          zipName,
+        );
+      }
+      const part = Math.max(0, Math.floor(Number(url.searchParams.get("part") || 0)));
+      const windowed = partition.partSize > 0 && part >= 1;
+      const buf = await buildMostamariPersonReportXlsx(trId, {
+        allSupplies: true,
+        preferDraft: tableOpts.preferDraft,
+        ...(windowed
+          ? {
+              rowOffset: (part - 1) * partition.partSize,
+              rowLimit: partition.partSize,
+            }
+          : {}),
+      });
+      const filename = mostamariPersonReportFilename(
+        trId,
+        windowed
+          ? {
+              part,
+              parts: partition.parts || part,
+            }
+          : undefined,
+      );
       return new Response(new Uint8Array(buf), {
         status: 200,
         headers: {

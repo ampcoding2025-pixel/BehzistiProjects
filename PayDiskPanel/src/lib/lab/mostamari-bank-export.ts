@@ -57,10 +57,15 @@ export function formatMostamariBankRecord(
 export function mostamariBankFilename(
   trId: number,
   ibnScope: MostamariExportIbnScope = "all",
+  part?: { part: number; parts: number },
 ) {
   const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
   const suffix = ibnScope === "all" ? "all" : ibnScope;
-  return `mostamari-bank-${trId}-${suffix}-${stamp}.txt`;
+  const partSuffix =
+    part && part.parts > 1
+      ? `-par${String(part.part).padStart(2, "0")}`
+      : "";
+  return `mostamari-bank-${trId}-${suffix}-${stamp}${partSuffix}.txt`;
 }
 
 /**
@@ -68,10 +73,52 @@ export function mostamariBankFilename(
  * After approve: live. Before approve (preferDraft): PayedContinusPayment_Draft.
  * Keyset on Id (no OFFSET) — much faster on large transactions.
  */
+export async function countMostamariBankRows(
+  trId: number,
+  ibnScope: MostamariExportIbnScope = "all",
+  tableOpts?: ResolvePayTableOpts,
+): Promise<number> {
+  if (!Number.isFinite(trId) || trId <= 0) return 0;
+  const scope = normalizeIbnScope(ibnScope);
+  const scopePred = ibnScopeSql(scope);
+  const needsIbn = scope !== "all";
+  const payTable = await resolveMostamariPayTable(trId, tableOpts);
+  const hasNotPaid = await mostamariNotPaidColumnsPresent().catch(() => false);
+  const payablePred = hasNotPaid ? `AND ${sqlIsPayable("p")}` : "";
+  const { mohebReturnDraftFilter } = await import("@/lib/lab/moheb-return");
+  const mohebPred = await mohebReturnDraftFilter("mostamari", payTable, "p");
+  const pool = await getReadPool();
+  const req = pool.request();
+  req.timeout = 60_000;
+  req.input("id", sql.Int, trId);
+  const rs = await req.query(
+    needsIbn
+      ? `
+      SELECT COUNT_BIG(*) AS cnt
+      FROM ${payTable} AS p WITH (NOLOCK)
+      LEFT JOIN dbo.IBN_AccountNumber_Calculate AS i WITH (NOLOCK)
+        ON i.AccountNumber = p.AccountNumber
+      WHERE p.TransactionId = @id
+        ${payablePred}
+        ${mohebPred}
+        ${scopePred}
+    `
+      : `
+      SELECT COUNT_BIG(*) AS cnt
+      FROM ${payTable} AS p WITH (NOLOCK)
+      WHERE p.TransactionId = @id
+        ${payablePred}
+        ${mohebPred}
+    `,
+  );
+  return Number(rs.recordset[0]?.cnt || 0);
+}
+
 export async function* iterateMostamariBankDiskette(
   trId: number,
   ibnScope: MostamariExportIbnScope = "all",
   tableOpts?: ResolvePayTableOpts,
+  window?: { offset: number; limit: number } | null,
 ): AsyncGenerator<string, void, unknown> {
   if (!Number.isFinite(trId) || trId <= 0) {
     throw new Error("TransactionId نامعتبر");
@@ -86,10 +133,18 @@ export async function* iterateMostamariBankDiskette(
   // Read-only column probe — do not ALTER during export.
   const hasNotPaid = await mostamariNotPaidColumnsPresent().catch(() => false);
   const payablePred = hasNotPaid ? `AND ${sqlIsPayable("p")}` : "";
+  const { mohebReturnDraftFilter } = await import("@/lib/lab/moheb-return");
+  const mohebPred = await mohebReturnDraftFilter("mostamari", payTable, "p");
   const pool = await getReadPool();
   let afterId = 0;
+  let skipped = 0;
+  let emitted = 0;
+  const skip = Math.max(0, Math.floor(window?.offset || 0));
+  const limit =
+    window && window.limit > 0 ? Math.floor(window.limit) : Number.POSITIVE_INFINITY;
 
   for (;;) {
+    if (emitted >= limit) break;
     const req = pool.request();
     req.timeout = 120_000;
     req.input("id", sql.Int, trId);
@@ -110,6 +165,7 @@ export async function* iterateMostamariBankDiskette(
       WHERE p.TransactionId = @id
         AND p.Id > @afterId
         ${payablePred}
+        ${mohebPred}
         ${scopePred}
       ORDER BY p.Id
     `
@@ -123,6 +179,7 @@ export async function* iterateMostamariBankDiskette(
       WHERE p.TransactionId = @id
         AND p.Id > @afterId
         ${payablePred}
+        ${mohebPred}
       ORDER BY p.Id
     `,
     );
@@ -137,12 +194,19 @@ export async function* iterateMostamariBankDiskette(
 
     let chunk = "";
     for (const row of rows) {
+      if (skipped < skip) {
+        skipped += 1;
+        continue;
+      }
+      if (emitted >= limit) break;
       chunk += `${formatMostamariBankRecord(row.AccountNumber, row.Money)}\r\n`;
+      emitted += 1;
     }
     if (chunk) yield chunk;
 
     afterId = Number(rows[rows.length - 1]!.Id);
     if (!Number.isFinite(afterId) || rows.length < BATCH) break;
+    if (emitted >= limit) break;
   }
 }
 

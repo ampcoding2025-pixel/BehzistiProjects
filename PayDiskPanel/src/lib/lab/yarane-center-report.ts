@@ -94,6 +94,10 @@ async function loadTxnMeta(trId: number): Promise<{
   supplyIds: number[];
   payTable: string;
 }> {
+  const { moveSupply2MultiSupplyPersons } = await import(
+    "@/lib/lab/persons-with-multiple-supply-id"
+  );
+  await moveSupply2MultiSupplyPersons(trId);
   const payTable = await resolveYaranePayTable(trId);
   const pool = await getReadPool();
   const hdr = await pool.request().input("id", sql.BigInt, trId).query(`
@@ -112,9 +116,9 @@ async function loadTxnMeta(trId: number): Promise<{
   }
 
   const supplies = await pool.request().input("id", sql.Int, trId).query(`
-    SELECT DISTINCT MakeOverSupplyLocationId AS Id
-    FROM ${payTable} WITH (NOLOCK)
-    WHERE TransactionId=@id AND MakeOverSupplyLocationId IS NOT NULL
+    SELECT DISTINCT p.MakeOverSupplyLocationId AS Id
+    FROM ${payTable} AS p WITH (NOLOCK)
+    WHERE p.TransactionId=@id AND p.MakeOverSupplyLocationId IS NOT NULL
   `);
   const supplyIds = (supplies.recordset as Array<{ Id: number }>)
     .map((r) => Number(r.Id))
@@ -129,6 +133,12 @@ async function loadCenterParts(
   payTable: string,
 ): Promise<AggPart[]> {
   const pool = await getReadPool();
+  const { yaraneSupply2OverlapExcludeSql } = await import(
+    "@/lib/lab/persons-with-multiple-supply-id"
+  );
+  const overlapPred = await yaraneSupply2OverlapExcludeSql(payTable, "p");
+  const { mohebReturnDraftFilter } = await import("@/lib/lab/moheb-return");
+  const mohebPred = await mohebReturnDraftFilter("yarane", payTable, "p");
   const req = pool.request();
   req.timeout = 180_000;
   req.input("id", sql.Int, trId);
@@ -139,9 +149,9 @@ async function loadCenterParts(
       cntr.CenterTitle AS Center,
       LTRIM(RTRIM(ISNULL(cntr.NationalId, N''))) AS NationalId,
       LTRIM(RTRIM(COALESCE(
-        NULLIF(NULLIF(LTRIM(RTRIM(MAX(p.CenterAccount))), N''), N'null'),
-        NULLIF(NULLIF(LTRIM(RTRIM(cntr.Account)), N''), N'null'),
         NULLIF(NULLIF(LTRIM(RTRIM(cntr.IBN)), N''), N'null'),
+        NULLIF(NULLIF(LTRIM(RTRIM(cntr.Account)), N''), N'null'),
+        NULLIF(NULLIF(LTRIM(RTRIM(MAX(p.CenterAccount))), N''), N'null'),
         N''
       ))) AS Account,
       CASE WHEN ISNULL(cntr.IsPersonal, 0) = 1 THEN N'حقیقی' ELSE N'حقوقی' END AS LicenseNature,
@@ -153,6 +163,8 @@ async function loadCenterParts(
     INNER JOIN dbo.City cit WITH (NOLOCK) ON cit.CityId = cntr.CityID
     INNER JOIN dbo.Province pr WITH (NOLOCK) ON pr.ProvinceId = cit.ProvinceId
     WHERE p.TransactionId = @id
+      ${overlapPred}
+      ${mohebPred}
     GROUP BY
       p.CenterId,
       pr.ProvinceTitle,
@@ -180,8 +192,16 @@ export async function buildYaraneCenterReport(
   if (!supplyIds.length) return null;
 
   const { formats } = await loadYaraneCenterReportFormats();
-  const format = matchYaraneCenterReportFormat(formats, supplyIds);
-  if (!format) return null;
+  const matched = matchYaraneCenterReportFormat(formats, supplyIds);
+  // Supplies without an admin pivot still download a center budget sheet
+  // built from the amounts actually calculated on this transaction.
+  const format: YaraneCenterReportFormat = matched ?? {
+    id: "generic",
+    titleTemplate: "فرم بودجه یارانه {month}",
+    supplyLocationIds: supplyIds,
+    fixedBands: [],
+    includeDynamicBands: true,
+  };
 
   const parts = await loadCenterParts(trId, payTable);
   if (!parts.length) return null;
@@ -353,14 +373,35 @@ export function yaraneBudgetFormMatrix(
   return matrix;
 }
 
-export async function buildYaraneBudgetFormXlsx(trId: number): Promise<Buffer> {
+export async function countYaraneBudgetFormRows(trId: number): Promise<number> {
+  const report = await buildYaraneCenterReport(trId);
+  return report?.rows.length || 0;
+}
+
+function sliceBudgetReport(
+  report: YaraneCenterReportResult,
+  window?: { offset: number; limit: number } | null,
+): YaraneCenterReportResult {
+  if (!window || !(window.limit > 0)) return report;
+  const offset = Math.max(0, Math.floor(window.offset) || 0);
+  const rows = report.rows.slice(offset, offset + window.limit).map((row, i) => ({
+    ...row,
+    rowNo: offset + i + 1,
+  }));
+  return { ...report, rows };
+}
+
+export async function buildYaraneBudgetFormXlsx(
+  trId: number,
+  window?: { offset: number; limit: number } | null,
+): Promise<Buffer> {
   const report = await buildYaraneCenterReport(trId);
   if (!report) {
     throw new Error(
-      "فرم بودجه برای این تراکنش تعریف نشده یا ردیف محاسبه‌ای نیست — فرمت را در تنظیمات مبالغ یارانه بررسی کنید",
+      "فرم بودجه برای این تراکنش ردیف محاسبه‌شده ندارد",
     );
   }
-  const matrix = yaraneBudgetFormMatrix(report);
+  const matrix = yaraneBudgetFormMatrix(sliceBudgetReport(report, window));
   const sheet = XLSX.utils.aoa_to_sheet(matrix);
   const book = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book, sheet, "فرم بودجه");
@@ -372,7 +413,14 @@ export async function buildYaraneBudgetFormXlsx(trId: number): Promise<Buffer> {
   return Buffer.isBuffer(out) ? out : Buffer.from(out as ArrayBuffer);
 }
 
-export function yaraneBudgetFormFilename(trId: number) {
+export function yaraneBudgetFormFilename(
+  trId: number,
+  part?: { part: number; parts: number },
+) {
   const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-  return `yarane-budget-form-${trId}-${stamp}.xlsx`;
+  const suffix =
+    part && part.parts > 1
+      ? `-par${String(part.part).padStart(2, "0")}`
+      : "";
+  return `yarane-budget-form-${trId}-${stamp}${suffix}.xlsx`;
 }

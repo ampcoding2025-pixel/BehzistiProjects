@@ -1,13 +1,18 @@
 import { getEffectiveAccess } from "@/lib/auth/access";
 import { forbidden, getSessionUser, unauthorized } from "@/lib/auth/http";
 import {
+  countMostamariBankRows,
   iterateMostamariBankDiskette,
   mostamariBankFilename,
 } from "@/lib/lab/mostamari-bank-export";
 import { labExportMostamariBank } from "@/lib/lab/mostamari-writes";
 import { mostamariApproveProgress } from "@/lib/lab/mostamari-writes";
 import { targetAllowsWrites } from "@/lib/db/pool";
-import { parseMostamariExportIbnScope } from "@/lib/lab/mostamari-export";
+import {
+  formatExportSizeFa,
+  parseMostamariExportIbnScope,
+} from "@/lib/lab/mostamari-export";
+import { parseExportPartition, zipResponse, zipStreamFromParts } from "@/lib/lab/export-zip";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -28,14 +33,14 @@ export async function GET(req: Request) {
     });
   }
 
-  let approved = false;
+  let written = false;
   try {
     const progress = await mostamariApproveProgress(trId);
-    approved = !!(progress.approved && progress.hasLive);
+    written = !!progress.hasLive;
   } catch {
-    approved = false;
+    written = false;
   }
-  if (approved) {
+  if (written) {
     if (!access.canDownloadDiskette) {
       return forbidden("دانلود دیسکت برای این کاربر مجاز نیست");
     }
@@ -45,8 +50,73 @@ export async function GET(req: Request) {
     );
   }
 
-  const tableOpts = { preferDraft: !approved };
-  const filename = mostamariBankFilename(trId, ibnScope);
+  const tableOpts = { preferDraft: !written };
+
+  if (url.searchParams.get("estimate") === "1") {
+    try {
+      const rows = await countMostamariBankRows(trId, ibnScope, tableOpts);
+      const bytes = Math.max(1, rows) * 32;
+      return Response.json({
+        ok: true,
+        trId,
+        ibnScope,
+        preferDraft: tableOpts.preferDraft,
+        rows,
+        estBytes: bytes,
+        estSizeFa: formatExportSizeFa(bytes),
+        message: `${rows.toLocaleString("fa-IR")} ردیف · حدود ${formatExportSizeFa(bytes)}`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return Response.json({ ok: false, message: msg }, { status: 500 });
+    }
+  }
+
+  const partition = parseExportPartition(url.searchParams);
+  if (partition.bundle) {
+    if (
+      partition.partSize <= 0 ||
+      partition.partSize > 5_000_000 ||
+      (partition.parts !== null &&
+        (partition.parts < 1 || partition.parts > 0xffff))
+    ) {
+      return Response.json(
+        { ok: false, message: "تنظیمات پارتیشن‌بندی نامعتبر است" },
+        { status: 400 },
+      );
+    }
+    const rows = await countMostamariBankRows(trId, ibnScope, tableOpts);
+    const parts = Math.max(1, Math.ceil(Math.max(rows, 1) / partition.partSize));
+    const zipName = `mostamari-bank-${trId}-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}.zip`;
+    const encoder = new TextEncoder();
+    return zipResponse(
+      zipStreamFromParts(parts, (part) => ({
+        name: mostamariBankFilename(trId, ibnScope, { part, parts }),
+        bytes: (async function* () {
+          for await (const chunk of iterateMostamariBankDiskette(
+            trId,
+            ibnScope,
+            tableOpts,
+            {
+              offset: (part - 1) * partition.partSize,
+              limit: partition.partSize,
+            },
+          )) {
+            yield encoder.encode(chunk);
+          }
+        })(),
+      })),
+      zipName,
+    );
+  }
+
+  const part = Math.max(0, Math.floor(Number(url.searchParams.get("part") || 0)));
+  const windowed = partition.partSize > 0 && part >= 1;
+  const filename = mostamariBankFilename(
+    trId,
+    ibnScope,
+    windowed ? { part, parts: partition.parts || part } : undefined,
+  );
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -55,6 +125,12 @@ export async function GET(req: Request) {
           trId,
           ibnScope,
           tableOpts,
+          windowed
+            ? {
+                offset: (part - 1) * partition.partSize,
+                limit: partition.partSize,
+              }
+            : null,
         )) {
           controller.enqueue(encoder.encode(chunk));
         }

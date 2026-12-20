@@ -26,7 +26,32 @@ export const YARANE_EXPORT_FORMATS: Array<{
   mime: string;
   hintFa: string;
 }> = [
-  ...MOSTAMARI_EXPORT_FORMATS.filter((format) => format.id !== "moheb-xlsx"),
+  ...MOSTAMARI_EXPORT_FORMATS.map(
+    (format) => {
+      if (format.id === "moheb-csv") {
+        return {
+          ...format,
+          hintFa:
+            "CSV محب با یک ردیف برای هر مرکز: جمع مبلغ افراد همان مرکز، شناسه ملی مرکز و شبای مرکز",
+        };
+      }
+      if (format.id === "moheb-xlsx") {
+        return {
+          ...format,
+          hintFa:
+            "قالب هفت‌ستونهٔ محب در اکسل؛ هر مرکز یک ردیف با جمع مبلغ افراد آن مرکز است و ستون‌ها جدا می‌مانند",
+        };
+      }
+      if (format.id === "person-report") {
+        return {
+          ...format,
+          hintFa:
+            "جدول افراد: ردیف، استان، نام، نام خانوادگی، کد ملی، شبای مرکز، مبلغ — با جمع کل و عنوان ماه",
+        };
+      }
+      return format;
+    },
+  ),
   {
     id: "budget-form",
     labelFa: "فرم بودجه (اکسل)",

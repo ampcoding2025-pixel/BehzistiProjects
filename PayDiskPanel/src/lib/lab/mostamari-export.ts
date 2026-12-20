@@ -37,7 +37,7 @@ async function payableAndClause(
   const hold = ok ? `AND ${sqlIsPayable(alias)}` : "";
   const { mohebReturnDraftFilter } = await import("@/lib/lab/moheb-return");
   const moheb = payTable
-    ? await mohebReturnDraftFilter("mostamari", payTable, alias).catch(() => "")
+    ? await mohebReturnDraftFilter("mostamari", payTable, alias)
     : "";
   return `${hold} ${moheb}`.trim();
 }

@@ -1,13 +1,19 @@
 import { getEffectiveAccess } from "@/lib/auth/access";
 import { forbidden, getSessionUser, unauthorized } from "@/lib/auth/http";
 import { ensureActiveTarget } from "@/lib/db/pool";
+import { yaraneLiveHasRows } from "@/lib/lab/calc-draft";
 import {
+  countYaraneExportRows,
+  countYaraneMohebCenterRows,
   iterateYaranePayListExport,
   parseYaraneExportIbnScope,
   parseYaraneExportNationScope,
+  parseYaraneExportWindow,
   yaraneExportFilename,
   yaraneExportMime,
 } from "@/lib/lab/yarane-export";
+import { parseExportPartition, zipResponse, zipStreamFromParts } from "@/lib/lab/export-zip";
+import { formatExportSizeFa } from "@/lib/lab/mostamari-export";
 import {
   YARANE_EXPORT_FORMATS,
   type YaraneExportFormat,
@@ -16,22 +22,26 @@ import {
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
+function xlsxResponse(buf: Buffer, filename: string, extra?: Record<string, string>) {
+  return new Response(new Uint8Array(buf), {
+    status: 200,
+    headers: {
+      "Content-Type":
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Disposition": `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Length": String(buf.length),
+      ...extra,
+    },
+  });
+}
+
 export async function GET(req: Request) {
   const user = await getSessionUser();
   if (!user) return unauthorized();
   const access = await getEffectiveAccess(user.username, user.role);
   const url = new URL(req.url);
-  const sourceRaw = (url.searchParams.get("source") || "live").toLowerCase();
-  const fromDraft = sourceRaw === "draft";
-  if (fromDraft) {
-    if (!access.canDownloadDraft) {
-      return forbidden(
-        "شما دسترسی «دانلود پیش‌نویس» ندارید — از ادمین در تنظیمات دسترسی بخواهید.",
-      );
-    }
-  } else if (!access.canDownloadDiskette) {
-    return forbidden("دانلود دیسکت برای این کاربر مجاز نیست");
-  }
 
   await ensureActiveTarget();
 
@@ -46,12 +56,31 @@ export async function GET(req: Request) {
   const nationScope = parseYaraneExportNationScope(
     url.searchParams.get("nation"),
   );
+  const partition = parseExportPartition(url.searchParams);
+  const window = parseYaraneExportWindow(url.searchParams);
 
   if (!Number.isFinite(trId) || trId <= 0) {
     return new Response(JSON.stringify({ ok: false, message: "trId نامعتبر" }), {
       status: 400,
       headers: { "Content-Type": "application/json" },
     });
+  }
+
+  // Written to the main table → download that table. Otherwise the draft table.
+  const { moveSupply2MultiSupplyPersons } = await import(
+    "@/lib/lab/persons-with-multiple-supply-id"
+  );
+  await moveSupply2MultiSupplyPersons(trId);
+  const written = await yaraneLiveHasRows(trId);
+  const fromDraft = !written;
+  if (fromDraft) {
+    if (!access.canDownloadDraft && !access.canDownloadDiskette) {
+      return forbidden(
+        "شما دسترسی «دانلود پیش‌نویس» ندارید — از ادمین در تنظیمات دسترسی بخواهید.",
+      );
+    }
+  } else if (!access.canDownloadDiskette) {
+    return forbidden("دانلود دیسکت برای این کاربر مجاز نیست");
   }
 
   if (fromDraft && format === "financial-doc") {
@@ -64,29 +93,262 @@ export async function GET(req: Request) {
     );
   }
 
+  const payTable = fromDraft
+    ? "dbo.PayedMakeOvers_Draft"
+    : "dbo.PayedMakeOvers";
+
+  async function countRows(): Promise<number> {
+    if (format === "person-report") {
+      const { countYaranePersonReportRows } = await import(
+        "@/lib/lab/yarane-person-report"
+      );
+      return countYaranePersonReportRows(trId);
+    }
+    if (format === "budget-form") {
+      const { countYaraneBudgetFormRows } = await import(
+        "@/lib/lab/yarane-center-report"
+      );
+      return countYaraneBudgetFormRows(trId);
+    }
+    if (format === "financial-doc") {
+      const {
+        buildYaraneFinancialDocMatrix,
+        countYaraneFinancialDocDataRows,
+      } = await import("@/lib/lab/yarane-financial-doc");
+      const matrix = await buildYaraneFinancialDocMatrix(trId, ibnScope);
+      return countYaraneFinancialDocDataRows(matrix);
+    }
+    if (format === "moheb-csv" || format === "moheb-xlsx") {
+      return countYaraneMohebCenterRows(trId, ibnScope, { payTable, nationScope });
+    }
+    return countYaraneExportRows(trId, ibnScope, { payTable, nationScope });
+  }
+
+  async function yaraneMohebXlsx(
+    partWindow?: { offset: number; limit: number } | null,
+  ): Promise<Buffer> {
+    const { mohebCsvToXlsx } = await import("@/lib/lab/mostamari-export-zip");
+    const chunks: string[] = [];
+    for await (const text of iterateYaranePayListExport(
+      trId,
+      "moheb-csv",
+      ibnScope,
+      { payTable, nationScope, window: partWindow },
+    )) {
+      chunks.push(text);
+    }
+    const out = mohebCsvToXlsx(chunks.join(""));
+    return Buffer.from(out);
+  }
+
+  if (url.searchParams.get("estimate") === "1") {
+    try {
+      const rows = await countRows();
+      const bytes = Math.max(4096, rows * (format === "person-report" ? 120 : 180));
+      return Response.json({
+        ok: true,
+        trId,
+        format,
+        ibnScope,
+        nationScope,
+        rows,
+        estBytes: bytes,
+        estSizeFa: formatExportSizeFa(bytes),
+        message: `${rows.toLocaleString("fa-IR")} ردیف · حدود ${formatExportSizeFa(bytes)}`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return Response.json({ ok: false, message: msg }, { status: 500 });
+    }
+  }
+
   const filename = yaraneExportFilename(trId, format, ibnScope, {
     draft: fromDraft,
     nationScope,
+    part: window ? Math.floor(window.offset / Math.max(1, window.limit)) + 1 : undefined,
+    parts: partition.parts || undefined,
   });
   const mime = yaraneExportMime(format);
 
+  async function buildBinaryPart(
+    part: number,
+    parts: number,
+  ): Promise<{ name: string; bytes: Uint8Array }> {
+    const partWindow = {
+      offset: (part - 1) * partition.partSize,
+      limit: partition.partSize,
+    };
+    if (format === "person-report") {
+      const { buildYaranePersonReportXlsx, yaranePersonReportFilename } =
+        await import("@/lib/lab/yarane-person-report");
+      const buf = await buildYaranePersonReportXlsx(trId, partWindow);
+      return {
+        name: yaranePersonReportFilename(trId, { part, parts }),
+        bytes: new Uint8Array(buf),
+      };
+    }
+    if (format === "budget-form") {
+      const { buildYaraneBudgetFormXlsx, yaraneBudgetFormFilename } =
+        await import("@/lib/lab/yarane-center-report");
+      const buf = await buildYaraneBudgetFormXlsx(trId, partWindow);
+      return {
+        name: yaraneBudgetFormFilename(trId, { part, parts }),
+        bytes: new Uint8Array(buf),
+      };
+    }
+    if (format === "moheb-xlsx") {
+      const buf = await yaraneMohebXlsx(partWindow);
+      return {
+        name: yaraneExportFilename(trId, format, ibnScope, {
+          draft: fromDraft,
+          nationScope,
+          part,
+          parts,
+        }),
+        bytes: new Uint8Array(buf),
+      };
+    }
+    const { buildYaraneFinancialDocXlsx, yaraneFinancialDocFilename } =
+      await import("@/lib/lab/yarane-financial-doc");
+    const buf = await buildYaraneFinancialDocXlsx(trId, ibnScope, partWindow);
+    return {
+      name: yaraneFinancialDocFilename(trId, ibnScope, { part, parts }),
+      bytes: new Uint8Array(buf),
+    };
+  }
+
+  if (partition.bundle) {
+    if (
+      partition.partSize <= 0 ||
+      partition.partSize > 5_000_000 ||
+      (partition.parts !== null &&
+        (partition.parts < 1 || partition.parts > 0xffff))
+    ) {
+      return Response.json(
+        { ok: false, message: "تنظیمات پارتیشن‌بندی نامعتبر است" },
+        { status: 400 },
+      );
+    }
+    try {
+      const rows = await countRows();
+      const parts = Math.max(
+        1,
+        Math.ceil(Math.max(rows, 1) / partition.partSize),
+      );
+      const zipName = `yarane-${format}-${trId}-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}.zip`;
+      const encoder = new TextEncoder();
+      const binary =
+        format === "person-report" ||
+        format === "budget-form" ||
+        format === "financial-doc" ||
+        format === "moheb-xlsx";
+      return zipResponse(
+        zipStreamFromParts(parts, async (part) => {
+          if (binary) {
+            const built = await buildBinaryPart(part, parts);
+            return { name: built.name, bytes: [built.bytes] };
+          }
+          return {
+            name: yaraneExportFilename(trId, format, ibnScope, {
+              draft: fromDraft,
+              nationScope,
+              part,
+              parts,
+            }),
+            bytes: (async function* () {
+              for await (const chunk of iterateYaranePayListExport(
+                trId,
+                format,
+                ibnScope,
+                {
+                  payTable,
+                  nationScope,
+                  window: {
+                    offset: (part - 1) * partition.partSize,
+                    limit: partition.partSize,
+                  },
+                },
+              )) {
+                yield encoder.encode(chunk);
+              }
+            })(),
+          };
+        }),
+        zipName,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return Response.json({ ok: false, message: msg }, { status: 500 });
+    }
+  }
+
+  if (format === "moheb-xlsx") {
+    try {
+      const buf = await yaraneMohebXlsx(window);
+      const xlsxName = yaraneExportFilename(trId, format, ibnScope, {
+        draft: fromDraft,
+        nationScope,
+        part: window
+          ? Math.floor(window.offset / Math.max(1, window.limit)) + 1
+          : undefined,
+        parts: partition.parts || undefined,
+      });
+      return xlsxResponse(buf, xlsxName, {
+        "X-PayDisk-Format": "moheb-xlsx",
+        "X-PayDisk-Pay-Source": fromDraft ? "draft" : "live",
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return new Response(JSON.stringify({ ok: false, message: msg }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+  }
+
   // Real Excel workbook — binary buffer (not streamed text).
+  if (format === "person-report") {
+    try {
+      const { buildYaranePersonReportXlsx, yaranePersonReportFilename } =
+        await import("@/lib/lab/yarane-person-report");
+      const buf = await buildYaranePersonReportXlsx(trId, window);
+      const xlsxName = yaranePersonReportFilename(
+        trId,
+        window && partition.parts
+          ? {
+              part: Math.floor(window.offset / window.limit) + 1,
+              parts: partition.parts,
+            }
+          : undefined,
+      );
+      return xlsxResponse(buf, xlsxName, {
+        "X-PayDisk-Format": "person-report",
+        "X-PayDisk-Pay-Source": fromDraft ? "draft" : "live",
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return new Response(JSON.stringify({ ok: false, message: msg }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+  }
+
   if (format === "budget-form") {
     try {
       const { buildYaraneBudgetFormXlsx, yaraneBudgetFormFilename } =
         await import("@/lib/lab/yarane-center-report");
-      const buf = await buildYaraneBudgetFormXlsx(trId);
-      const xlsxName = yaraneBudgetFormFilename(trId);
-      return new Response(new Uint8Array(buf), {
-        status: 200,
-        headers: {
-          "Content-Type": mime,
-          "Content-Disposition": `attachment; filename="${xlsxName}"; filename*=UTF-8''${encodeURIComponent(xlsxName)}`,
-          "Cache-Control": "no-store",
-          "X-Content-Type-Options": "nosniff",
-          "Content-Length": String(buf.length),
-        },
-      });
+      const buf = await buildYaraneBudgetFormXlsx(trId, window);
+      const xlsxName = yaraneBudgetFormFilename(
+        trId,
+        window && partition.parts
+          ? {
+              part: Math.floor(window.offset / window.limit) + 1,
+              parts: partition.parts,
+            }
+          : undefined,
+      );
+      return xlsxResponse(buf, xlsxName);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return new Response(JSON.stringify({ ok: false, message: msg }), {
@@ -100,18 +362,18 @@ export async function GET(req: Request) {
     try {
       const { buildYaraneFinancialDocXlsx, yaraneFinancialDocFilename } =
         await import("@/lib/lab/yarane-financial-doc");
-      const buf = await buildYaraneFinancialDocXlsx(trId, ibnScope);
-      const xlsxName = yaraneFinancialDocFilename(trId, ibnScope);
-      return new Response(new Uint8Array(buf), {
-        status: 200,
-        headers: {
-          "Content-Type": mime,
-          "Content-Disposition": `attachment; filename="${xlsxName}"; filename*=UTF-8''${encodeURIComponent(xlsxName)}`,
-          "Cache-Control": "no-store",
-          "X-Content-Type-Options": "nosniff",
-          "Content-Length": String(buf.length),
-        },
-      });
+      const buf = await buildYaraneFinancialDocXlsx(trId, ibnScope, window);
+      const xlsxName = yaraneFinancialDocFilename(
+        trId,
+        ibnScope,
+        window && partition.parts
+          ? {
+              part: Math.floor(window.offset / window.limit) + 1,
+              parts: partition.parts,
+            }
+          : undefined,
+      );
+      return xlsxResponse(buf, xlsxName);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return new Response(JSON.stringify({ ok: false, message: msg }), {
@@ -130,10 +392,9 @@ export async function GET(req: Request) {
           format,
           ibnScope,
           {
-            payTable: fromDraft
-              ? "dbo.PayedMakeOvers_Draft"
-              : "dbo.PayedMakeOvers",
+            payTable,
             nationScope,
+            window,
           },
         )) {
           controller.enqueue(encoder.encode(chunk));
@@ -160,6 +421,7 @@ export async function GET(req: Request) {
       "X-Content-Type-Options": "nosniff",
       "X-PayDisk-Format": format,
       "X-PayDisk-Mime": mime,
+      "X-PayDisk-Pay-Source": fromDraft ? "draft" : "live",
     },
   });
 }

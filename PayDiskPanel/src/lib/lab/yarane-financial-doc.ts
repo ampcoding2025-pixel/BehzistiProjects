@@ -280,11 +280,17 @@ function parseTavanSlots(): { amounts: AmountSlot[]; sums: SumSlot[] } {
 const TAVAN_SLOTS = parseTavanSlots();
 
 function ibnScopeSql(scope: FinancialDocIbnScope): string {
+  const sheba = `LTRIM(RTRIM(COALESCE(
+    NULLIF(NULLIF(LTRIM(RTRIM(cntr.IBN)), N''), N'null'),
+    NULLIF(NULLIF(LTRIM(RTRIM(cntr.Account)), N''), N'null'),
+    NULLIF(NULLIF(LTRIM(RTRIM(p.CenterAccount)), N''), N'null'),
+    N''
+  )))`;
   if (scope === "with-ibn") {
-    return `AND cntr.IBN IS NOT NULL AND LTRIM(RTRIM(cntr.IBN)) <> N'' AND cntr.IBN <> N'null'`;
+    return `AND ${sheba} LIKE N'IR%'`;
   }
   if (scope === "without-ibn") {
-    return `AND (cntr.IBN IS NULL OR LTRIM(RTRIM(cntr.IBN)) = N'' OR cntr.IBN = N'null')`;
+    return `AND NOT (${sheba} LIKE N'IR%')`;
   }
   return "";
 }
@@ -317,16 +323,28 @@ function cell(v: unknown): string {
     .trim();
 }
 
+async function liveOverlapPred(): Promise<string> {
+  const { yaraneSupply2OverlapExcludeSql } = await import(
+    "@/lib/lab/persons-with-multiple-supply-id"
+  );
+  const { mohebReturnDraftFilter } = await import("@/lib/lab/moheb-return");
+  const overlap = await yaraneSupply2OverlapExcludeSql("dbo.PayedMakeOvers", "p");
+  const moheb = await mohebReturnDraftFilter("yarane", "dbo.PayedMakeOvers", "p");
+  return `${overlap} ${moheb}`.trim();
+}
+
 async function resolveSupplyLocationId(trId: number): Promise<number | null> {
   const pool = await getReadPool();
   const req = pool.request();
   req.timeout = 60_000;
   req.input("id", sql.Int, trId);
+  const overlapPred = await liveOverlapPred();
   const rs = await req.query(`
     SELECT TOP 1 p.MakeOverSupplyLocationId AS Id
     FROM dbo.PayedMakeOvers p WITH (NOLOCK)
     WHERE p.TransactionId = @id
       AND p.MakeOverSupplyLocationId IS NOT NULL
+      ${overlapPred}
   `);
   const id = Number((rs.recordset as Array<{ Id: number }>)[0]?.Id);
   return Number.isFinite(id) && id > 0 ? id : null;
@@ -337,11 +355,13 @@ async function loadSubsidyBands(trId: number): Promise<number[]> {
   const req = pool.request();
   req.timeout = 120_000;
   req.input("id", sql.Int, trId);
+  const overlapPred = await liveOverlapPred();
   const rs = await req.query(`
     SELECT DISTINCT CAST(p.UniverseSubsidy AS bigint) AS Amt
     FROM dbo.PayedMakeOvers p WITH (NOLOCK)
     WHERE p.TransactionId = @id
       AND p.UniverseSubsidy IS NOT NULL
+      ${overlapPred}
     ORDER BY Amt
   `);
   return (rs.recordset as Array<{ Amt: number }>)
@@ -401,6 +421,7 @@ async function loadCenterBatches(
         WHERE p.TransactionId = @id
           AND p.CenterId > @after
           ${scopePred}
+          ${await liveOverlapPred()}
         ORDER BY p.CenterId
       )
       SELECT
@@ -411,6 +432,7 @@ async function loadCenterBatches(
         LTRIM(RTRIM(ISNULL(cntr.NationalId, N''))) AS NationalId,
         LTRIM(RTRIM(COALESCE(
           NULLIF(NULLIF(LTRIM(RTRIM(cntr.IBN)), N''), N'null'),
+          NULLIF(NULLIF(LTRIM(RTRIM(cntr.Account)), N''), N'null'),
           MAX(NULLIF(LTRIM(RTRIM(p.CenterAccount)), N''))
         ))) AS Sheba,
         CASE WHEN ISNULL(cntr.IsPersonal, 0) = 1 THEN N'حقیقی' ELSE N'حقوقی' END AS LicenseNature,
@@ -430,6 +452,7 @@ async function loadCenterBatches(
         ON ssc.CenterSubCatagoryId = cntr.CenterSubCatagoryId
       WHERE 1 = 1
         ${scopePred}
+        ${await liveOverlapPred()}
       GROUP BY
         p.CenterId,
         pr.ProvinceTitle,
@@ -437,6 +460,7 @@ async function loadCenterBatches(
         cntr.CenterTitle,
         cntr.NationalId,
         cntr.IBN,
+        cntr.Account,
         cntr.IsPersonal,
         CAST(p.UniverseSubsidy AS bigint)
       ORDER BY p.CenterId, Amt
@@ -664,12 +688,44 @@ export async function buildYaraneFinancialDocMatrix(
   return buildClickviewMatrix(trId, ibnScope);
 }
 
+function financialDocHeaderRows(matrix: (string | number)[][]): number {
+  return String(matrix[0]?.[6] ?? "") === "مبلغ" ? 2 : 4;
+}
+
+/** Center rows only — headers and the Total line stay out of the count. */
+export function countYaraneFinancialDocDataRows(
+  matrix: (string | number)[][],
+): number {
+  const headers = financialDocHeaderRows(matrix);
+  return Math.max(0, matrix.length - headers - 1);
+}
+
+function sliceFinancialDocMatrix(
+  matrix: (string | number)[][],
+  window?: { offset: number; limit: number } | null,
+): (string | number)[][] {
+  if (!window || !(window.limit > 0) || matrix.length < 2) return matrix;
+  const headers = financialDocHeaderRows(matrix);
+  const data = matrix.slice(headers, matrix.length - 1);
+  const offset = Math.max(0, Math.floor(window.offset) || 0);
+  const part = data.slice(offset, offset + window.limit);
+  const sliced = [...matrix.slice(0, headers), ...part];
+  if (offset + window.limit >= data.length) {
+    sliced.push(matrix[matrix.length - 1]!);
+  }
+  return sliced;
+}
+
 /** Real Excel workbook (.xlsx). */
 export async function buildYaraneFinancialDocXlsx(
   trId: number,
   ibnScope: FinancialDocIbnScope = "all",
+  window?: { offset: number; limit: number } | null,
 ): Promise<Buffer> {
-  const matrix = await buildYaraneFinancialDocMatrix(trId, ibnScope);
+  const matrix = sliceFinancialDocMatrix(
+    await buildYaraneFinancialDocMatrix(trId, ibnScope),
+    window,
+  );
   const sheet = XLSX.utils.aoa_to_sheet(matrix);
   const book = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book, sheet, "Sheet1");
@@ -696,7 +752,12 @@ export async function* iterateYaraneFinancialDocExport(
 export function yaraneFinancialDocFilename(
   trId: number,
   ibnScope: FinancialDocIbnScope = "all",
+  part?: { part: number; parts: number },
 ) {
   const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-  return `yarane-financial-doc-${trId}-${ibnScope}-${stamp}.xlsx`;
+  const suffix =
+    part && part.parts > 1
+      ? `-par${String(part.part).padStart(2, "0")}`
+      : "";
+  return `yarane-financial-doc-${trId}-${ibnScope}-${stamp}${suffix}.xlsx`;
 }

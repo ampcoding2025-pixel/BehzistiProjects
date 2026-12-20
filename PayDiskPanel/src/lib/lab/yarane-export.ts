@@ -2,6 +2,8 @@ import { createWriteStream } from "fs";
 import { once } from "events";
 import path from "path";
 import { getReadPool, sql } from "@/lib/db/pool";
+import { MOSTAMARI_MOHEB_COLS } from "@/lib/mostamari/export-formats";
+import { gregorianToJalali } from "@/lib/shamsi";
 import {
   YARANE_EXPORT_FORMATS,
   YARANE_EXPORT_IBN_SCOPES,
@@ -116,13 +118,31 @@ function normalizeNationScope(
   return "all";
 }
 
-/** Predicate on Center.IBN (panel filter; Armaghan SP has no IBN filter). */
+/**
+ * Destination sheba for a yarane pay row: the center sheba, not the beneficiary.
+ * Prefer Center.IBN, then Center.Account (often the IR), then the pay-row copy.
+ * Callers that alias Center as cntr should replace `Center.` with `cntr.`.
+ */
+export function yaraneShebaSql(): string {
+  return `LTRIM(RTRIM(COALESCE(
+    NULLIF(NULLIF(LTRIM(RTRIM(Center.IBN)), N''), N'null'),
+    NULLIF(NULLIF(LTRIM(RTRIM(Center.Account)), N''), N'null'),
+    NULLIF(NULLIF(LTRIM(RTRIM(p.CenterAccount)), N''), N'null'),
+    N''
+  )))`;
+}
+
+function yaraneHasShebaSql(): string {
+  return `${yaraneShebaSql()} LIKE N'IR%'`;
+}
+
+/** Predicate on the center destination sheba. */
 export function yaraneIbnScopeSql(scope: YaraneExportIbnScope): string {
   if (scope === "with-ibn") {
-    return `AND Center.IBN IS NOT NULL AND LTRIM(RTRIM(Center.IBN)) <> N'' AND Center.IBN <> N'null'`;
+    return `AND ${yaraneHasShebaSql()}`;
   }
   if (scope === "without-ibn") {
-    return `AND (Center.IBN IS NULL OR LTRIM(RTRIM(Center.IBN)) = N'' OR Center.IBN = N'null')`;
+    return `AND NOT (${yaraneHasShebaSql()})`;
   }
   return "";
 }
@@ -142,6 +162,125 @@ function ibnScopeSql(scope: YaraneExportIbnScope): string {
   return yaraneIbnScopeSql(scope);
 }
 
+function mohebCell(s: string): string {
+  if (s === "") return "";
+  if (/[",\r\n]/.test(s) || /^\d/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+function mohebExecutorNid(): string {
+  return String(process.env.MOHEB_EXECUTOR_NID || "").trim();
+}
+
+function formatMohebBirth(v: unknown): string {
+  let iso = "";
+  if (v instanceof Date && !Number.isNaN(v.getTime())) {
+    iso = v.toISOString().slice(0, 10);
+  } else if (v != null) {
+    const m = String(v).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) iso = `${m[1]}-${m[2]}-${m[3]}`;
+  }
+  if (!iso) return "";
+  const [gy, gm, gd] = iso.split("-").map(Number);
+  if (!gy || !gm || !gd) return iso;
+  const { jy, jm, jd } = gregorianToJalali(gy, gm, gd);
+  return `${jy}/${String(jm).padStart(2, "0")}/${String(jd).padStart(2, "0")}`;
+}
+
+function mohebReceiverNid(value: unknown): string {
+  const nid = String(value ?? "").trim();
+  return /^\d{1,9}$/.test(nid) ? nid.padStart(10, "0") : nid;
+}
+
+export type YaraneExportWindow = {
+  offset: number;
+  limit: number;
+};
+
+function normalizeYaraneWindow(
+  win?: YaraneExportWindow | null,
+): YaraneExportWindow | null {
+  if (!win || !(win.limit > 0)) return null;
+  return {
+    offset: Math.max(0, Math.floor(win.offset) || 0),
+    limit: Math.min(5_000_000, Math.floor(win.limit)),
+  };
+}
+
+async function* iterateYaraneMohebCsv(
+  pool: Awaited<ReturnType<typeof getReadPool>>,
+  opts: {
+    trId: number;
+    payTable: string;
+    scopePred: string;
+    nationPred: string;
+    mohebPred: string;
+    overlapPred: string;
+    window?: YaraneExportWindow | null;
+  },
+): AsyncGenerator<string, void, unknown> {
+  yield "\uFEFF";
+  yield `${MOSTAMARI_MOHEB_COLS.map((c) => mohebCell(c)).join(",")}\r\n`;
+
+  const win = normalizeYaraneWindow(opts.window);
+  let offset = win?.offset || 0;
+  let remaining = win?.limit ?? Number.POSITIVE_INFINITY;
+  for (;;) {
+    if (remaining <= 0) break;
+    const pageSize = Math.min(BATCH, remaining);
+    const req = pool.request();
+    req.timeout = 120_000;
+    req.input("id", sql.Int, opts.trId);
+    req.input("offset", sql.Int, offset);
+    req.input("pageSize", sql.Int, pageSize);
+    const shebaExpr = yaraneShebaSql().replace(/Center\./g, "cntr.");
+    const rs = await req.query(`
+      SELECT
+        cntr.BirthDate AS BirthDate,
+        LTRIM(RTRIM(ISNULL(cntr.NationalId, N''))) AS NationalId,
+        CASE WHEN ISNULL(cntr.IsPersonal, 0) = 1 THEN N'1' ELSE N'0' END AS IsPersonal,
+        MAX(${shebaExpr}) AS sheba,
+        CONVERT(varchar(30), SUM(CONVERT(bigint, ISNULL(p.UniverseSubsidy, 0)))) AS Money
+      FROM ${opts.payTable} p WITH (NOLOCK)
+      INNER JOIN dbo.Center cntr WITH (NOLOCK) ON p.CenterId = cntr.CenterId
+      INNER JOIN dbo.Person per WITH (NOLOCK) ON per.ID = p.PersonId
+      WHERE p.TransactionId = @id
+        ${opts.scopePred}
+        ${opts.nationPred}
+        ${opts.mohebPred}
+        ${opts.overlapPred}
+      GROUP BY
+        cntr.CenterId,
+        cntr.BirthDate,
+        cntr.NationalId,
+        cntr.IsPersonal
+      ORDER BY cntr.CenterId
+      OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
+    `);
+    const rows = rs.recordset as Array<Record<string, unknown>>;
+    if (!rows.length) break;
+    let chunk = "";
+    for (const row of rows) {
+      const vals = [
+        "",
+        row.Money == null ? "" : String(row.Money).trim(),
+        mohebExecutorNid(),
+        String(row.IsPersonal ?? "").trim(),
+        formatMohebBirth(row.BirthDate),
+        mohebReceiverNid(row.NationalId),
+        String(row.sheba ?? "").trim(),
+      ];
+      chunk += `${vals.map(mohebCell).join(",")}\r\n`;
+    }
+    yield chunk;
+    remaining -= rows.length;
+    if (rows.length < pageSize) break;
+    offset += rows.length;
+  }
+}
+
 /**
  * Stream diskette rows matching Armaghan ListExporMarakez column set.
  * Optional ibnScope / nationScope filter rows; columns stay Armaghan.
@@ -154,6 +293,7 @@ export async function* iterateYaranePayListExport(
   opts?: {
     payTable?: "dbo.PayedMakeOvers" | "dbo.PayedMakeOvers_Draft";
     nationScope?: YaraneExportNationScope;
+    window?: YaraneExportWindow | null;
   },
 ): AsyncGenerator<string, void, unknown> {
   if (!Number.isFinite(trId) || trId <= 0) {
@@ -178,29 +318,53 @@ export async function* iterateYaranePayListExport(
   if (format === "budget-form") {
     throw new Error("فرم بودجه فقط به‌صورت فایل اکسل از مسیر export باینری سرو می‌شود");
   }
+  if (format === "person-report") {
+    throw new Error("فرم گزارش فقط به‌صورت فایل اکسل از مسیر export باینری سرو می‌شود");
+  }
 
-  const scopePred = ibnScopeSql(scope);
+  const scopePred = ibnScopeSql(scope).replace(/Center\./g, "cntr.");
   const nationPred = yaraneNationScopeSql(nation).replace(/Person\./g, "per.");
   const { mohebReturnDraftFilter } = await import("@/lib/lab/moheb-return");
   const mohebPred = await mohebReturnDraftFilter("yarane", payTable, "p");
+  const { moveSupply2MultiSupplyPersons, yaraneSupply2OverlapExcludeSql } =
+    await import("@/lib/lab/persons-with-multiple-supply-id");
+  await moveSupply2MultiSupplyPersons(trId);
+  const overlapPred = await yaraneSupply2OverlapExcludeSql(payTable, "p");
   const pool = await getReadPool();
+
+  if (format === "moheb-csv" || format === "moheb-xlsx") {
+    yield* iterateYaraneMohebCsv(pool, {
+      trId,
+      payTable,
+      scopePred,
+      nationPred,
+      mohebPred,
+      overlapPred,
+      window: opts?.window,
+    });
+    return;
+  }
 
   if (format === "csv" || format === "csv-excel") {
     yield "\uFEFF";
   }
   const listFormat = format as Exclude<
     YaraneExportFormat,
-    "financial-doc" | "budget-form"
+    "financial-doc" | "budget-form" | "person-report" | "moheb-csv" | "moheb-xlsx"
   >;
   yield `${headerLine(listFormat)}\r\n`;
 
-  let offset = 0;
+  const win = normalizeYaraneWindow(opts?.window);
+  let offset = win?.offset || 0;
+  let remaining = win?.limit ?? Number.POSITIVE_INFINITY;
   for (;;) {
+    if (remaining <= 0) break;
+    const pageSize = Math.min(BATCH, remaining);
     const req = pool.request();
     req.timeout = 120_000;
     req.input("id", sql.Int, trId);
     req.input("offset", sql.Int, offset);
-    req.input("pageSize", sql.Int, BATCH);
+    req.input("pageSize", sql.Int, pageSize);
     const rs = await req.query(`
       ;WITH page_ids AS (
         SELECT p.Id
@@ -213,6 +377,7 @@ export async function* iterateYaranePayListExport(
           ${scopePred.replace(/Center\./g, "cntr.")}
           ${nationPred}
           ${mohebPred}
+          ${overlapPred}
         ORDER BY p.Id DESC
         OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
       )
@@ -235,16 +400,121 @@ export async function* iterateYaranePayListExport(
       chunk += `${rowLine(row, listFormat)}\r\n`;
     }
     yield chunk;
-    if (rows.length < BATCH) break;
-    offset += BATCH;
+    remaining -= rows.length;
+    if (rows.length < pageSize) break;
+    offset += rows.length;
   }
+}
+
+export async function countYaraneMohebCenterRows(
+  trId: number,
+  ibnScope: YaraneExportIbnScope = "all",
+  opts?: {
+    payTable?: "dbo.PayedMakeOvers" | "dbo.PayedMakeOvers_Draft";
+    nationScope?: YaraneExportNationScope;
+  },
+): Promise<number> {
+  if (!Number.isFinite(trId) || trId <= 0) return 0;
+  const scope = normalizeIbnScope(ibnScope);
+  const nation = normalizeNationScope(opts?.nationScope);
+  const payTable =
+    opts?.payTable === "dbo.PayedMakeOvers_Draft"
+      ? "dbo.PayedMakeOvers_Draft"
+      : "dbo.PayedMakeOvers";
+  const scopePred = ibnScopeSql(scope).replace(/Center\./g, "cntr.");
+  const nationPred = yaraneNationScopeSql(nation).replace(/Person\./g, "per.");
+  const { mohebReturnDraftFilter } = await import("@/lib/lab/moheb-return");
+  const mohebPred = await mohebReturnDraftFilter("yarane", payTable, "p");
+  const { moveSupply2MultiSupplyPersons, yaraneSupply2OverlapExcludeSql } =
+    await import("@/lib/lab/persons-with-multiple-supply-id");
+  await moveSupply2MultiSupplyPersons(trId);
+  const overlapPred = await yaraneSupply2OverlapExcludeSql(payTable, "p");
+  const pool = await getReadPool();
+  const rs = await pool.request().input("id", sql.Int, trId).query(`
+    SELECT COUNT_BIG(*) AS cnt
+    FROM (
+      SELECT cntr.CenterId
+      FROM ${payTable} p WITH (NOLOCK)
+      INNER JOIN dbo.Center cntr WITH (NOLOCK) ON p.CenterId = cntr.CenterId
+      INNER JOIN dbo.Person per WITH (NOLOCK) ON per.ID = p.PersonId
+      WHERE p.TransactionId = @id
+        ${scopePred}
+        ${nationPred}
+        ${mohebPred}
+        ${overlapPred}
+      GROUP BY cntr.CenterId
+    ) centers
+  `);
+  return Number(rs.recordset[0]?.cnt || 0);
+}
+
+export async function countYaraneExportRows(
+  trId: number,
+  ibnScope: YaraneExportIbnScope = "all",
+  opts?: {
+    payTable?: "dbo.PayedMakeOvers" | "dbo.PayedMakeOvers_Draft";
+    nationScope?: YaraneExportNationScope;
+  },
+): Promise<number> {
+  if (!Number.isFinite(trId) || trId <= 0) return 0;
+  const scope = normalizeIbnScope(ibnScope);
+  const nation = normalizeNationScope(opts?.nationScope);
+  const payTable =
+    opts?.payTable === "dbo.PayedMakeOvers_Draft"
+      ? "dbo.PayedMakeOvers_Draft"
+      : "dbo.PayedMakeOvers";
+  const scopePred = ibnScopeSql(scope).replace(/Center\./g, "cntr.");
+  const nationPred = yaraneNationScopeSql(nation).replace(/Person\./g, "per.");
+  const { mohebReturnDraftFilter } = await import("@/lib/lab/moheb-return");
+  const mohebPred = await mohebReturnDraftFilter("yarane", payTable, "p");
+  const { moveSupply2MultiSupplyPersons, yaraneSupply2OverlapExcludeSql } =
+    await import("@/lib/lab/persons-with-multiple-supply-id");
+  await moveSupply2MultiSupplyPersons(trId);
+  const overlapPred = await yaraneSupply2OverlapExcludeSql(payTable, "p");
+  const pool = await getReadPool();
+  const rs = await pool.request().input("id", sql.Int, trId).query(`
+    SELECT COUNT_BIG(*) AS cnt
+    FROM ${payTable} p WITH (NOLOCK)
+    INNER JOIN dbo.Center cntr WITH (NOLOCK) ON p.CenterId = cntr.CenterId
+    INNER JOIN dbo.Person per WITH (NOLOCK) ON per.ID = p.PersonId
+    INNER JOIN dbo.CenterSubCatagory ssc WITH (NOLOCK)
+      ON ssc.CenterSubCatagoryId = cntr.CenterSubCatagoryId
+    WHERE p.TransactionId = @id
+      ${scopePred}
+      ${nationPred}
+      ${mohebPred}
+      ${overlapPred}
+  `);
+  return Number(rs.recordset[0]?.cnt || 0);
+}
+
+export function parseYaraneExportWindow(
+  searchParams: URLSearchParams,
+): YaraneExportWindow | null {
+  const partSize = Math.max(
+    0,
+    Math.floor(Number(searchParams.get("partSize") || 0)),
+  );
+  const part = Math.max(0, Math.floor(Number(searchParams.get("part") || 0)));
+  if (partSize > 0 && part >= 1) {
+    return {
+      offset: (part - 1) * partSize,
+      limit: partSize,
+    };
+  }
+  return null;
 }
 
 export function yaraneExportFilename(
   trId: number,
   format: YaraneExportFormat,
   ibnScope: YaraneExportIbnScope = "all",
-  opts?: { draft?: boolean; nationScope?: YaraneExportNationScope },
+  opts?: {
+    draft?: boolean;
+    nationScope?: YaraneExportNationScope;
+    part?: number;
+    parts?: number;
+  },
 ) {
   const meta = YARANE_EXPORT_FORMATS.find((f) => f.id === format);
   const scopeMeta = YARANE_EXPORT_IBN_SCOPES.find((s) => s.id === ibnScope);
@@ -256,7 +526,11 @@ export function yaraneExportFilename(
     nation === "all" ? "" : `-${nationMeta?.fileSuffix || nation}`;
   const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
   const kind = opts?.draft ? "draft" : "paylist";
-  return `yarane-${kind}-${trId}-${suffix}${nationSuffix}-${stamp}.${ext}`;
+  const partSuffix =
+    opts?.part && opts.parts && opts.parts > 1
+      ? `-par${String(opts.part).padStart(2, "0")}`
+      : "";
+  return `yarane-${kind}-${trId}-${suffix}${nationSuffix}-${stamp}${partSuffix}.${ext}`;
 }
 
 export function yaraneExportMime(format: YaraneExportFormat) {

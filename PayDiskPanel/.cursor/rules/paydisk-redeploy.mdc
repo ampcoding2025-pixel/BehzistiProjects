@@ -1,14 +1,27 @@
 ---
-description: After PayDiskPanel changes, request redeploy via flag file (SYSTEM watcher builds+restarts)
+description: After PayDiskPanel changes, rebuild preview on :3021. Deploy :3020 only when the user asks.
 globs: PayDiskPanel/**/*
 alwaysApply: false
 ---
 
 # PayDiskPanel redeploy (agent)
 
-Not IIS — NSSM `PayDiskPanel` on `:3020`.
+Not IIS — NSSM `PayDiskPanel` on `:3020`. Preview is `next start` on `:3021`.
 
-## After substantive live changes
+## Default after substantive changes
+
+Deploy **only** on port **3021**. Do not touch NSSM, `:3020`, or `data/redeploy.request` unless the user explicitly asks to deploy on 3020.
+
+Preview build must not overwrite the production `.next` folder:
+
+```powershell
+$env:NEXT_DIST_DIR = ".next-3021"
+npm run build
+```
+
+Then restart only the `:3021` listener and start `next start` with the same `NEXT_DIST_DIR`.
+
+## When the user asks to deploy on 3020
 
 Do **not** run `nssm-*.cmd`, `register-and-run-force-redeploy.ps1`, or `agent-redeploy.ps1` (Cursor often aborts those; schtasks needs elevation).
 

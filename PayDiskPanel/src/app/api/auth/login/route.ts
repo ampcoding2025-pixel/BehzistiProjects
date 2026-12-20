@@ -10,6 +10,7 @@ import {
   normalizeLoginId,
 } from "@/lib/auth/users";
 import { encodeSession, SESSION_COOKIE } from "@/lib/auth/session";
+import { DB_TARGET_COOKIE } from "@/lib/db/config";
 import { clientInfoFromRequest } from "@/lib/auth/client-info";
 import {
   recordLoginEvent,
@@ -181,6 +182,14 @@ export async function POST(req: Request) {
     secure: isHttps,
     path: "/",
     maxAge: 60 * 60 * 12,
+  });
+  // Every login starts on 155. Only an admin can switch after that.
+  res.cookies.set(DB_TARGET_COOKIE, "", {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: isHttps,
+    path: "/",
+    maxAge: 0,
   });
   return res;
 }

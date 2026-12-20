@@ -5,8 +5,6 @@ import {
   DB_TARGETS,
   TEST_DB,
   type DbTargetId,
-  getActiveDbLabel,
-  getDbMode,
   isLabDb,
   preloadSqlDrivers,
   reloadActiveTargetFromDisk,
@@ -16,9 +14,8 @@ import {
 } from "@/lib/db/pool";
 import { labWritesEnabled } from "@/lib/lab/writes";
 import {
+  DB_TARGET_COOKIE,
   hqWritesEnabled,
-  isDbTargetLocked,
-  lockedDbTarget,
   targetAllowsWrites,
 } from "@/lib/db/config";
 
@@ -48,15 +45,15 @@ export async function GET() {
       ? "اسکیما: کامل (MakeOverDefinitions)"
       : "اسکیما: AmarDB کلاسیک — نوع از PayedMakeOvers (بدون MakeOverDefinitions)";
 
-  const locked = lockedDbTarget();
+  const canSwitch = user.role === "admin";
   return NextResponse.json({
     ok: true,
     target,
-    mode: getDbMode(),
-    activeLabel: getActiveDbLabel(),
-    labWrites: labWritesEnabled(),
-    canSwitch: user.role === "admin" && !isDbTargetLocked(),
-    lockedTarget: locked,
+    mode: target,
+    activeLabel: `${meta.host}/${meta.database}`,
+    labWrites: targetAllowsWrites(target),
+    canSwitch,
+    lockedTarget: canSwitch ? null : "prod",
     schema,
     targets: (Object.keys(DB_TARGETS) as DbTargetId[]).map((id) => {
       const t = DB_TARGETS[id];
@@ -89,9 +86,9 @@ export async function GET() {
       database: TEST_DB.database,
     },
     note: [
-      locked
-        ? `قفل دیتابیس: همیشه ${DB_TARGETS[locked].labelFa} (155) — سوییچ خاموش است.`
-        : null,
+      canSwitch
+        ? "پیش‌فرض همه کاربران ۱۵۵ است. فقط ادمین می‌تواند دیتابیس را عوض کند."
+        : "دیتابیس پیش‌فرض ۱۵۵ است. فقط ادمین می‌تواند دیتابیس را عوض کند.",
       targetAllowsWrites(target)
         ? isLabDb(target)
           ? "اتصال فعلی: آزمایشی — نوشتن و محاسبه مجاز است."
@@ -114,17 +111,6 @@ export async function PUT(req: Request) {
   if (user.role !== "admin") {
     return forbidden("فقط ادمین می‌تواند دیتابیس فعال را عوض کند");
   }
-  if (isDbTargetLocked()) {
-    const locked = lockedDbTarget();
-    return NextResponse.json(
-      {
-        ok: false,
-        message: `دیتابیس روی ${locked ? DB_TARGETS[locked].labelFa : "155"} قفل است — سوییچ مجاز نیست`,
-      },
-      { status: 403 },
-    );
-  }
-
   const body = (await req.json().catch(() => null)) as {
     target?: string;
   } | null;
@@ -140,7 +126,7 @@ export async function PUT(req: Request) {
     const result = await switchDbTarget(raw);
     warmPeers(result.target);
     const writes = targetAllowsWrites(result.target);
-    return NextResponse.json({
+    const res = NextResponse.json({
       ok: true,
       target: result.target,
       activeLabel: result.label,
@@ -153,6 +139,13 @@ export async function PUT(req: Request) {
         ? `فعال شد: ${result.meta.labelFa} · ${result.label}${writes ? " · نوشتن مجاز" : " · فقط خواندن"}`
         : `اتصال به ${result.meta.labelFa} برقرار شد · ${result.label}${writes ? " · نوشتن مجاز" : " · فقط خواندن"}`,
     });
+    res.cookies.set(DB_TARGET_COOKIE, result.target, {
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/",
+      maxAge: 60 * 60 * 12,
+    });
+    return res;
   } catch (err) {
     return NextResponse.json(
       {

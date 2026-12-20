@@ -10,9 +10,7 @@ import {
   getTargetMeta,
   hqWritesEnabled,
   isLabDb,
-  lockedDbTarget,
   peekActiveTarget,
-  persistActiveTarget,
   reloadActiveTargetFromDisk,
   targetAllowsWrites,
   labConnectionCandidates,
@@ -481,19 +479,13 @@ export async function getWritePool() {
 
 export async function switchDbTarget(target: DbTargetId) {
   if (!DB_TARGETS[target]) throw new Error("هدف دیتابیس نامعتبر");
-  const locked = lockedDbTarget();
-  if (locked && target !== locked) {
-    throw new Error(
-      `دیتابیس روی ${DB_TARGETS[locked].labelFa} قفل است (155) — سوییچ غیرفعال`,
-    );
-  }
-
   const run = switchLock.then(async () => {
     if (peekActiveTarget() === target && live.has(target)) {
+      const meta = getTargetMeta(target);
       return {
         target,
-        label: getActiveDbLabel(),
-        meta: getTargetMeta(target),
+        label: `${meta.host}/${meta.database}`,
+        meta,
         schema: resolveSchemaCaps(target),
         reused: true as const,
       };
@@ -513,8 +505,6 @@ export async function switchDbTarget(target: DbTargetId) {
       throw err;
     }
 
-    await persistActiveTarget(target);
-
     let caps: DbSchemaCaps;
     try {
       caps = await detectSchemaCaps(pool, target);
@@ -522,10 +512,11 @@ export async function switchDbTarget(target: DbTargetId) {
       caps = defaultSchemaCaps(target);
     }
 
+    const meta = getTargetMeta(target);
     return {
       target,
-      label: getActiveDbLabel(),
-      meta: getTargetMeta(target),
+      label: `${meta.host}/${meta.database}`,
+      meta,
       schema: caps,
       reused: false as const,
     };

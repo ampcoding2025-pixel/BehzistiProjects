@@ -7,8 +7,10 @@
  * Credentials stay in .env.local. Active target is stored in data/db-target.json.
  */
 
+import { AsyncLocalStorage } from "async_hooks";
 import { promises as fs } from "fs";
 import path from "path";
+import { cache } from "react";
 
 export type DbTargetId = "prod" | "replica" | "test";
 
@@ -24,6 +26,28 @@ export type DbTargetMeta = {
 };
 
 const TARGET_FILE = path.join(process.cwd(), "data", "db-target.json");
+
+/** Admin-only DB choice. Everyone else always stays on 155. */
+export const DB_TARGET_COOKIE = "paydisk_db_target";
+
+const requestTargetStore = new AsyncLocalStorage<DbTargetId>();
+/** Per-request box. Next keeps `cache()` scoped to the current request. */
+const getRequestTargetBox = cache(() => ({ target: null as DbTargetId | null }));
+
+function rememberRequestTarget(target: DbTargetId) {
+  requestTargetStore.enterWith(target);
+  try {
+    getRequestTargetBox().target = target;
+  } catch {
+    /* called outside a Next request */
+  }
+}
+
+function parseTarget(raw: string | null | undefined): DbTargetId | null {
+  const t = String(raw || "").trim().toLowerCase();
+  if (t === "prod" || t === "replica" || t === "test") return t;
+  return null;
+}
 
 const SQL_USER = process.env.PAYDISK_SQL_USER || "alipoor";
 /** Replica may use a different SQL login (e.g. alipoor2 exists only on 155). */
@@ -147,21 +171,28 @@ function envDefaultTarget(): DbTargetId {
 }
 
 /**
- * Lock active DB to 155 (prod). Set PAYDISK_LOCK_DB_TARGET=off to allow UI switch.
- * Default / unset / prod → always 10.1.0.155 DB_Mostamary.
+ * Non-admin users are always locked to 155.
+ * Admin may switch; their choice lives in a cookie and defaults back to 155.
  */
 export function lockedDbTarget(): DbTargetId | null {
-  const raw = (process.env.PAYDISK_LOCK_DB_TARGET || "prod").trim().toLowerCase();
-  if (raw === "off" || raw === "0" || raw === "false" || raw === "none") {
-    return null;
-  }
-  if (raw === "prod" || raw === "replica" || raw === "test") return raw;
-  if (raw === "true" || raw === "1" || raw === "lock") return "prod";
-  return "prod";
+  return null;
 }
 
 export function isDbTargetLocked(): boolean {
-  return lockedDbTarget() != null;
+  return false;
+}
+
+async function resolveRequestDbTarget(): Promise<DbTargetId> {
+  try {
+    const { cookies } = await import("next/headers");
+    const { getSessionUser } = await import("@/lib/auth/http");
+    const user = await getSessionUser();
+    if (!user || user.role !== "admin") return "prod";
+    const jar = await cookies();
+    return parseTarget(jar.get(DB_TARGET_COOKIE)?.value) || "prod";
+  } catch {
+    return "prod";
+  }
 }
 
 let cachedTarget: DbTargetId | null = null;
@@ -180,48 +211,48 @@ async function readTargetFile(): Promise<DbTargetId | null> {
 }
 
 /**
- * Active DB = locked 155 (prod) by default; else data/db-target.json (UI switch).
+ * Active DB for this request: 155 unless the signed-in admin chose another target.
  */
 export async function ensureActiveTarget(): Promise<DbTargetId> {
-  if (loadPromise) return loadPromise;
-  loadPromise = (async () => {
-    const locked = lockedDbTarget();
-    if (locked) {
-      cachedTarget = locked;
-      return cachedTarget;
-    }
-    const fromFile = await readTargetFile();
-    cachedTarget = fromFile || envDefaultTarget();
-    return cachedTarget;
-  })().finally(() => {
-    loadPromise = null;
-  });
-  return loadPromise;
+  const existing = requestTargetStore.getStore();
+  if (existing) return existing;
+  try {
+    const boxed = getRequestTargetBox().target;
+    if (boxed) return boxed;
+  } catch {
+    /* outside request */
+  }
+  const target = await resolveRequestDbTarget();
+  rememberRequestTarget(target);
+  return target;
 }
 
-/** Force re-read from disk (e.g. after manual recovery). */
+/** Re-resolve the current request target. */
 export async function reloadActiveTargetFromDisk(): Promise<DbTargetId> {
-  cachedTarget = null;
-  loadPromise = null;
-  return ensureActiveTarget();
+  const target = await resolveRequestDbTarget();
+  rememberRequestTarget(target);
+  return target;
 }
 
-/** Sync peek — prefers cache, else env default (may lag one request after boot). */
+/** Sync peek — request choice if already resolved, otherwise 155. */
 export function peekActiveTarget(): DbTargetId {
-  return lockedDbTarget() || cachedTarget || envDefaultTarget();
+  const fromAls = requestTargetStore.getStore();
+  if (fromAls) return fromAls;
+  try {
+    return getRequestTargetBox().target || "prod";
+  } catch {
+    return "prod";
+  }
 }
 
 export async function persistActiveTarget(target: DbTargetId) {
   if (!DB_TARGETS[target]) throw new Error("هدف دیتابیس نامعتبر");
-  const locked = lockedDbTarget();
-  const next = locked || target;
   await fs.mkdir(path.dirname(TARGET_FILE), { recursive: true });
   await fs.writeFile(
     TARGET_FILE,
-    JSON.stringify({ target: next, updatedAt: new Date().toISOString() }, null, 2),
+    JSON.stringify({ target, updatedAt: new Date().toISOString() }, null, 2),
     "utf8",
   );
-  cachedTarget = next;
 }
 
 export function getTargetMeta(id?: DbTargetId): DbTargetMeta {

@@ -7,7 +7,6 @@ import { startUrlDownload } from "@/lib/browser-download";
 import {
   LazyDashCell,
   LazyPayedRowsCell,
-  ListFieldIcon,
 } from "@/components/LazyDashCell";
 import { MostamariDisketteDownloadDialog } from "@/components/MostamariDisketteDownloadDialog";
 import { YaraneDisketteDownloadDialog } from "@/components/YaraneDisketteDownloadDialog";
@@ -58,6 +57,26 @@ function formatBytesFa(bytes: number) {
   if (bytes < 1024) return `${Math.round(bytes).toLocaleString("fa-IR")} بایت`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} کیلوبایت`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} مگابایت`;
+}
+
+function MohebInquiryIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <path
+        d="M12 3.5 2.8 19.5h18.4L12 3.5Z"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M12 9.5v5"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+      <circle cx="12" cy="17.2" r="1" fill="currentColor" />
+    </svg>
+  );
 }
 
 function DownloadDisketteIcon() {
@@ -120,7 +139,6 @@ export function ApprovedTransactionsPanel() {
   const [payedCounts, setPayedCounts] = useState<Record<number, number>>({});
   const [payedLoading, setPayedLoading] = useState<Record<number, boolean>>({});
   /** undefined = not loaded yet; null = loaded empty; string = token/value */
-  const [key2Map, setKey2Map] = useState<Record<number, string | null>>({});
   const [key3Map, setKey3Map] = useState<Record<number, string | null>>({});
   const [keysLoading, setKeysLoading] = useState<Record<number, boolean>>({});
 
@@ -262,7 +280,6 @@ export function ApprovedTransactionsPanel() {
     setError(null);
     setPayedCounts({});
     setPayedLoading({});
-    setKey2Map({});
     setKey3Map({});
     setKeysLoading({});
 
@@ -336,7 +353,7 @@ export function ApprovedTransactionsPanel() {
   }
 
   async function loadKeys(trId: number) {
-    if (keysLoading[trId] || key2Map[trId] !== undefined) return;
+    if (keysLoading[trId] || key3Map[trId] !== undefined) return;
     setKeysLoading((s) => ({ ...s, [trId]: true }));
     try {
       const res = await fetch(
@@ -344,10 +361,6 @@ export function ApprovedTransactionsPanel() {
       );
       const data = await res.json();
       if (res.ok && data.ok) {
-        setKey2Map((s) => ({
-          ...s,
-          [trId]: data.key2 ? String(data.key2) : null,
-        }));
         setKey3Map((s) => ({
           ...s,
           [trId]: data.key3 ? String(data.key3) : null,
@@ -365,10 +378,11 @@ export function ApprovedTransactionsPanel() {
    * (approve never writes those). Block only true drafts.
    */
   function isDraftTxn(item: (typeof items)[number] | undefined) {
+    if (item?.writtenToMain) return false;
     if (applied.status === "draft") return true;
     if (applied.status === "approved") return false;
     // mostamari: Ky (Key1) is set on approve; ListToken/Key2 often stays null.
-    // yarane: Key2 is set on approve.
+    // yarane: Key2 is set on approve. Main-table rows also mean it is not a draft.
     if (family === "mostamari") {
       return !(item?.Key1 || "").trim();
     }
@@ -581,6 +595,7 @@ export function ApprovedTransactionsPanel() {
                   ? "تراکنش تاییدشده‌ای نیست"
                   : "تراکنشی نیست"
             }
+            columnTitles={{ Key2: "استعلامات" }}
             rowKey={(row) => Number(row.Id)}
             onRowClick={(row) => {
               const id = Number(row.Id);
@@ -614,17 +629,24 @@ export function ApprovedTransactionsPanel() {
                 );
               }
               if (col === "Key2") {
-                const loaded = key2Map[id] !== undefined;
+                const item = items.find((x) => x.Id === id);
+                const ky = (item?.Key1 || "").trim();
+                const href =
+                  family === "mostamari"
+                    ? `/inquiries/moheb?family=mostamari&trId=${id}${ky ? `&ky=${encodeURIComponent(ky)}` : ""}`
+                    : `/inquiries/moheb?family=yarane&trId=${id}`;
                 return (
-                  <LazyDashCell
-                    loaded={loaded}
-                    loading={!!keysLoading[id]}
-                    onLoad={() => void loadKeys(id)}
-                    title="بارگذاری وضعیت لیست افراد"
-                    icon={<ListFieldIcon />}
+                  <a
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center rounded-lg p-1.5 text-[var(--bad)] hover:bg-[#fde6e9]"
+                    title="استعلامات محب — مرحله محب و گزارش مغایرت"
+                    aria-label={`استعلامات محب تراکنش ${id}`}
+                    onClick={(e) => e.stopPropagation()}
                   >
-                    {loaded ? (key2Map[id] ? "✓" : "—") : null}
-                  </LazyDashCell>
+                    <MohebInquiryIcon />
+                  </a>
                 );
               }
               if (col === "Key3") {

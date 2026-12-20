@@ -28,6 +28,8 @@ export type ArmaghanTxnListItem = {
   /** false = list skipped heavy COUNT (show dash + load). */
   payedRowsExact?: boolean;
   supplyCount: number;
+  /** Live main-table rows exist. Those transactions are not drafts. */
+  writtenToMain?: boolean;
   stage: ArmaghanStageId;
   stageLabel: string;
   deviations: string[];
@@ -136,9 +138,9 @@ export type TxnListFilters = {
   q?: string;
   page?: number;
   pageSize?: number;
-  /** After wizard approve: Key2 filled (list-ready) */
+  /** Approved: Key2 filled, or already written to PayedMakeOvers */
   approvedOnly?: boolean;
-  /** Draft / not yet approved: Key2 empty */
+  /** Draft: Key2 empty and no rows in PayedMakeOvers */
   draftOnly?: boolean;
   /**
    * Restrict by MakeOverSupplyLocationId.
@@ -179,11 +181,13 @@ function bindListParams(
     typeIdText: string | null;
     registrar: string | null;
     draftOwnerUserId?: string | null;
+    exactId?: number | null;
     offset?: number;
     pageSize?: number;
   },
 ) {
   if (opts.q) req.input("q", types.NVarChar, `%${opts.q}%`);
+  if (opts.exactId != null) req.input("exactId", types.Int, opts.exactId);
   if (opts.dateFrom) req.input("dateFrom", types.Date, opts.dateFrom);
   if (opts.dateTo) req.input("dateTo", types.Date, opts.dateTo);
   if (opts.typeId != null) req.input("typeId", types.Int, opts.typeId);
@@ -202,8 +206,11 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
   const pageSize = Math.min(50, Math.max(1, opts.pageSize || 15));
   const page = Math.max(1, opts.page || 1);
   const q = (opts.q || "").trim();
-  const approvedOnly = !!opts.approvedOnly && !opts.draftOnly;
-  const draftOnly = !!opts.draftOnly;
+  const exactId = /^\d{1,9}$/.test(q) ? Number(q) : null;
+  // A typed transaction number should find that row even when the list is
+  // filtered to approved — drafts such as a calculated یارانه stay hidden otherwise.
+  const approvedOnly = !!opts.approvedOnly && !opts.draftOnly && exactId == null;
+  const draftOnly = !!opts.draftOnly && exactId == null;
   const allowed = opts.allowedSupplyIds;
   const dateFrom = (opts.dateFrom || "").trim() || null;
   const dateTo = (opts.dateTo || "").trim() || null;
@@ -226,10 +233,18 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
   const caps = await getSchemaCaps();
   const useDefs = definitionTypeMatchSql(caps);
 
+  const yaraneMainExists = `EXISTS (
+        SELECT 1 FROM dbo.PayedMakeOvers px WITH (NOLOCK)
+        WHERE px.TransactionId = t.Id
+      )`;
   const approvedClause = approvedOnly
-    ? ` AND t.Key2 IS NOT NULL AND t.Key2 <> N''`
+    ? ` AND (
+        (t.Key2 IS NOT NULL AND t.Key2 <> N'')
+        OR ${yaraneMainExists}
+      )`
     : draftOnly
-      ? ` AND (t.Key2 IS NULL OR t.Key2 = N'')`
+      ? ` AND (t.Key2 IS NULL OR t.Key2 = N'')
+        AND NOT ${yaraneMainExists}`
       : "";
 
   const allowedIds = Array.isArray(allowed)
@@ -261,14 +276,20 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
   // materializes huge supply cohorts (e.g. فرزندان) and makes filters crawl.
   // Lab (defs): Key1 numeric or MakeOverDefinitions.SupplyLocationId.
   // Draft/all on 155/157: also Description / Key1 for pre-calc rows.
-  const payedSupplyExists = `
-      EXISTS (
-        SELECT 1
+  // Correlated EXISTS with a wide supply IN-list scanned PayedMakeOvers per
+  // transaction (~12s for a 56-type operator). OUTER APPLY TOP 1 stops at the
+  // first matching pay row and keeps the same ACL result.
+  const supplyApplySql =
+    typeListSql && !useDefs && !draftOnly
+      ? `OUTER APPLY (
+        SELECT TOP 1 1 AS hit
         FROM dbo.PayedMakeOvers px WITH (NOLOCK)
         WHERE px.TransactionId = t.Id
-          AND px.MakeOverSupplyLocationId IN (${typeListSql || "NULL"})
-      )`;
-  // Wizard Description/Title: "#104 · shortFa" (Key1 stays NULL until bank flow).
+          AND px.MakeOverSupplyLocationId IN (${typeListSql})
+      ) supplyHit`
+      : "";
+  const payedSupplyExists = supplyApplySql ? "supplyHit.hit = 1" : "0=1";
+  // Wizard Description/Title: "#104 · shortFa", or multi-supply "#104,#106,#108".
   const supplyHashExists =
     effectiveTypeIds && effectiveTypeIds.length
       ? `EXISTS (
@@ -276,6 +297,10 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
         FROM (VALUES ${effectiveTypeIds.map((id) => `(${id})`).join(",")}) AS a(sid)
         WHERE t.Description LIKE N'%#' + CAST(a.sid AS nvarchar(12)) + N' ·%'
            OR t.Title LIKE N'%#' + CAST(a.sid AS nvarchar(12)) + N' ·%'
+           OR (N',' + REPLACE(ISNULL(t.Description, N''), N' ', N'') + N',')
+                LIKE N'%,' + N'#' + CAST(a.sid AS nvarchar(12)) + N',%'
+           OR (N',' + REPLACE(ISNULL(t.Title, N''), N' ', N'') + N',')
+                LIKE N'%,' + N'#' + CAST(a.sid AS nvarchar(12)) + N',%'
       )`
       : "0=1";
   const draftOwnerOr = draftOwnerUserId
@@ -346,7 +371,7 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
         ? ` AND ${keyEmpty("t.Key2")}`
         : "";
 
-  const needsRegistrarJoin = !!(q || registrar);
+  const needsRegistrarJoin = !!(registrar || (q && exactId == null));
 
   const registrarClause = registrar
     ? `
@@ -359,12 +384,14 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
     : "";
 
   const searchClause = q
-    ? needsRegistrarJoin
-      ? `(t.Title LIKE @q OR CAST(t.Id AS nvarchar(30)) LIKE @q
+    ? exactId != null
+      ? `(t.Id = @exactId OR t.Title LIKE @q)`
+      : needsRegistrarJoin
+        ? `(t.Title LIKE @q OR CAST(t.Id AS nvarchar(30)) LIKE @q
          OR t.Registrar LIKE @q OR t.Key2 LIKE @q
          OR rper.FirstName LIKE @q OR rper.LastName LIKE @q
          OR (${REGISTRAR_NAME_EXPR}) LIKE @q)`
-      : `(t.Title LIKE @q OR CAST(t.Id AS nvarchar(30)) LIKE @q
+        : `(t.Title LIKE @q OR CAST(t.Id AS nvarchar(30)) LIKE @q
          OR t.Registrar LIKE @q OR t.Key2 LIKE @q)`
     : `(1=1)`;
 
@@ -402,6 +429,7 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
     typeIdText: null as string | null,
     registrar,
     draftOwnerUserId,
+    exactId,
   };
 
   type ListRow = {
@@ -416,10 +444,12 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
     Key3: string | null;
     payedRows: number;
     supplyCount: number;
+    writtenToMain: number;
   };
 
   const fromTxn = `
       FROM dbo.MakeOverTransactions t WITH (NOLOCK)
+      ${supplyApplySql}
       ${joinSql}
       WHERE (1=1)
       ${whereTail}
@@ -438,7 +468,11 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
       t.Key1, t.Key2, t.Key3,
       (${REGISTRAR_NAME_EXPR}) AS RegistrarName,
       0 AS payedRows,
-      0 AS supplyCount
+      0 AS supplyCount,
+      CASE WHEN EXISTS (
+        SELECT 1 FROM dbo.PayedMakeOvers px WITH (NOLOCK)
+        WHERE px.TransactionId = t.Id
+      ) THEN 1 ELSE 0 END AS writtenToMain
     FROM page_ids pid
     INNER JOIN dbo.MakeOverTransactions t WITH (NOLOCK) ON t.Id = pid.Id
     ${REGISTRAR_JOINS}
@@ -448,6 +482,7 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
   const countSql = `
       SELECT COUNT_BIG(*) AS total
       FROM dbo.MakeOverTransactions t WITH (NOLOCK)
+      ${supplyApplySql}
       ${joinSql}
       WHERE (1=1)
       ${whereTail}
@@ -529,7 +564,9 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
       : p * pageSize + 1;
 
   // List + count in parallel (mostamari-style latency); count fails soft.
-  // Draft filter: skip exact COUNT_BIG (Key2-empty + type LIKE is enough load).
+  // Draft count is a header scan plus NOT EXISTS on the main table (tens of ms).
+  // Estimating total as pageSize+1 whenever the page is full adds a pager page
+  // on every next click, even when the real draft total is already known.
   let rows: ListRow[];
   let total: number;
   if (!hasFilters) {
@@ -539,9 +576,10 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
     ]);
     rows = pageRows;
     total = approxTotal || estimateFromPage(pageRows, page);
-  // ACL-filtered Yarane counts can scan a large PayedMakeOvers cohort; keep
+  // ACL/type-filtered Yarane counts can scan a large PayedMakeOvers cohort; keep
   // the list responsive and use the same estimate as the count-timeout path.
-  } else if (draftOnly || effectiveTypeIds?.length) {
+  // Draft mode still needs the exact total so the pager does not grow.
+  } else if (!draftOnly && effectiveTypeIds?.length) {
     const pageRows = await runList(page);
     rows = pageRows;
     total = estimateFromPage(pageRows, page);
@@ -590,6 +628,7 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
       payedRows: 0,
       payedRowsExact: false,
       supplyCount: 0,
+      writtenToMain: Number(r.writtenToMain) === 1,
       ...inferred,
     };
   });
@@ -809,7 +848,7 @@ export async function loadYaraneWizardTxn(id: number) {
     payedRows,
     supplyCount,
     subsidySum,
-    approved: !!(h.Key2 && String(h.Key2).trim()),
+    approved: !!(h.Key2 && String(h.Key2).trim()) || hasPayed,
   };
 }
 

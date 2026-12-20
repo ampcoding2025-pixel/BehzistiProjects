@@ -98,10 +98,31 @@ export async function listMostamariTransactions(opts: MostamariListFilters) {
   }
   if (dateFrom) clauses.push(`t.RegistrationDate >= @dateFrom`);
   if (dateTo) clauses.push(`t.RegistrationDate < DATEADD(day, 1, @dateTo)`);
+  const mostamariMainExists = `EXISTS (
+        SELECT 1 FROM dbo.PayedContinusPayment px WITH (NOLOCK)
+        WHERE px.TransactionId = t.Id
+      )`;
   if (opts.draftOnly) {
-    clauses.push(`(t.AcceptorUserId IS NULL AND t.AcceptanceDateTime IS NULL)`);
+    clauses.push(`(
+      t.AcceptorUserId IS NULL
+      AND t.AcceptanceDateTime IS NULL
+      AND (t.Ky IS NULL OR LTRIM(RTRIM(t.Ky)) = N'')
+      AND NOT ${mostamariMainExists}
+    )`);
   } else if (opts.approvedOnly) {
-    clauses.push(`(t.AcceptorUserId IS NOT NULL OR t.AcceptanceDateTime IS NOT NULL)`);
+    clauses.push(`(
+      t.AcceptorUserId IS NOT NULL
+      OR t.AcceptanceDateTime IS NOT NULL
+      OR (
+        t.Ky IS NOT NULL
+        AND LTRIM(RTRIM(t.Ky)) <> N''
+        AND t.Ky <> N'CANCELLED'
+      )
+      OR (
+        ${mostamariMainExists}
+        AND (t.Ky IS NULL OR t.Ky <> N'CANCELLED')
+      )
+    )`);
   }
   if (opts.hasBank === "yes") {
     clauses.push(`(
@@ -206,7 +227,11 @@ export async function listMostamariTransactions(opts: MostamariListFilters) {
         t.RegistrationDate AS RegistrationDateTime,
         t.Ky AS Key1,
         t.ListToken AS Key2,
-        ISNULL(t.FileName, t.ExportToken) AS Key3
+        ISNULL(t.FileName, t.ExportToken) AS Key3,
+        CASE WHEN EXISTS (
+          SELECT 1 FROM dbo.PayedContinusPayment px WITH (NOLOCK)
+          WHERE px.TransactionId = t.Id
+        ) THEN 1 ELSE 0 END AS writtenToMain
       FROM page_ids pid
       INNER JOIN dbo.PayedTransaction t WITH (NOLOCK) ON t.Id = pid.Id
       LEFT JOIN dbo.[User] ru WITH (NOLOCK) ON ru.ID = t.UserRegistrarId
@@ -253,6 +278,7 @@ export async function listMostamariTransactions(opts: MostamariListFilters) {
       payedRows,
       payedRowsExact: false,
       supplyCount: 0,
+      writtenToMain: Number(row.writtenToMain) === 1,
       ...inferred,
     };
   });

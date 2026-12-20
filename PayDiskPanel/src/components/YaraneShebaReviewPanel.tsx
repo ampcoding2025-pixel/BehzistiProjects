@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { FaDataTable } from "@/components/FaDataTable";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
 
@@ -83,6 +83,7 @@ export function YaraneShebaReviewPanel(props: Props) {
   const preprocessUrl = mostamari ? "/api/sayah/mostamari-preprocess" : "/api/sayah/preprocess";
   const reviewUrl = mostamari ? "/api/sayah/mostamari-review" : "/api/sayah/review";
   const rowNoun = mostamari ? "شخص" : "مرکز";
+  const sayahAbort = useRef<AbortController | null>(null);
 
   async function scanPreprocess() {
     setRunning(true);
@@ -155,7 +156,14 @@ export function YaraneShebaReviewPanel(props: Props) {
     }
   }
 
+  function stopSayah() {
+    sayahAbort.current?.abort();
+  }
+
   async function runSayah() {
+    sayahAbort.current?.abort();
+    const ac = new AbortController();
+    sayahAbort.current = ac;
     setRunning(true);
     props.onBusy?.(true);
     props.onError?.(null);
@@ -169,22 +177,45 @@ export function YaraneShebaReviewPanel(props: Props) {
     let total = centerCount;
     try {
       for (;;) {
+        if (ac.signal.aborted) throw new DOMException("stopped", "AbortError");
         setProgress(
           `بررسی همه ${rowNoun}‌ها: ${offset.toLocaleString("fa-IR")} از ${total.toLocaleString("fa-IR")}`,
         );
-        const res = await fetch(reviewUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "batch",
-            trId: props.trId,
-            offset,
-            limit: 20,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-          const m = data.message || "تطبیق سیاح ناموفق بود";
+        let data: {
+          ok?: boolean;
+          message?: string;
+          centerCount?: number;
+          personCount?: number;
+          rows?: SayahRow[];
+          nextOffset?: number;
+          done?: boolean;
+        } | null = null;
+        let lastError = "";
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const res = await fetch(reviewUrl, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              signal: ac.signal,
+              body: JSON.stringify({
+                action: "batch",
+                trId: props.trId,
+                offset,
+                limit: 20,
+              }),
+            });
+            data = await res.json().catch(() => null);
+            if (res.ok && data?.ok) break;
+            lastError = data?.message || `تطبیق سیاح ناموفق بود (${res.status})`;
+            data = null;
+          } catch (err) {
+            if (ac.signal.aborted) throw err;
+            lastError = err instanceof Error ? err.message : "خطای شبکه در تطبیق سیاح";
+            data = null;
+          }
+        }
+        if (!data?.ok) {
+          const m = lastError || "خطای شبکه در تطبیق سیاح";
           setMsg(m);
           props.onError?.(m);
           return;
@@ -207,11 +238,17 @@ export function YaraneShebaReviewPanel(props: Props) {
             ? "پس از آزمون همه اشخاص، مغایرت بازی برای سیاح نماند"
             : "پس از آزمون شباهای مرکز، مغایرت بازی برای سیاح نماند",
       );
-    } catch {
-      const m = "خطای شبکه در تطبیق سیاح";
+    } catch (err) {
+      const stopped = ac.signal.aborted || (err instanceof DOMException && err.name === "AbortError");
+      const m = stopped
+        ? "تطبیق سیاح متوقف شد"
+        : err instanceof Error && err.message
+          ? err.message
+          : "خطای شبکه در تطبیق سیاح";
       setMsg(m);
-      props.onError?.(m);
+      props.onError?.(stopped ? null : m);
     } finally {
+      if (sayahAbort.current === ac) sayahAbort.current = null;
       setProgress("");
       setRunning(false);
       props.onBusy?.(false);
@@ -289,15 +326,15 @@ export function YaraneShebaReviewPanel(props: Props) {
           >
             ذخیره ورود اطلاعات غلط
           </button>
-          {props.beside}
           <button
             type="button"
-            className="btn btn-ghost btn-step-continue"
+            className="btn btn-ghost"
             disabled={locked || !preSeen || !preSaved}
             onClick={props.onNext}
           >
             ادامه
           </button>
+          {props.beside}
         </div>
         {msg ? <p className="text-sm leading-7">{msg}</p> : null}
         {preSeen ? (
@@ -382,6 +419,11 @@ export function YaraneShebaReviewPanel(props: Props) {
           {running ? <LoadingSpinner size="sm" inline /> : null}
           اجرای تطبیق سیاح
         </button>
+        {running ? (
+          <button type="button" className="btn btn-ghost" onClick={stopSayah}>
+            توقف
+          </button>
+        ) : null}
         <button
           type="button"
           className="btn btn-ghost"
@@ -390,15 +432,15 @@ export function YaraneShebaReviewPanel(props: Props) {
         >
           ذخیره عدم انطباق سیاح
         </button>
-        {props.beside}
         <button
           type="button"
-          className="btn btn-ghost btn-step-continue"
+          className="btn btn-ghost"
           disabled={locked || !sayahSaved || (!props.gateOk && !props.isAdmin) || !!props.nextDisabled}
           onClick={props.onNext}
         >
           ادامه
         </button>
+        {props.beside}
       </div>
       {progress ? <p className="text-sm">{progress}</p> : null}
       {msg ? <p className="text-sm leading-7">{msg}</p> : null}

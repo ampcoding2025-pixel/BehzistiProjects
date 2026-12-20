@@ -45,6 +45,7 @@ type AnyRequest = {
     recordsets?: unknown[];
     rowsAffected?: number | number[];
   }>;
+  cancel?: () => void;
 };
 
 /** Lab Calculate* SPs routinely exceed the old 120s pool default. */

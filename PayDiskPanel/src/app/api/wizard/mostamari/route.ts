@@ -356,6 +356,12 @@ export async function POST(req: Request) {
       });
     }
 
+    if (action === "cancel-calc") {
+      const { requestCalcCancel } = await import("@/lib/lab/calc-cancel");
+      requestCalcCancel(Number(body?.trId || 0));
+      return NextResponse.json({ ok: true, message: "محاسبه متوقف شد" });
+    }
+
     if (!(await labWritesEnabled())) {
       return NextResponse.json(
         {

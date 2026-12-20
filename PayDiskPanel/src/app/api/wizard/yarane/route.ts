@@ -221,6 +221,7 @@ export async function POST(req: Request) {
     "thresholds",
     "compare",
     "mostamari_overlap",
+    "cancel-calc",
   ]);
 
   if (!(await labWritesEnabled()) && !readOnlyActions.has(action)) {
@@ -283,6 +284,15 @@ export async function POST(req: Request) {
           labWrites: await labWritesEnabled(),
           by: user.username,
           result,
+        });
+      }
+      case "cancel-calc": {
+        const trId = Number(body.trId);
+        const { requestCalcCancel } = await import("@/lib/lab/calc-cancel");
+        requestCalcCancel(trId);
+        return NextResponse.json({
+          ok: true,
+          message: "محاسبه متوقف شد",
         });
       }
       case "calculate": {

@@ -82,6 +82,7 @@ export type DeferredSqlRequest = {
   input: (...args: unknown[]) => DeferredSqlRequest;
   query: (sqlText: string) => Promise<SqlResult>;
   execute: (proc: string) => Promise<SqlResult>;
+  cancel: () => void;
 };
 
 function withQueryTimeout<T>(
@@ -120,14 +121,23 @@ export function deferredSqlRequest(
   timeoutMs?: number,
 ): DeferredSqlRequest {
   const inputs: unknown[][] = [];
+  let active: RealRequest | null = null;
   const req: DeferredSqlRequest = {
     input: (...args: unknown[]) => {
       inputs.push(args);
       return req;
     },
+    cancel: () => {
+      try {
+        active?.cancel?.();
+      } catch {
+        /* request may already have finished */
+      }
+    },
     query: (sqlText: string) =>
       withSqlDriver(kind, bind, () => {
         const real = create();
+        active = real;
         if (req.timeout != null) real.timeout = req.timeout;
         for (const args of inputs) real.input(...args);
         const pending = real.query(sqlText);
@@ -138,6 +148,7 @@ export function deferredSqlRequest(
     execute: (proc: string) =>
       withSqlDriver(kind, bind, () => {
         const real = create();
+        active = real;
         if (req.timeout != null) real.timeout = req.timeout;
         for (const args of inputs) real.input(...args);
         const pending = real.execute(proc);

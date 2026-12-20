@@ -18,6 +18,13 @@ import {
 import { MOSTAMARI_OPS_LIST_COLS } from "@/lib/mostamari/ops-list-cols";
 import { defaultLabBankFile, labExecProc } from "@/lib/lab/writes";
 import {
+  assertCalcNotStopped,
+  beginCalc,
+  calcWasStopped,
+  clearCalcCancel,
+  registerCalcCancel,
+} from "@/lib/lab/calc-cancel";
+import {
   draftProcName,
   isCalcDraftEnabled,
   mostamariDraftHasRows,
@@ -310,7 +317,10 @@ async function insertMostamariDraftForType(
   const req = pool.request();
   req.timeout = 600_000;
   req.input("id", sql.BigInt, trId);
-  return req.query(`
+  assertCalcNotStopped(trId);
+  registerCalcCancel(trId, () => req.cancel?.());
+  try {
+    return await req.query(`
     DELETE FROM dbo.PayedContinusPayment_Draft
     WHERE TransactionId = @id
       AND SupplyLocationId IN (${list});
@@ -328,6 +338,12 @@ async function insertMostamariDraftForType(
       AND ISNULL(Person.IsDead, 0) = 0
       AND ISNULL(P.Money, 0) > 0;
   `);
+  } catch (err) {
+    if (calcWasStopped(trId)) throw new Error("محاسبه متوقف شد");
+    throw err;
+  } finally {
+    clearCalcCancel(trId);
+  }
 }
 
 /**
@@ -404,6 +420,7 @@ export async function labCalculateMostamari(
   typeId: MostamariTypeId | MostamariTypeId[],
 ) {
   requireLab();
+  beginCalc(trId);
   let typeIds = [
     ...new Set(
       (Array.isArray(typeId) ? typeId : [typeId])

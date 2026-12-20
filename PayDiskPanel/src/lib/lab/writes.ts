@@ -24,6 +24,12 @@ import {
 } from "@/lib/lab/yarane-export";
 import { buildYaraneCenterReport } from "@/lib/lab/yarane-center-report";
 import {
+  assertCalcNotStopped,
+  calcWasStopped,
+  clearCalcCancel,
+  registerCalcCancel,
+} from "@/lib/lab/calc-cancel";
+import {
   countMultiSupplyCenters,
   countSavedMultiSupplyPersons,
   deleteSavedMultiSupplyPersons,
@@ -106,6 +112,8 @@ export async function labCalculateYarane(
 ) {
   requireLab();
   if (!Number.isFinite(trId) || trId <= 0) throw new Error("TransactionId نامعتبر");
+  const { beginCalc } = await import("@/lib/lab/calc-cancel");
+  beginCalc(trId);
   const supplyIds = [
     ...new Set(
       (Array.isArray(supplyLocationId)
@@ -266,6 +274,8 @@ export async function labExecProc(
   const pool = await getWritePool();
   const req = pool.request();
   req.timeout = LAB_CALC_REQUEST_TIMEOUT_MS;
+  assertCalcNotStopped(params.trId);
+  registerCalcCancel(params.trId, () => req.cancel?.());
   const started = Date.now();
 
   if (
@@ -306,6 +316,9 @@ export async function labExecProc(
     result = await req.execute(qualified);
   } catch (err) {
     const raw = err instanceof Error ? err.message : String(err);
+    if (calcWasStopped(params.trId) || /cancel|abort|ECANCEL/i.test(raw)) {
+      throw new Error("محاسبه متوقف شد");
+    }
     if (/timeout|ETIMEOUT|Query timeout/i.test(raw)) {
       throw new Error(
         `${qualified} still running past ${LAB_CALC_REQUEST_TIMEOUT_MS / 60000} min client timeout. ` +
@@ -318,6 +331,8 @@ export async function labExecProc(
       );
     }
     throw err;
+  } finally {
+    clearCalcCancel(params.trId);
   }
   const rowsAffected = Array.isArray(result.rowsAffected)
     ? result.rowsAffected.reduce((a: number, b: number) => a + b, 0)

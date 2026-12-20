@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { getDiskType } from "@/lib/catalog";
 import type { DiskRequest } from "@/lib/types";
+import { TablePager } from "@/components/TablePager";
 import { StatusBadge } from "./StatusBadge";
 import { ARMAGHAN } from "@/lib/armaghan";
 
@@ -249,35 +250,20 @@ export function RequestTable() {
           </table>
         </div>
 
-        <div className="px-4 py-3 text-xs text-[var(--ink-soft)] border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-3">
-          <span>
-            {total} نتیجه{q ? ` برای «${q}»` : ""} · صفحه {data?.page ?? page} از {totalPages}
-            {loading ? " · در حال به‌روزرسانی…" : ""}
-          </span>
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              className="btn btn-ghost text-xs"
-              disabled={page <= 1 || loading}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-            >
-              قبلی
-            </button>
-            <span className="font-mono text-xs px-2">
-              {page}/{totalPages}
-            </span>
-            <button
-              type="button"
-              className="btn btn-ghost text-xs"
-              disabled={page >= totalPages || loading}
-              onClick={() => setPage((p) => p + 1)}
-            >
-              بعدی
-            </button>
-            <Link href="/request/new" className="text-[var(--brand)] font-semibold ms-2">
-              + تراکنش جدید
-            </Link>
-          </div>
+        <div className="px-4 py-3 border-t border-[var(--line)] space-y-2">
+          {q ? (
+            <p className="text-xs text-[var(--ink-soft)]">نتیجه برای «{q}»</p>
+          ) : null}
+          <TablePager
+            page={data?.page ?? page}
+            totalPages={totalPages}
+            total={total}
+            loading={loading}
+            onPageChange={setPage}
+          />
+          <Link href="/request/new" className="text-[var(--brand)] font-semibold text-xs">
+            + تراکنش جدید
+          </Link>
         </div>
       </div>
     </div>

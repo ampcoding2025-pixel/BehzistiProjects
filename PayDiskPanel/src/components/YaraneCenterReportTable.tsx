@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useMemo, useState } from "react";
+import { TablePager } from "@/components/TablePager";
 import type { YaraneCenterReportResult } from "@/lib/lab/yarane-center-report";
 
 function faNum(n: number) {
@@ -119,31 +120,16 @@ export function YaraneCenterReportTable({
           </tfoot>
         </table>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[11px] text-[var(--ink-soft)]">
-          پیش‌نمایش {PAGE_SIZE.toLocaleString("fa-IR")}تایی · صفحه{" "}
-          {safePage.toLocaleString("fa-IR")} از {totalPages.toLocaleString("fa-IR")} ·{" "}
-          {report.rows.length.toLocaleString("fa-IR")} مرکز · ماه: {report.monthLabel}
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            className="btn btn-ghost text-xs"
-            disabled={safePage <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-          >
-            قبلی
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost text-xs"
-            disabled={safePage >= totalPages}
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-          >
-            بعدی
-          </button>
-        </div>
-      </div>
+      <p className="text-[11px] text-[var(--ink-soft)]">
+        پیش‌نمایش {PAGE_SIZE.toLocaleString("fa-IR")}تایی ·{" "}
+        {report.rows.length.toLocaleString("fa-IR")} مرکز · ماه: {report.monthLabel}
+      </p>
+      <TablePager
+        page={safePage}
+        totalPages={totalPages}
+        total={report.rows.length}
+        onPageChange={setPage}
+      />
     </div>
   );
 }

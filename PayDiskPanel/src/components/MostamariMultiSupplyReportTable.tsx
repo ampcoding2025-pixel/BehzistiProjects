@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { TablePager } from "@/components/TablePager";
 import type { MostamariMultiSupplyReport } from "@/lib/lab/mostamari-multi-supply-report";
 
 function faNum(n: number) {
@@ -71,34 +72,19 @@ export function MostamariMultiSupplyReportTable({
           </tbody>
         </table>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[11px] text-[var(--ink-soft)]">
-          پیش‌نمایش {PAGE_SIZE.toLocaleString("fa-IR")}تایی
-          {report.preview
-            ? ` از نمونه ${faNum(report.rows.length)}تایی`
-            : ""}{" "}
-          · صفحه {faNum(safePage)} از {faNum(totalPages)} · جمع{" "}
-          {faNum(report.totalCount)} نفر
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            className="btn btn-ghost text-xs"
-            disabled={safePage <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-          >
-            قبلی
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost text-xs"
-            disabled={safePage >= totalPages}
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-          >
-            بعدی
-          </button>
-        </div>
-      </div>
+      <p className="text-[11px] text-[var(--ink-soft)]">
+        پیش‌نمایش {PAGE_SIZE.toLocaleString("fa-IR")}تایی
+        {report.preview
+          ? ` از نمونه ${faNum(report.rows.length)}تایی`
+          : ""}{" "}
+        · جمع {faNum(report.totalCount)} نفر
+      </p>
+      <TablePager
+        page={safePage}
+        totalPages={totalPages}
+        total={report.rows.length}
+        onPageChange={setPage}
+      />
     </div>
   );
 }

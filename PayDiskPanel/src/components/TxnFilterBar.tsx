@@ -369,19 +369,21 @@ export function TxnFilterBar({
         />
       )}
 
-      <PersianDatePicker
-        id="txn-filter-from"
-        label="از تاریخ"
-        value={value.dateFrom}
-        onChange={(v) => patch({ dateFrom: v })}
-      />
+      <div className="date-range-row">
+        <PersianDatePicker
+          id="txn-filter-from"
+          label="از تاریخ"
+          value={value.dateFrom}
+          onChange={(v) => patch({ dateFrom: v })}
+        />
 
-      <PersianDatePicker
-        id="txn-filter-to"
-        label="تا تاریخ"
-        value={value.dateTo}
-        onChange={(v) => patch({ dateTo: v })}
-      />
+        <PersianDatePicker
+          id="txn-filter-to"
+          label="تا تاریخ"
+          value={value.dateTo}
+          onChange={(v) => patch({ dateTo: v })}
+        />
+      </div>
 
       <UiSelect
         id="txn-filter-status"

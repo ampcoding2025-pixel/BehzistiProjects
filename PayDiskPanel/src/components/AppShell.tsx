@@ -7,10 +7,29 @@ import { Breadcrumb, type Crumb } from "./Breadcrumb";
 import { LoadingSpinner } from "./LoadingSpinner";
 import { UserBar } from "./UserBar";
 
+type NavIconName =
+  | "txns"
+  | "list"
+  | "plus"
+  | "reports"
+  | "search"
+  | "returns"
+  | "moheb"
+  | "settings"
+  | "key"
+  | "users"
+  | "login"
+  | "config"
+  | "database"
+  | "rates"
+  | "thresholds"
+  | "calendar";
+
 type NavChild = {
   href: string;
   label: string;
   hint: string;
+  icon: NavIconName;
   /** Special soft-reset for wizard */
   wizardReset?: boolean;
 };
@@ -19,6 +38,7 @@ type NavGroup = {
   id: string;
   label: string;
   hint: string;
+  icon: NavIconName;
   children: NavChild[];
 };
 
@@ -27,30 +47,53 @@ const NAV_GROUPS: NavGroup[] = [
     id: "txns",
     label: "تراکنش‌ها",
     hint: "لیست و ایجاد",
+    icon: "txns",
     children: [
-      { href: "/", label: "لیست تراکنش‌ها", hint: "تراکنش‌های تاییدشده" },
+      { href: "/", label: "لیست تراکنش‌ها", hint: "تراکنش‌های تاییدشده", icon: "list" },
       {
         href: "/request/new",
         label: "تراکنش جدید",
         hint: "ویزارد یارانه",
+        icon: "plus",
         wizardReset: true,
-      },
-      {
-        href: "/mostamari/returns",
-        label: "برگشتی مستمری",
-        hint: "ثبت مبالغ منفی پس از برگشتی",
       },
     ],
   },
   {
     id: "reports",
     label: "گزارش‌ها",
-    hint: "مغایرت شبا",
+    hint: "مغایرت شبا و برگشتی",
+    icon: "reports",
     children: [
       {
         href: "/reports",
         label: "گزارش گیری",
         hint: "جدول افراد و فیلتر ستون‌ها",
+        icon: "search",
+      },
+      {
+        href: "/mostamari/returns",
+        label: "برگشتی‌ها",
+        hint: "برگشتی بانک مستمری",
+        icon: "returns",
+      },
+      {
+        href: "/reports/moheb-returns",
+        label: "برگشتی محب",
+        hint: "خطاهای محب، تراکنش و رفع",
+        icon: "moheb",
+      },
+      {
+        href: "/reports/excluded-multi-supply",
+        label: "حذف‌شدگان محل تأمین ۲",
+        hint: "افراد ۳۷، ۴۰ و ۴۳ کنارگذاشته‌شده",
+        icon: "returns",
+      },
+      {
+        href: "/reports/multi-supply",
+        label: "افراد چند محل تأمین",
+        hint: "محل تأمین و پرداخت‌ها",
+        icon: "search",
       },
     ],
   },
@@ -58,45 +101,195 @@ const NAV_GROUPS: NavGroup[] = [
     id: "settings",
     label: "تنظیمات",
     hint: "دسترسی و دیتابیس",
+    icon: "settings",
     children: [
-      { href: "/settings/access", label: "اعطای دسترسی", hint: "کاربر و نوع تراکنش" },
-      { href: "/settings/users", label: "فهرست کاربران", hint: "دسترسی‌های ذخیره‌شده" },
+      {
+        href: "/settings/access",
+        label: "اعطای دسترسی",
+        hint: "کاربر و نوع تراکنش",
+        icon: "key",
+      },
+      {
+        href: "/settings/users",
+        label: "فهرست کاربران",
+        hint: "دسترسی‌های ذخیره‌شده",
+        icon: "users",
+      },
       {
         href: "/settings/login-audit",
         label: "ردیابی ورود",
         hint: "IP و دستگاه کاربران",
+        icon: "login",
       },
       {
         href: "/settings/app-config",
         label: "پیکربندی برنامه",
         hint: "کاربران و اسرار در SQL",
+        icon: "config",
       },
-      { href: "/settings/db", label: "تنظیمات دیتابیس", hint: "اتصال فعال" },
+      {
+        href: "/settings/db",
+        label: "تنظیمات دیتابیس",
+        hint: "اتصال فعال",
+        icon: "database",
+      },
       {
         href: "/settings/mostamari-rates",
         label: "مبالغ مستمری",
         hint: "مبالغ سالانه و سقف استان",
+        icon: "rates",
       },
       {
         href: "/settings/yarane-thresholds",
         label: "مبالغ یارانه",
         hint: "سقف و کف محل تأمین (فقط مشاهده)",
+        icon: "thresholds",
+      },
+      {
+        href: "/settings/yarane-schedule",
+        label: "زمان‌بندی یارانه",
+        hint: "آخرین تراکنش اصلی و تاریخ شروع بعدی",
+        icon: "calendar",
       },
     ],
   },
 ];
 
-function groupActive(group: NavGroup, pathname: string) {
-  return group.children.some((c) => {
-    if (c.href === "/") return pathname === "/";
-    return pathname === c.href || pathname.startsWith(`${c.href}/`);
-  });
-}
-
 function childActive(href: string, pathname: string) {
   if (href === "/") return pathname === "/";
   if (href === "/request/new") return pathname === "/request/new";
-  return pathname === href || pathname.startsWith(`${href}/`);
+  // Exact match only. Prefix matching made /reports stay active on /reports/moheb-returns.
+  return pathname === href;
+}
+
+function NavIcon({ name }: { name: NavIconName }) {
+  const common = {
+    width: 18,
+    height: 18,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.8,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true,
+  };
+  switch (name) {
+    case "txns":
+      return (
+        <svg {...common}>
+          <rect x="4" y="4" width="16" height="16" rx="2" />
+          <path d="M8 9h8M8 13h8M8 17h5" />
+        </svg>
+      );
+    case "list":
+      return (
+        <svg {...common}>
+          <path d="M8 7h12M8 12h12M8 17h12" />
+          <path d="M4 7h.01M4 12h.01M4 17h.01" />
+        </svg>
+      );
+    case "plus":
+      return (
+        <svg {...common}>
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+      );
+    case "reports":
+      return (
+        <svg {...common}>
+          <path d="M4 19V5M4 19h16" />
+          <path d="M8 15v-4M12 15V8M16 15v-6" />
+        </svg>
+      );
+    case "search":
+      return (
+        <svg {...common}>
+          <circle cx="11" cy="11" r="6" />
+          <path d="M20 20l-3.5-3.5" />
+        </svg>
+      );
+    case "returns":
+      return (
+        <svg {...common}>
+          <path d="M9 7H5v4" />
+          <path d="M5 11a7 7 0 1 0 2-5" />
+        </svg>
+      );
+    case "moheb":
+      return (
+        <svg {...common}>
+          <path d="M12 4 3.5 19h17L12 4Z" />
+          <path d="M12 10v4M12 16.5h.01" />
+        </svg>
+      );
+    case "settings":
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="3" />
+          <path d="M12 3.5v2.2M12 18.3v2.2M4.8 7.2l1.6 1.6M17.6 15.2l1.6 1.6M3.5 12h2.2M18.3 12h2.2M4.8 16.8l1.6-1.6M17.6 8.8l1.6-1.6" />
+        </svg>
+      );
+    case "key":
+      return (
+        <svg {...common}>
+          <circle cx="8" cy="12" r="3.2" />
+          <path d="M11 12h9M17 12v3M20 12v2" />
+        </svg>
+      );
+    case "users":
+      return (
+        <svg {...common}>
+          <circle cx="9" cy="8" r="3" />
+          <path d="M3.5 19c.6-3 2.7-4.5 5.5-4.5S14 16 14.5 19" />
+          <circle cx="17" cy="9" r="2.2" />
+          <path d="M16 14.6c2 .3 3.4 1.5 4 3.4" />
+        </svg>
+      );
+    case "login":
+      return (
+        <svg {...common}>
+          <path d="M10 7V5a2 2 0 0 1 2-2h7v18h-7a2 2 0 0 1-2-2v-2" />
+          <path d="M3 12h11M11 8l4 4-4 4" />
+        </svg>
+      );
+    case "config":
+      return (
+        <svg {...common}>
+          <path d="M4 7h10M18 7h2M4 17h2M10 17h10" />
+          <circle cx="16" cy="7" r="2" />
+          <circle cx="8" cy="17" r="2" />
+        </svg>
+      );
+    case "database":
+      return (
+        <svg {...common}>
+          <ellipse cx="12" cy="6" rx="7" ry="2.5" />
+          <path d="M5 6v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6" />
+          <path d="M5 12v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-6" />
+        </svg>
+      );
+    case "rates":
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="8" />
+          <path d="M12 7v10M9.5 9.5c.6-1 1.6-1.5 2.5-1.5 1.4 0 2.5.8 2.5 2s-1.1 2-2.5 2-2.5.8-2.5 2 1.1 2 2.5 2c.9 0 1.9-.5 2.5-1.5" />
+        </svg>
+      );
+    case "thresholds":
+      return (
+        <svg {...common}>
+          <path d="M5 19V9M10 19V5M15 19v-7M20 19V8" />
+        </svg>
+      );
+    case "calendar":
+      return (
+        <svg {...common}>
+          <rect x="4" y="5" width="16" height="15" rx="2" />
+          <path d="M8 3v4M16 3v4M4 10h16" />
+        </svg>
+      );
+  }
 }
 
 function Chevron({ open }: { open: boolean }) {
@@ -121,34 +314,73 @@ function Chevron({ open }: { open: boolean }) {
   );
 }
 
-const NAV_OPEN_KEY = "paydisk_nav_open";
-
 type NavAccess = { canSeeTxns: boolean; canSeeSettings: boolean };
 /** Survives AppShell remounts between pages (each page wraps its own shell). */
 let navAccessCache: NavAccess | null = null;
+const SIDEBAR_KEY = "paydisk.sidebar.collapsed";
+let sidebarCollapsedCache = false;
+
+function readSidebarCollapsed() {
+  if (typeof window === "undefined") return sidebarCollapsedCache;
+  try {
+    sidebarCollapsedCache = window.localStorage.getItem(SIDEBAR_KEY) === "1";
+  } catch {
+    /* ignore quota / private mode */
+  }
+  return sidebarCollapsedCache;
+}
+
+function writeSidebarCollapsed(next: boolean) {
+  sidebarCollapsedCache = next;
+  try {
+    window.localStorage.setItem(SIDEBAR_KEY, next ? "1" : "0");
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
+
+function SidebarToggle({
+  collapsed,
+  onToggle,
+}: {
+  collapsed: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="sidebar-toggle"
+      onClick={onToggle}
+      aria-expanded={!collapsed}
+      aria-label={collapsed ? "باز کردن نوار کناری" : "جمع کردن نوار کناری"}
+      title={collapsed ? "باز کردن نوار کناری" : "جمع کردن نوار کناری"}
+    >
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden>
+        <path
+          d={collapsed ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6"}
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </button>
+  );
+}
 
 function defaultOpenIds(): Record<string, boolean> {
   return { txns: true, reports: false, settings: false };
 }
 
-function readStoredOpenIds(): Record<string, boolean> {
-  try {
-    const raw = sessionStorage.getItem(NAV_OPEN_KEY);
-    if (!raw) return defaultOpenIds();
-    const parsed = JSON.parse(raw) as Record<string, boolean>;
-    return { ...defaultOpenIds(), ...parsed };
-  } catch {
-    return defaultOpenIds();
-  }
-}
-
 function WizardChildLink({
   href,
   className,
+  title,
   children,
 }: {
   href: string;
   className: string;
+  title?: string;
   children: ReactNode;
 }) {
   const pathname = usePathname();
@@ -159,6 +391,8 @@ function WizardChildLink({
     <Link
       href={href}
       className={className}
+      title={title}
+      aria-label={title}
       onClick={(e) => {
         if (pathname === "/request/new") {
           e.preventDefault();
@@ -176,7 +410,13 @@ function WizardChildLink({
   );
 }
 
-function SideNav() {
+function SideNav({
+  collapsed,
+  onExpandGroup,
+}: {
+  collapsed: boolean;
+  onExpandGroup: (groupId: string) => void;
+}) {
   const pathname = usePathname();
   const router = useRouter();
   const [navReady, setNavReady] = useState(() => navAccessCache !== null);
@@ -187,36 +427,6 @@ function SideNav() {
     () => navAccessCache?.canSeeSettings ?? false,
   );
   const [openIds, setOpenIds] = useState<Record<string, boolean>>(defaultOpenIds);
-  const [openHydrated, setOpenHydrated] = useState(false);
-
-  useEffect(() => {
-    setOpenIds(readStoredOpenIds());
-    setOpenHydrated(true);
-  }, []);
-
-  useEffect(() => {
-    if (!openHydrated) return;
-    try {
-      sessionStorage.setItem(NAV_OPEN_KEY, JSON.stringify(openIds));
-    } catch {
-      /* ignore */
-    }
-  }, [openIds, openHydrated]);
-
-  // Keep the group of the current route expanded (stops collapse/jump on navigate).
-  useEffect(() => {
-    setOpenIds((prev) => {
-      let changed = false;
-      const next = { ...prev };
-      for (const g of NAV_GROUPS) {
-        if (groupActive(g, pathname) && !next[g.id]) {
-          next[g.id] = true;
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [pathname]);
 
   useEffect(() => {
     let cancelled = false;
@@ -269,13 +479,22 @@ function SideNav() {
   );
 
   useEffect(() => {
+    const group = visibleGroups.find((item) =>
+      item.children.some((child) => childActive(child.href, pathname)),
+    );
+    if (!group) return;
+    setOpenIds((prev) => (prev[group.id] ? prev : { ...prev, [group.id]: true }));
+  }, [pathname, visibleGroups]);
+
+  useEffect(() => {
     if (!navReady) return;
     const onSettings = pathname.startsWith("/settings");
     const onTxns =
       pathname === "/" ||
       pathname.startsWith("/request") ||
       pathname.startsWith("/transactions") ||
-      pathname.startsWith("/reports");
+      pathname.startsWith("/reports") ||
+      pathname.startsWith("/mostamari/returns");
     if (onSettings && !canSeeSettingsNav) {
       router.replace("/");
       return;
@@ -286,6 +505,11 @@ function SideNav() {
   }, [navReady, pathname, canSeeSettingsNav, canSeeTxns, router]);
 
   function toggle(id: string) {
+    if (collapsed) {
+      onExpandGroup(id);
+      setOpenIds((prev) => ({ ...prev, [id]: true }));
+      return;
+    }
     setOpenIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }
 
@@ -308,44 +532,69 @@ function SideNav() {
   }
 
   return (
-    <nav className="p-3 flex lg:flex-col gap-1 overflow-x-auto">
+    <nav className={`side-nav p-3 flex lg:flex-col gap-1 overflow-x-auto lg:overflow-x-hidden lg:overflow-y-auto lg:flex-1 lg:min-h-0 ${collapsed ? "side-nav--collapsed" : ""}`}>
       {visibleGroups.map((group) => {
-        const sectionOn = groupActive(group, pathname);
-        // Active route's group always stays open — avoids collapse flash on click.
-        const open = sectionOn || !!openIds[group.id];
+        const open = collapsed || !!openIds[group.id];
+        const sectionOn = group.children.some((child) =>
+          childActive(child.href, pathname),
+        );
 
         return (
-          <div key={group.id} className="min-w-[10rem]">
+          <div key={group.id} className={collapsed ? "min-w-0" : "min-w-[10rem]"}>
             <button
               type="button"
-              className={`w-full flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-right transition-colors ${
-                sectionOn ? "bg-[var(--paper-2)]" : "hover:bg-[var(--paper-2)]"
-              }`}
+              className={`w-full flex items-center gap-2 rounded-xl px-3 py-2.5 text-right transition-colors ${
+                sectionOn ? "bg-[#e8f6f4] text-[var(--brand-deep)]" : "hover:bg-[var(--paper-2)]"
+              } ${collapsed ? "justify-center px-1" : "justify-between"}`}
               aria-expanded={open}
+              aria-label={group.label}
+              title={group.label}
               onClick={() => toggle(group.id)}
             >
-              <div className="min-w-0">
-                <div className="text-sm font-semibold">{group.label}</div>
-                <div className="text-[11px] text-[var(--ink-soft)]">{group.hint}</div>
-              </div>
-              <Chevron open={open} />
+              <span className={`flex items-center gap-2 min-w-0 ${collapsed ? "" : "flex-1"}`}>
+                <span className="shrink-0">
+                  <NavIcon name={group.icon} />
+                </span>
+                {collapsed ? null : (
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold">{group.label}</span>
+                    <span className="block text-[11px] text-[var(--ink-soft)]">{group.hint}</span>
+                  </span>
+                )}
+              </span>
+              {collapsed ? null : <Chevron open={!!openIds[group.id]} />}
             </button>
 
             {open ? (
-              <div className="mt-0.5 mb-1 ms-2 space-y-0.5 border-r border-[var(--line)] pr-2">
+              <div
+                className={
+                  collapsed
+                    ? "mt-0.5 mb-1 space-y-0.5"
+                    : "mt-0.5 mb-1 ms-2 space-y-0.5 border-r border-[var(--line)] pr-2"
+                }
+              >
                 {group.children.map((child) => {
                   const active = childActive(child.href, pathname);
-                  const className = `block rounded-lg px-2.5 py-1.5 transition-colors ${
-                    active ? "bg-[#e8f6f4]" : "hover:bg-[var(--paper-2)]"
-                  }`;
-                  const body = (
+                  const className = `rounded-lg transition-colors ${
+                    collapsed
+                      ? "flex items-center justify-center px-1 py-2"
+                      : "flex items-center gap-2 px-2.5 py-1.5"
+                  } ${active ? "bg-[#e8f6f4] text-[var(--brand-deep)]" : "hover:bg-[var(--paper-2)]"}`;
+                  const body = collapsed ? (
+                    <NavIcon name={child.icon} />
+                  ) : (
                     <>
-                      <div className={`text-xs ${active ? "font-semibold" : "font-medium"}`}>
-                        {child.label}
-                      </div>
-                      <div className="text-[10px] text-[var(--ink-soft)] leading-4">
-                        {child.hint}
-                      </div>
+                      <span className="shrink-0">
+                        <NavIcon name={child.icon} />
+                      </span>
+                      <span className="min-w-0">
+                        <span className={`block text-xs ${active ? "font-semibold" : "font-medium"}`}>
+                          {child.label}
+                        </span>
+                        <span className="block text-[10px] text-[var(--ink-soft)] leading-4">
+                          {child.hint}
+                        </span>
+                      </span>
                     </>
                   );
 
@@ -354,12 +603,21 @@ function SideNav() {
                       <Suspense
                         key={child.href}
                         fallback={
-                          <Link href={child.href} className={className}>
+                          <Link
+                            href={child.href}
+                            className={className}
+                            title={child.label}
+                            aria-label={child.label}
+                          >
                             {body}
                           </Link>
                         }
                       >
-                        <WizardChildLink href={child.href} className={className}>
+                        <WizardChildLink
+                          href={child.href}
+                          className={className}
+                          title={child.label}
+                        >
                           {body}
                         </WizardChildLink>
                       </Suspense>
@@ -367,7 +625,13 @@ function SideNav() {
                   }
 
                   return (
-                    <Link key={child.href} href={child.href} className={className}>
+                    <Link
+                      key={child.href}
+                      href={child.href}
+                      className={className}
+                      title={child.label}
+                      aria-label={child.label}
+                    >
                       {body}
                     </Link>
                   );
@@ -397,30 +661,53 @@ export function AppShell({
       : title
         ? [{ label: "پنل", href: "/" }, { label: title }]
         : [{ label: "پنل", href: "/" }];
+  const [collapsed, setCollapsed] = useState(false);
+
+  useEffect(() => {
+    setCollapsed(readSidebarCollapsed());
+  }, []);
+
+  function setSidebarCollapsed(next: boolean) {
+    writeSidebarCollapsed(next);
+    setCollapsed(next);
+  }
 
   return (
     <div className="min-h-screen lg:flex">
-      <aside className="lg:w-64 shrink-0 border-b lg:border-b-0 lg:border-l border-[var(--line)] bg-white/90 backdrop-blur lg:min-h-screen sticky top-0 z-20">
-        <div className="px-4 py-4 border-b border-[var(--line)]">
+      <aside
+        className={`lg:fixed lg:top-0 lg:right-0 lg:bottom-0 lg:h-screen shrink-0 border-b lg:border-b-0 lg:border-l border-[var(--line)] bg-white/90 backdrop-blur z-20 flex flex-col ${
+          collapsed ? "lg:w-[4.5rem]" : "lg:w-64"
+        }`}
+      >
+        <div className={`border-b border-[var(--line)] shrink-0 ${collapsed ? "px-2 py-3" : "px-4 py-4"}`}>
           <div className="flex flex-col items-center gap-2 text-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/behzisti-logo.png"
               alt="سازمان بهزیستی کشور"
-              className="h-14 w-auto shrink-0"
+              className={`w-auto shrink-0 ${collapsed ? "h-9" : "h-14"}`}
             />
-            <div>
-              <div className="text-lg font-semibold leading-none">پنل دیسکت پرداخت</div>
-              <div className="text-[11px] text-[var(--ink-soft)] mt-1">
-                سازمان بهزیستی · ستاد
+            {collapsed ? null : (
+              <div>
+                <div className="text-lg font-semibold leading-none">پنل دیسکت پرداخت</div>
+                <div className="text-[11px] text-[var(--ink-soft)] mt-1">
+                  سازمان بهزیستی · ستاد
+                </div>
               </div>
-            </div>
+            )}
+            <SidebarToggle
+              collapsed={collapsed}
+              onToggle={() => setSidebarCollapsed(!collapsed)}
+            />
           </div>
         </div>
-        <SideNav />
+        <SideNav
+          collapsed={collapsed}
+          onExpandGroup={() => setSidebarCollapsed(false)}
+        />
       </aside>
 
-      <div className="flex-1 min-w-0">
+      <div className={`flex-1 min-w-0 ${collapsed ? "lg:mr-[4.5rem]" : "lg:mr-64"}`}>
         <header className="border-b border-[var(--line)] bg-white/70 backdrop-blur sticky top-0 z-10">
           <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <Breadcrumb items={trail} />

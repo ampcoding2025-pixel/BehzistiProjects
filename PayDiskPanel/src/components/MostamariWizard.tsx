@@ -19,6 +19,7 @@ import { MostamariMultiSupplyReportTable } from "@/components/MostamariMultiSupp
 import { MohebReturnStep } from "@/components/MohebReturnStep";
 import type { MostamariMultiSupplyReport } from "@/lib/lab/mostamari-multi-supply-report";
 import { YaraneShebaReviewPanel } from "@/components/YaraneShebaReviewPanel";
+import { rememberWizardStep } from "@/lib/wizard/resume-step";
 import { downloadRowsAsXlsx } from "@/lib/client/download-xlsx";
 import { UiSelect } from "@/components/UiSelect";
 import type { MostamariPersonReportResult } from "@/lib/lab/mostamari-person-report";
@@ -28,7 +29,9 @@ import {
   inferMostamariTypeFromKy,
   inferMostamariTypeFromTitle,
   mostamariTypeSelectLabel,
+  inferMostamariStep,
   nextPipelineStep,
+  normalizeMostamariStep,
   parseMostamariTypeIdsFromText,
   recoverMostamariMultiTypes,
   pipelineForType,
@@ -188,7 +191,8 @@ export function MostamariWizard() {
 
   /** Prefer ?step=… so create→sayah survives URL remount; never default existing trId to calculate. */
   const [step, setStep] = useState<MostamariStepId>(() => {
-    if (urlStepRaw) return urlStepRaw;
+    const normalized = normalizeMostamariStep(urlStepRaw);
+    if (normalized) return normalized;
     return urlTrId ? "define" : "type";
   });
   const [typeId, setTypeId] = useState<MostamariTypeId | "">(
@@ -227,7 +231,8 @@ export function MostamariWizard() {
   const [cancelBusy, setCancelBusy] = useState(false);
   /** Panel-local work (e.g. سیاح) — locks step nav without hijacking other button spinners. */
   const [panelBusy, setPanelBusy] = useState(false);
-  const [loadingTxn, setLoadingTxn] = useState(false);
+  const [loadingTxn, setLoadingTxn] = useState(!!urlTrId);
+  const txnOpened = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [labOk, setLabOk] = useState(false);
@@ -335,6 +340,7 @@ export function MostamariWizard() {
   const [calcElapsed, setCalcElapsed] = useState(0);
   const [calcRows, setCalcRows] = useState<number | null>(null);
   const [calcRunning, setCalcRunning] = useState(false);
+  const calcAbort = useRef<AbortController | null>(null);
   /** Approve promote (~1.5M INSERT) runs in background — poll until Ky set. */
   const [approveRunning, setApproveRunning] = useState(false);
   const [approvePct, setApprovePct] = useState(0);
@@ -1157,14 +1163,15 @@ export function MostamariWizard() {
           ? `تراکنش مستمری #${h.Id}`
           : `تراکنش مستمری #${h.Id} — نوع را دستی انتخاب کنید`,
       );
-      // Existing txn: never stay on type (type is fixed at create).
-      // Calculated: also skip define → calculate. Leave sayahMatch alone.
-      const rows = Number(h.payedRows || 0);
-      setStep((s) => {
-        if (s === "type") return rows > 0 ? "calculate" : "define";
-        if (rows > 0 && s === "define") return "calculate";
-        return s;
-      });
+      // Open the transaction on the step it is actually on.
+      setStep(
+        inferMostamariStep({
+          payedRows: Number(h.payedRows || 0),
+          approved: !!h.approved,
+          cancelled: h.Ky === "CANCELLED",
+        }),
+      );
+      txnOpened.current = true;
     } catch {
       setError("خطای شبکه در بارگذاری تراکنش");
     } finally {
@@ -1198,14 +1205,25 @@ export function MostamariWizard() {
 
   useEffect(() => {
     if (trId && step === "type") {
-      setStep(payedRows > 0 ? "calculate" : "define");
+      setStep(
+        inferMostamariStep({
+          payedRows,
+          approved,
+          cancelled: ky === "CANCELLED",
+        }),
+      );
       return;
     }
     if (!pipeline.some((s) => s.id === step)) {
-      // Prefer define (then sayah) over jumping straight to calculate.
-      setStep(trId ? "define" : "type");
+      const mapped = normalizeMostamariStep(step);
+      setStep(mapped && pipeline.some((s) => s.id === mapped) ? mapped : trId ? "define" : "type");
     }
-  }, [pipeline, step, trId, payedRows]);
+  }, [pipeline, step, trId, payedRows, approved, ky]);
+
+  useEffect(() => {
+    if (loadingTxn || !txnOpened.current) return;
+    if (trId && step !== "type") rememberWizardStep("mostamari", trId, step);
+  }, [trId, step, loadingTxn]);
 
   /** Clear progress chrome when leaving calculate — avoids looking like a re-run. */
   useEffect(() => {
@@ -1244,7 +1262,7 @@ export function MostamariWizard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- load when entering the post-Moheb list
   }, [step, trId]);
 
-  async function post(body: Record<string, unknown>) {
+  async function post(body: Record<string, unknown>, signal?: AbortSignal) {
     setBusy(true);
     setError(null);
     setMsg(null);
@@ -1253,6 +1271,7 @@ export function MostamariWizard() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
+        signal,
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
@@ -1261,12 +1280,32 @@ export function MostamariWizard() {
       }
       setMsg(data.message || "انجام شد");
       return data;
-    } catch {
-      setError("خطای شبکه");
+    } catch (err) {
+      if (signal?.aborted) {
+        setError("محاسبه متوقف شد");
+        return null;
+      }
+      setError(err instanceof Error ? err.message : "خطای شبکه");
       return null;
     } finally {
       setBusy(false);
     }
+  }
+
+  async function stopCalculate() {
+    calcAbort.current?.abort();
+    if (!trId) return;
+    try {
+      await fetch("/api/wizard/mostamari", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "cancel-calc", trId }),
+      });
+    } catch {
+      /* SQL cancel is requested separately from the aborted fetch */
+    }
+    setCalcRunning(false);
+    setError("محاسبه متوقف شد");
   }
 
   async function cancelDeleteTxn() {
@@ -1924,44 +1963,15 @@ export function MostamariWizard() {
               goNext();
             }}
             beside={
-              <>
-                <button
-                  type="button"
-                  className={`btn ${bankActionActive === "missing-ibn" ? "btn-primary" : "btn-ghost"}`}
-                  disabled={
-                    !trId ||
-                    approvedLocked ||
-                    (busy && bankActionActive === "missing-ibn") ||
-                    panelBusy
-                  }
-                  title={
-                    approvedLocked
-                      ? "پس از تایید قفل است"
-                      : !trId
-                        ? "ابتدا تراکنش را ثبت کنید"
-                        : "نمایش ردیف‌های فاقد شبا"
-                  }
-                  onClick={() => {
-                    setBankActionActive("missing-ibn");
-                    setMissingPage(1);
-                    void runMissingIbn();
-                  }}
-                >
-                  {busy && bankActionActive === "missing-ibn" ? (
-                    <LoadingSpinner size="sm" inline />
-                  ) : null}
-                  نمایش فاقد شبا
-                </button>
-                {cancelTxnBtn ? (
-                  <span className="ms-auto inline-flex">{cancelTxnBtn}</span>
-                ) : null}
-              </>
+              cancelTxnBtn ? (
+                <span className="ms-auto inline-flex">{cancelTxnBtn}</span>
+              ) : null
             }
           />
           ) : (
             <p className="text-sm">ابتدا تراکنش را ثبت کنید.</p>
           )}
-          {missingIbnQueried ? (
+          {false && missingIbnQueried ? (
             <div className="panel p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold">فاقد شبا</h3>
@@ -2252,6 +2262,9 @@ export function MostamariWizard() {
               )
                 ? 90
                 : 60;
+              calcAbort.current?.abort();
+              const ac = new AbortController();
+              calcAbort.current = ac;
               setCalcRunning(true);
               setCalcPct(1);
               setCalcElapsed(0);
@@ -2290,12 +2303,15 @@ export function MostamariWizard() {
                 })();
               }, 4000);
               try {
-                const data = await post({
-                  action: "calculate",
-                  trId,
-                  typeId: calcTypeIds[0],
-                  typeIds: calcTypeIds,
-                });
+                const data = await post(
+                  {
+                    action: "calculate",
+                    trId,
+                    typeId: calcTypeIds[0],
+                    typeIds: calcTypeIds,
+                  },
+                  ac.signal,
+                );
                 if (!data) return;
                 setPayedRows(Number(data.payedRows || 0) > 0 ? 1 : 0);
                 if (
@@ -2318,6 +2334,7 @@ export function MostamariWizard() {
               } finally {
                 window.clearInterval(tick);
                 window.clearInterval(poll);
+                if (calcAbort.current === ac) calcAbort.current = null;
                 setCalcRunning(false);
               }
             }}
@@ -2325,6 +2342,11 @@ export function MostamariWizard() {
             nextDisabled={payedRows <= 0 || calcRunning}
             onNext={goNext}
           >
+            {calcRunning ? (
+              <button type="button" className="btn btn-ghost" onClick={() => void stopCalculate()}>
+                توقف
+              </button>
+            ) : null}
             {cancelTxnBtn}
           </NavButtons>
         </div>
@@ -2853,6 +2875,19 @@ export function MostamariWizard() {
             onPrev={goPrev}
             onNext={goNext}
             cancelButton={cancelTxnBtn}
+            downloadButton={
+              canDownloadDiskette ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  disabled={exportBusy || busy}
+                  onClick={openBankModal}
+                >
+                  {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
+                  {approved ? "دانلود دیسکت" : "دانلود پیش‌نویس"}
+                </button>
+              ) : null
+            }
           />
         </div>
       ) : null}
@@ -2948,11 +2983,11 @@ export function MostamariWizard() {
       {step === "approve" ? (
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">
-            تایید و ارتقا
+            ارسال نامه
           </h2>
           <p className="text-sm text-[var(--ink-soft)] leading-7">
-            ردیف‌های پیش‌نویس که از مرحله محب گذشته‌اند به جدول اصلی نوشته می‌شوند.
-            برگشتی‌های محب با شناسه همین تراکنش در جدول برگشتی می‌مانند و به جدول اصلی نمی‌روند.
+            پس از محب، نامه پرداخت با خلاصه محل تأمین و مبلغ قابل دانلود است.
+            تایید، ردیف‌های پیش‌نویس را به جدول اصلی می‌نویسد و برگشتی‌های محب را کنار می‌گذارد.
             {yearMonth ? (
               <>
                 {" "}
@@ -3018,6 +3053,22 @@ export function MostamariWizard() {
               onClick={goPrev}
             >
               قبلی
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={!trId || exportBusy}
+              onClick={() => {
+                if (!trId) return;
+                void import("@/lib/browser-download").then(({ downloadUrlAsFile }) =>
+                  downloadUrlAsFile(
+                    `/api/wizard/mostamari/letter?trId=${trId}`,
+                    `mostamari-letter-${trId}.docx`,
+                  ),
+                );
+              }}
+            >
+              دانلود نامه
             </button>
             <button
               type="button"

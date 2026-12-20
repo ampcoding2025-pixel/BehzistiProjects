@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FaDataTable } from "@/components/FaDataTable";
 import { TablePager } from "@/components/TablePager";
 import { LoadingBlock, LoadingSpinner } from "@/components/LoadingSpinner";
@@ -34,6 +34,7 @@ import {
 } from "@/lib/yarane/export-formats";
 import { YaraneCenterReportTable } from "@/components/YaraneCenterReportTable";
 import { MohebReturnStep } from "@/components/MohebReturnStep";
+import { rememberWizardStep } from "@/lib/wizard/resume-step";
 import type { YaraneCenterReportResult } from "@/lib/lab/yarane-center-report";
 import { UiSelect } from "@/components/UiSelect";
 import { DiskettePartitionDialog } from "@/components/DiskettePartitionDialog";
@@ -169,6 +170,7 @@ export function YaraneWizard() {
     Number(searchParams.get("type") || searchParams.get("supply") || 0) || null;
 
   const [step, setStep] = useState<WizardStepId>("family");
+  const calcAbort = useRef<AbortController | null>(null);
   const [family, setFamily] = useState<Family>(null);
   const [supplyLocationId, setSupplyLocationId] = useState<number | "">(
     () => (urlType && urlType > 0 ? urlType : ""),
@@ -193,7 +195,15 @@ export function YaraneWizard() {
   const [busy, setBusy] = useState(false);
   /** Separate from review/calc busy so cancel btn doesn't spin on «بروزرسانی خلاصه». */
   const [cancelBusy, setCancelBusy] = useState(false);
-  const [loadingTxn, setLoadingTxn] = useState(false);
+  const [loadingTxn, setLoadingTxn] = useState(!!urlTrId);
+  const txnOpened = useRef(false);
+
+  useEffect(() => {
+    if (loadingTxn || !txnOpened.current) return;
+    if (trId && step !== "family" && step !== "type") {
+      rememberWizardStep("yarane", trId, step);
+    }
+  }, [trId, step, loadingTxn]);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [labOk, setLabOk] = useState(false);
@@ -529,7 +539,8 @@ export function YaraneWizard() {
       {
         const next = normalizeWizardStep(String(t.step || "shebaPreprocess"));
         setStep(next);
-        if (next === "report") {
+        txnOpened.current = true;
+        if (next === "report" || next === "moheb") {
           const loadedId = Number(t.trId);
           void loadReviewSummary(loadedId);
           const supplyId = Number(t.supplyLocationId || urlType || 0);
@@ -889,17 +900,65 @@ export function YaraneWizard() {
       </div>
     ) : null;
 
+  async function stopCalculate() {
+    calcAbort.current?.abort();
+    if (!trId) return;
+    try {
+      await fetch("/api/wizard/yarane", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "cancel-calc", trId }),
+      });
+    } catch {
+      /* the calculate request also ends when the SQL session is cancelled */
+    }
+    setBusy(false);
+    setError("محاسبه متوقف شد");
+  }
+
   async function runCalculate() {
     if (!trId || !calcSupplyIds.length) return;
     if (approved) {
       setError("پس از تایید نمی‌توان محاسبه را دوباره اجرا کرد.");
       return;
     }
-    const data = await post("calculate", {
-      trId,
-      supplyLocationId: calcSupplyIds[0],
-      supplyLocationIds: calcSupplyIds,
-    });
+    calcAbort.current?.abort();
+    const ac = new AbortController();
+    calcAbort.current = ac;
+    setBusy(true);
+    setError(null);
+    setMsg(null);
+    let data: Awaited<ReturnType<typeof post>> = null;
+    try {
+      const res = await fetch("/api/wizard/yarane", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ac.signal,
+        body: JSON.stringify({
+          action: "calculate",
+          trId,
+          supplyLocationId: calcSupplyIds[0],
+          supplyLocationIds: calcSupplyIds,
+        }),
+      });
+      const payload = await res.json();
+      if (!res.ok || !payload.ok) {
+        setError(payload.message || "محاسبه ناموفق بود");
+        return;
+      }
+      data = payload;
+      setMsg(payload.result?.message || "OK");
+    } catch (err) {
+      if (ac.signal.aborted) {
+        setError("محاسبه متوقف شد");
+        return;
+      }
+      setError(err instanceof Error ? err.message : "خطای شبکه");
+      return;
+    } finally {
+      if (calcAbort.current === ac) calcAbort.current = null;
+      setBusy(false);
+    }
     if (!data) return;
     const nextPayed = Number(data.result.payedRows || 0);
     setPayedRows(nextPayed);
@@ -1084,16 +1143,7 @@ export function YaraneWizard() {
     }
     setError(null);
     setExportFromDraft(fromDraft);
-    const nextFmt =
-      centerReport
-        ? "budget-form"
-        : fromDraft
-          ? "moheb-xlsx"
-          : exportAdvice.format === "financial-doc" ||
-              exportAdvice.format === "budget-form"
-            ? "csv-excel"
-            : exportAdvice.format;
-    setExportFormat(nextFmt);
+    setExportFormat("moheb-xlsx");
     setExportNationScope("all");
     setExportModalOpen(true);
   }
@@ -1635,21 +1685,9 @@ export function YaraneWizard() {
             >
               قبلی
             </button>
-            {canShowCancel ? (
-              <button
-                type="button"
-                className="btn btn-danger"
-                disabled={busy || cancelBusy}
-                title="لغو ایمن — حذف محاسبه و هدر"
-                onClick={() => void cancelTxn()}
-              >
-                {cancelBusy ? <LoadingSpinner size="sm" inline /> : null}
-                لغو و حذف تراکنش
-              </button>
-            ) : null}
             <button
               type="button"
-              className={`${trId ? "btn btn-ghost" : "btn btn-primary"} btn-step-continue`}
+              className={`${trId ? "btn btn-ghost" : "btn btn-primary"}`}
               disabled={
                 (trId
                   ? supplyLocationId === ""
@@ -1682,6 +1720,18 @@ export function YaraneWizard() {
               {busy && !trId ? <LoadingSpinner size="sm" inline /> : null}
               {trId ? "ادامه" : "ادامه"}
             </button>
+            {canShowCancel ? (
+              <button
+                type="button"
+                className="btn btn-danger btn-step-end"
+                disabled={busy || cancelBusy}
+                title="لغو ایمن — حذف محاسبه و هدر"
+                onClick={() => void cancelTxn()}
+              >
+                {cancelBusy ? <LoadingSpinner size="sm" inline /> : null}
+                لغو و حذف تراکنش
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -1716,7 +1766,7 @@ export function YaraneWizard() {
             canShowCancel ? (
               <button
                 type="button"
-                className="btn btn-danger"
+                className="btn btn-danger btn-step-end"
                 disabled={busy || sayahBusy || cancelBusy}
                 title="لغو ایمن — حذف محاسبه و هدر"
                 onClick={() => void cancelTxn()}
@@ -1777,7 +1827,7 @@ export function YaraneWizard() {
               {canShowCancel ? (
                 <button
                   type="button"
-                  className="btn btn-danger"
+                  className="btn btn-danger btn-step-end"
                   disabled={busy || sayahBusy || cancelBusy}
                   title="لغو ایمن — حذف محاسبه و هدر"
                   onClick={() => void cancelTxn()}
@@ -1910,6 +1960,11 @@ export function YaraneWizard() {
                     ? `اجرای محاسبه (${calcSupplyIds.length.toLocaleString("fa-IR")} محل)`
                     : "اجرای محاسبه"}
             </button>
+            {busy && !approved ? (
+              <button type="button" className="btn btn-ghost" onClick={() => void stopCalculate()}>
+                توقف
+              </button>
+            ) : null}
             {showDraftDownloadBtn ? (
               <button
                 type="button"
@@ -1926,27 +1981,37 @@ export function YaraneWizard() {
                 {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
                 دانلود پیش‌نویس
               </button>
+            ) : approved || paySource === "live" ? (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={!canDownloadDiskette || exportBusy}
+                onClick={() => openExportModal()}
+              >
+                {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
+                دانلود
+              </button>
+            ) : null}
+            {payedRows > 0 ? (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={busy}
+                onClick={() => goToStep("report")}
+              >
+                ادامه
+              </button>
             ) : null}
             {canShowCancel ? (
               <button
                 type="button"
-                className="btn btn-danger"
+                className="btn btn-danger btn-step-end"
                 disabled={busy || cancelBusy}
                 title="لغو ایمن — حذف محاسبه و هدر"
                 onClick={() => void cancelTxn()}
               >
                 {cancelBusy ? <LoadingSpinner size="sm" inline /> : null}
                 لغو و حذف تراکنش
-              </button>
-            ) : null}
-            {payedRows > 0 ? (
-              <button
-                type="button"
-                className="btn btn-ghost btn-step-continue"
-                disabled={busy}
-                onClick={() => goToStep("report")}
-              >
-                ادامه
               </button>
             ) : null}
             {!labOk ? (
@@ -2037,6 +2102,16 @@ export function YaraneWizard() {
                 {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
                 دانلود پیش‌نویس
               </button>
+            ) : canDownloadDiskette ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={exportBusy}
+                onClick={() => openExportModal()}
+              >
+                {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
+                دانلود
+              </button>
             ) : null}
             {selectedSupplyIds.includes(2) ||
             Number(supplyLocationId) === 2 ||
@@ -2065,10 +2140,18 @@ export function YaraneWizard() {
                 گزارش حذف‌شدگان محل تأمین ۲
               </Link>
             ) : null}
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={busy || (payedRows <= 0 && !key2)}
+              onClick={() => goToStep("moheb")}
+            >
+              ادامه
+            </button>
             {canShowCancel ? (
               <button
                 type="button"
-                className="btn btn-danger"
+                className="btn btn-danger btn-step-end"
                 disabled={busy || cancelBusy}
                 title="لغو ایمن — حذف محاسبه و هدر"
                 onClick={() => void cancelTxn()}
@@ -2077,14 +2160,6 @@ export function YaraneWizard() {
                 لغو و حذف تراکنش
               </button>
             ) : null}
-            <button
-              type="button"
-              className="btn btn-ghost btn-step-continue"
-              disabled={busy || (payedRows <= 0 && !key2)}
-              onClick={() => goToStep("moheb")}
-            >
-              ادامه
-            </button>
           </div>
           {overlapOpen ? (
             <div className="space-y-2">
@@ -2346,7 +2421,7 @@ export function YaraneWizard() {
                   !canDownloadDisketteAccess
                     ? "دانلود دیسکت در دسترسی شما فعال نیست"
                     : canDownloadDiskette
-                      ? "انتخاب قالب و نوع لیست (با شبا / بدون شبا / همه)"
+                      ? "انتخاب قالب فایل"
                       : "پس از محاسبه و وجود ردیف پرداخت فعال می‌شود"
                 }
                 onClick={() => {
@@ -2355,7 +2430,7 @@ export function YaraneWizard() {
                 }}
               >
                 {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
-                دانلود دیسکت
+                دانلود
               </button>
             )}
             <button
@@ -2371,7 +2446,7 @@ export function YaraneWizard() {
             {canShowCancel ? (
               <button
                 type="button"
-                className="btn btn-danger"
+                className="btn btn-danger btn-step-end"
                 disabled={busy || cancelBusy}
                 title="لغو ایمن — حذف محاسبه و هدر"
                 onClick={() => void cancelTxn()}
@@ -2527,7 +2602,7 @@ export function YaraneWizard() {
                 >
                   {exportFromDraft
                     ? "دانلود پیش‌نویس یارانه"
-                    : "دانلود دیسکت یارانه"}
+                    : "دانلود یارانه"}
                 </h3>
                 <p className="text-xs text-[var(--ink-soft)] mt-1">
                   تراکنش #{trId}
@@ -2582,127 +2657,39 @@ export function YaraneWizard() {
               </button>
             </div>
 
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-semibold">قالب فایل</legend>
-              {YARANE_EXPORT_FORMATS.filter(
-                (f) => !(exportFromDraft && f.id === "financial-doc"),
-              ).map((f) => {
-                const suggested = exportFromDraft
-                  ? f.id === "moheb-xlsx"
-                  : f.id === exportAdvice.format;
-                return (
-                  <label
-                    key={f.id}
-                    className={`flex gap-2 items-start rounded-xl border px-3 py-2 cursor-pointer ${
-                      exportFormat === f.id
-                        ? "border-[var(--brand)] bg-white"
-                        : "border-[var(--line)]"
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="yarane-export-format"
-                      className="mt-1"
-                      checked={exportFormat === f.id}
-                      onChange={() => setExportFormat(f.id)}
-                    />
-                    <span className="text-sm leading-6">
-                      <span className="font-semibold">
-                        {f.labelFa}
-                        {suggested ? " · پیشنهادی" : ""}
-                      </span>
-                      <br />
-                      <span className="text-xs text-[var(--ink-soft)]">
-                        {f.hintFa}
-                      </span>
-                    </span>
-                  </label>
-                );
-              })}
-            </fieldset>
-
-            {exportFormat === "budget-form" ? (
-              <div className="space-y-2">
-                <p className="font-semibold text-sm">فرم بودجه</p>
-                <p className="text-xs text-[var(--ink-soft)] leading-5">
-                  خروجی اکسل محوری مراکز — فیلتر شبا/ملیت اعمال نمی‌شود.
-                </p>
-                <button
-                  type="button"
-                  className="btn btn-primary w-full justify-center"
-                  disabled={
-                    exportBusy ||
-                    (exportFromDraft
-                      ? !canDownloadDraftAccess
-                      : !canDownloadDiskette)
-                  }
-                  onClick={() =>
-                    requestDiskettePartition("budget-form", "all", {
-                      draft: exportFromDraft,
-                    })
-                  }
-                >
-                  {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
-                  دانلود فرم بودجه (اکسل)
-                </button>
-              </div>
-            ) : (
-              <>
-                <div className="space-y-2">
-                  <p className="font-semibold text-sm">ملیت دریافت‌کننده</p>
-                  <p className="text-xs text-[var(--ink-soft)] leading-5">
-                    فیلتر بر اساس ایرانی بودن شخص — مانند دیسکت مستمری.
-                  </p>
-                  <UiSelect
-                    value={exportNationScope}
-                    onChange={(v) => {
-                      const next = (
-                        v === "iranian" || v === "non-iranian" || v === "all"
-                          ? v
-                          : "all"
-                      ) as MostamariExportNationScope;
-                      setExportNationScope(next);
-                    }}
-                    options={MOSTAMARI_EXPORT_NATION_SCOPES.map((s) => ({
-                      value: s.id,
-                      label: s.labelFa,
-                    }))}
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <p className="font-semibold text-sm">دانلود بر اساس شبا (مرکز)</p>
-                  <p className="text-xs text-[var(--ink-soft)] leading-5">
-                    قالب و ملیت انتخاب‌شده برای هر سه خروجی استفاده می‌شود.
-                  </p>
-                  <div className="grid gap-2">
-                    {MOSTAMARI_EXPORT_IBN_SCOPES.map((scope) => (
-                      <button
-                        key={scope.id}
-                        type="button"
-                        className="btn btn-primary w-full justify-center"
-                        disabled={
-                          exportBusy ||
-                          (exportFromDraft
-                            ? !canDownloadDraftAccess
-                            : !canDownloadDiskette)
-                        }
-                        title={scope.hintFa}
-                        onClick={() =>
-                          requestDiskettePartition(exportFormat, scope.id, {
-                            draft: exportFromDraft,
-                            nationScope: exportNationScope,
-                          })
-                        }
-                      >
-                        {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
-                        {scope.labelFa}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </>
-            )}
+            <label className="block space-y-1 text-sm">
+              <span className="font-semibold">قالب فایل</span>
+              <select
+                className="w-full rounded-lg border border-[var(--line)] bg-transparent px-3 py-2 text-sm"
+                value={exportFormat}
+                onChange={(e) => setExportFormat(e.target.value as YaraneExportFormat)}
+              >
+                {YARANE_EXPORT_FORMATS.filter(
+                  (f) => !(exportFromDraft && f.id === "financial-doc"),
+                ).map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.labelFa}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="btn btn-primary w-full justify-center"
+              disabled={
+                exportBusy ||
+                (exportFromDraft ? !canDownloadDraftAccess : !canDownloadDiskette)
+              }
+              onClick={() =>
+                requestDiskettePartition(exportFormat, "all", {
+                  draft: exportFromDraft,
+                  nationScope: "all",
+                })
+              }
+            >
+              {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
+              {exportFromDraft ? "دانلود پیش‌نویس" : "دانلود"}
+            </button>
             </div>
           </div>
         </div>
@@ -2842,7 +2829,7 @@ export function YaraneWizard() {
                 {canShowCancel ? (
                 <button
                   type="button"
-                  className="btn btn-danger"
+                  className="btn btn-danger btn-step-end"
                   disabled={busy || cancelBusy}
                   title="لغو ایمن — حتی پس از تایید"
                   onClick={() => void cancelTxn()}
@@ -2870,7 +2857,7 @@ export function YaraneWizard() {
               {canShowCancel ? (
               <button
                 type="button"
-                className="btn btn-danger"
+                className="btn btn-danger btn-step-end"
                 disabled={busy || cancelBusy}
                 title="لغو ایمن — حذف محاسبه و هدر"
                 onClick={() => void cancelTxn()}
@@ -2926,7 +2913,7 @@ export function YaraneWizard() {
               }
             >
               {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
-              دانلود دیسکت
+              {!approved && paySource === "draft" ? "دانلود پیش‌نویس" : "دانلود"}
             </button>
             <button
               type="button"
@@ -2938,7 +2925,7 @@ export function YaraneWizard() {
             {canShowCancel ? (
               <button
                 type="button"
-                className="btn btn-danger"
+                className="btn btn-danger btn-step-end"
                 disabled={busy || cancelBusy}
                 title="لغو ایمن — حتی پس از تایید"
                 onClick={() => void cancelTxn()}
@@ -2974,7 +2961,7 @@ export function YaraneWizard() {
                   }
                 >
                   {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
-                  دانلود دیسکت
+                  {approved || paySource === "live" ? "دانلود" : "دانلود پیش‌نویس"}
                 </button>
               ) : null
             }
@@ -2982,7 +2969,7 @@ export function YaraneWizard() {
               canShowCancel ? (
                 <button
                   type="button"
-                  className="btn btn-danger"
+                  className="btn btn-danger btn-step-end"
                   disabled={busy || cancelBusy}
                   onClick={() => void cancelTxn()}
                 >
@@ -2999,7 +2986,7 @@ export function YaraneWizard() {
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">ارسال نامه</h2>
           <p className="text-sm text-[var(--ink-soft)] leading-7">
-            پس از تایید نهایی، نامه پرداخت با ردیف‌های اصلاح‌شده و بدون برگشتی محب ارسال می‌شود.
+            پس از تایید نهایی، نامه پرداخت با خلاصه محل تأمین و مبلغ قابل دانلود است.
             دیسکت همین مرحله با اصلاحات پیش‌پردازش و سیاح قابل دانلود است.
           </p>
           <div className="flex flex-wrap gap-2 items-center">
@@ -3013,7 +3000,23 @@ export function YaraneWizard() {
               onClick={() => openExportModal()}
             >
               {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
-              دانلود دیسکت
+              دانلود
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={!trId || exportBusy}
+              onClick={() => {
+                if (!trId) return;
+                void import("@/lib/browser-download").then(({ downloadUrlAsFile }) =>
+                  downloadUrlAsFile(
+                    `/api/wizard/yarane/letter?trId=${trId}`,
+                    `yarane-letter-${trId}.docx`,
+                  ),
+                );
+              }}
+            >
+              دانلود نامه
             </button>
             <button
               type="button"
@@ -3047,7 +3050,7 @@ export function YaraneWizard() {
               onClick={() => openExportModal()}
             >
               {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
-              دانلود دیسکت
+              دانلود
             </button>
             <button
               type="button"
@@ -3070,7 +3073,7 @@ export function YaraneWizard() {
             {canShowCancel ? (
               <button
                 type="button"
-                className="btn btn-danger"
+                className="btn btn-danger btn-step-end"
                 disabled={busy || cancelBusy}
                 title="لغو ایمن — حتی پس از تایید"
                 onClick={() => void cancelTxn()}

@@ -85,7 +85,7 @@ export function inferWizardStep(opts: {
 }): WizardStepId {
   const hasList = opts.key2 != null && String(opts.key2).trim() !== "";
   if (opts.approved || hasList) return "readyPay";
-  if (Number(opts.payedRows) > 0) return "report";
+  if (Number(opts.payedRows) > 0) return "moheb";
   return "shebaPreprocess";
 }
 

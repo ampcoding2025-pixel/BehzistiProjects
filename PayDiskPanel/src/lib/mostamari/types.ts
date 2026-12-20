@@ -121,8 +121,8 @@ export const MOSTAMARI_STEP_CATALOG: Record<MostamariStepId, MostamariStepDef> =
   },
   approve: {
     id: "approve",
-    label: "تایید و ارتقا",
-    labelEn: "Approve",
+    label: "ارسال نامه",
+    labelEn: "Letter send",
   },
   postPay: {
     id: "postPay",
@@ -179,10 +179,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "calculate",
       "report",
       "payList",
-      "pairSync",
-      "bankPrep",
       "moheb",
-      "finalApprove",
       "approve",
       "postPay",
     ],
@@ -202,9 +199,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "sayahMatch",
       "calculate",
       "report",
-      "pairSync",
       "moheb",
-      "finalApprove",
       "approve",
       "postPay",
     ],
@@ -226,9 +221,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "bankPrep",
       "moheb",
-      "finalApprove",
       "approve",
       "postPay",
     ],
@@ -250,9 +243,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "bankPrep",
       "moheb",
-      "finalApprove",
       "approve",
       "postPay",
     ],
@@ -274,9 +265,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "bankPrep",
       "moheb",
-      "finalApprove",
       "approve",
       "postPay",
     ],
@@ -298,9 +287,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "bankPrep",
       "moheb",
-      "finalApprove",
       "approve",
       "postPay",
     ],
@@ -322,9 +309,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "bankPrep",
       "moheb",
-      "finalApprove",
       "approve",
       "postPay",
     ],
@@ -347,9 +332,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "bankPrep",
       "moheb",
-      "finalApprove",
       "approve",
       "postPay",
     ],
@@ -371,9 +354,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "bankPrep",
       "moheb",
-      "finalApprove",
       "approve",
       "postPay",
     ],
@@ -395,9 +376,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "bankPrep",
       "moheb",
-      "finalApprove",
       "approve",
       "postPay",
     ],
@@ -419,9 +398,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "bankPrep",
       "moheb",
-      "finalApprove",
       "approve",
       "postPay",
     ],
@@ -443,9 +420,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
       "report",
       "ibn",
       "payList",
-      "bankPrep",
       "moheb",
-      "finalApprove",
       "approve",
       "postPay",
     ],
@@ -592,11 +567,30 @@ export function inferMostamariType(opts: {
   );
 }
 
+/** Old stepper ids that were removed from the pipeline. */
+export function normalizeMostamariStep(raw: string | null | undefined): MostamariStepId | "" {
+  const id = String(raw || "").trim();
+  if (id === "pairSync" || id === "bankPrep" || id === "finalApprove") return "moheb";
+  if ((MOSTAMARI_STEP_CATALOG as Record<string, unknown>)[id]) return id as MostamariStepId;
+  return "";
+}
+
+/** Where an existing mostamari transaction should open. */
+export function inferMostamariStep(opts: {
+  payedRows: number;
+  approved?: boolean;
+  cancelled?: boolean;
+}): MostamariStepId {
+  if (opts.approved || opts.cancelled) return "postPay";
+  if (Number(opts.payedRows) > 0) return "report";
+  return "shebaPreprocess";
+}
+
 export function pipelineForType(typeId: MostamariTypeId | "" | null | undefined): MostamariStepDef[] {
   const t = typeId ? getMostamariType(typeId) : null;
   const ids =
     t?.pipeline ??
-    ["type", "define", "shebaPreprocess", "sayahMatch", "calculate", "report", "payList", "moheb", "finalApprove", "approve"];
+    ["type", "define", "shebaPreprocess", "sayahMatch", "calculate", "report", "payList", "moheb", "approve"];
   return ids.map((id) => MOSTAMARI_STEP_CATALOG[id]);
 }
 
@@ -665,10 +659,7 @@ export function pipelineForTypes(
     "report",
     "ibn",
     "payList",
-    "pairSync",
-    "bankPrep",
     "moheb",
-    "finalApprove",
     "approve",
     "postPay",
   ];

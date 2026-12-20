@@ -8,7 +8,7 @@ import { TablePager } from "@/components/TablePager";
 import { LoadingBlock, LoadingSpinner } from "@/components/LoadingSpinner";
 import { PersianDatePicker } from "@/components/PersianDatePicker";
 import { formatShamsiDisplay, isoToShamsi } from "@/lib/shamsi";
-import { SayahMatchPanel } from "@/components/SayahMatchPanel";
+import { YaraneShebaReviewPanel } from "@/components/YaraneShebaReviewPanel";
 import {
   defaultYaraneTxnTitle,
   formatFaDateForTitle,
@@ -262,6 +262,7 @@ export function YaraneWizard() {
   const [paySource, setPaySource] = useState<"live" | "draft" | "none">("none");
   const [sayahChecked, setSayahChecked] = useState(false);
   const [sayahGateOk, setSayahGateOk] = useState(false);
+  const [preprocessSaved, setPreprocessSaved] = useState(false);
   const [sayahAdminSkip, setSayahAdminSkip] = useState(false);
   const [sayahBusy, setSayahBusy] = useState(false);
   /** Exclusive highlight on list toolbar (only one primary at a time). */
@@ -526,7 +527,7 @@ export function YaraneWizard() {
         );
       }
       {
-        const next = normalizeWizardStep(String(t.step || "sayahMatch"));
+        const next = normalizeWizardStep(String(t.step || "shebaPreprocess"));
         setStep(next);
         if (next === "report") {
           const loadedId = Number(t.trId);
@@ -657,7 +658,7 @@ export function YaraneWizard() {
   }, [urlTrId, loadTxn, refreshDbMeta]);
 
   useEffect(() => {
-    if (step !== "finalApprove" || !trId) return;
+    if ((step !== "moheb" && step !== "letterSend" && step !== "readyPay") || !trId) return;
     void loadPersonList(1, true);
     void (async () => {
       try {
@@ -745,7 +746,7 @@ export function YaraneWizard() {
     setSelectedSupplyIds(supplyIds);
     setSupplyLocationId(primary.supplyLocationId);
     setCreateConfirmOpen(false);
-    setStep("sayahMatch");
+    setStep("shebaPreprocess");
     setMsg(
       types.length > 1
         ? `تراکنش #${newId} با ${types.length.toLocaleString("fa-IR")} محل تأمین ثبت شد`
@@ -1247,25 +1248,13 @@ export function YaraneWizard() {
     setApproved(true);
     setWrittenToMain(true);
     setPaySource("live");
-    setMsg(data.result?.message || data.message || `تراکنش #${trId} تایید شد`);
     const pending = Number(data.result?.mohebLivePending || 0);
-    if (
-      pending > 0 &&
-      window.confirm(
-        `تراکنش تایید شد، اما از قبل در جدول اصلی نوشته شده بود.\n\n${pending.toLocaleString("fa-IR")} ردیف برگشتی محب هنوز در جدول اصلی است.\nآیا این برگشتی‌ها از ردیف‌های تاییدشده حذف شوند؟`,
-      )
-    ) {
-      await fetch("/api/wizard/moheb-return", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          family: "yarane",
-          trId,
-          action: "exclude-live",
-        }),
-      });
-    }
-    setStep("diskette");
+    setMsg(
+      pending > 0
+        ? `${data.result?.message || "تایید شد"} — ${pending.toLocaleString("fa-IR")} ردیف به‌خاطر تطبیق غیریکتا در جدول اصلی ماند`
+        : data.result?.message || data.message || `تراکنش #${trId} تایید شد`,
+    );
+    setStep("letterSend");
   }
 
   async function cancelTxn() {
@@ -1315,7 +1304,19 @@ export function YaraneWizard() {
     const alreadyCalculated =
       paySource === "draft" || paySource === "live" || payedRows > 0;
     if (
+      normalized === "sayahMatch" &&
+      !preprocessSaved &&
+      !sayahAdminSkip &&
+      !approved &&
+      !alreadyCalculated
+    ) {
+      setError("ابتدا پیش‌پردازش شبا و شناسه را ذخیره کنید");
+      setStep("shebaPreprocess");
+      return;
+    }
+    if (
       normalized !== "sayahMatch" &&
+      normalized !== "shebaPreprocess" &&
       stepIndex(normalized) > stepIndex("sayahMatch") &&
       !sayahGateOk &&
       !sayahAdminSkip &&
@@ -1327,6 +1328,14 @@ export function YaraneWizard() {
       return;
     }
     setStep(normalized);
+    if (
+      (normalized === "letterSend" || normalized === "readyPay") &&
+      !approved
+    ) {
+      setError("ابتدا تایید نهایی را در سامانه محب انجام دهید");
+      setStep(payedRows > 0 ? "moheb" : "report");
+      return;
+    }
     if (normalized === "payList" && trId) {
       setListPage(1);
       setListActionActive(null);
@@ -1388,16 +1397,16 @@ export function YaraneWizard() {
               case "family":
               case "type":
                 return !!trId;
+              case "shebaPreprocess":
               case "sayahMatch":
                 return alreadyCalculated || approved;
               case "calculate":
                 return alreadyCalculated || approved;
               case "report":
-              case "payList":
-              case "diskette":
               case "moheb":
                 return alreadyCalculated || approved || i < idx;
-              case "finalApprove":
+              case "letterSend":
+              case "readyPay":
                 return approved;
               default:
                 return false;
@@ -1447,13 +1456,15 @@ export function YaraneWizard() {
               <p className="text-[11px] text-[var(--ink-soft)]">
                 از مرحله قبل قفل است — برای شروع دوباره از «درخواست جدید» استفاده کنید.
               </p>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => goToStep("type")}
-              >
-                ادامه
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-step-continue"
+                  onClick={() => goToStep("type")}
+                >
+                  ادامه
+                </button>
+              </div>
             </>
           ) : (
             <>
@@ -1491,9 +1502,10 @@ export function YaraneWizard() {
                         </button>
                       ) : null}
                     </div>
+                    <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      className="btn btn-ghost"
+                      className="btn btn-ghost btn-step-continue"
                       disabled={
                         !family ||
                         (family === "yarane" && !canYarane) ||
@@ -1509,6 +1521,7 @@ export function YaraneWizard() {
                     >
                       ادامه
                     </button>
+                    </div>
                   </>
                 );
               })()}
@@ -1613,7 +1626,7 @@ export function YaraneWizard() {
               </ul>
             </div>
           ) : null}
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 items-center">
             <button
               type="button"
               className="btn btn-ghost"
@@ -1622,9 +1635,21 @@ export function YaraneWizard() {
             >
               قبلی
             </button>
+            {canShowCancel ? (
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busy || cancelBusy}
+                title="لغو ایمن — حذف محاسبه و هدر"
+                onClick={() => void cancelTxn()}
+              >
+                {cancelBusy ? <LoadingSpinner size="sm" inline /> : null}
+                لغو و حذف تراکنش
+              </button>
+            ) : null}
             <button
               type="button"
-              className={trId ? "btn btn-ghost" : "btn btn-primary"}
+              className={`${trId ? "btn btn-ghost" : "btn btn-primary"} btn-step-continue`}
               disabled={
                 (trId
                   ? supplyLocationId === ""
@@ -1635,7 +1660,7 @@ export function YaraneWizard() {
               onClick={() => {
                 if (trId) {
                   setPriorStepsLocked(true);
-                  goToStep("sayahMatch");
+                  goToStep("shebaPreprocess");
                   return;
                 }
                 if (!selectedTypes.length) return;
@@ -1657,38 +1682,66 @@ export function YaraneWizard() {
               {busy && !trId ? <LoadingSpinner size="sm" inline /> : null}
               {trId ? "ادامه" : "ادامه"}
             </button>
-            {canShowCancel ? (
-              <button
-                type="button"
-                className="btn btn-danger"
-                disabled={busy || cancelBusy}
-                title="لغو ایمن — حذف محاسبه و هدر"
-                onClick={() => void cancelTxn()}
-              >
-                {cancelBusy ? <LoadingSpinner size="sm" inline /> : null}
-                لغو و حذف تراکنش
-              </button>
-            ) : null}
           </div>
         </div>
       ) : null}
 
-      {step === "sayahMatch" && trId ? (
-        <SayahMatchPanel
-          scope="yarane-center"
+      {step === "shebaPreprocess" && trId ? (
+        <YaraneShebaReviewPanel
+          mode="preprocess"
           trId={trId}
-          supplyLocationId={
-            supplyLocationId === "" ? null : Number(supplyLocationId)
-          }
           isAdmin={isAdmin}
           busy={busy}
           onBusy={setSayahBusy}
           onError={setError}
           gateOk={sayahGateOk || sayahAdminSkip}
           onGateChange={setSayahGateOk}
-          checked={sayahChecked}
           onCheckedChange={setSayahChecked}
+          onPreprocessSaved={setPreprocessSaved}
           onPrev={() => setStep("type")}
+          onNext={() => {
+            if (!preprocessSaved) {
+              setError("ابتدا پیش‌پردازش را ذخیره کنید");
+              return;
+            }
+            goToStep("sayahMatch");
+          }}
+          hint={
+            <>
+              قبل از سیاح، شناسه و شبای مراکز این تراکنش پیش‌پردازش می‌شود و فقط
+              ایراد ورود داده در جدول ShebaPreprocess ذخیره می‌شود.
+            </>
+          }
+          beside={
+            canShowCancel ? (
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busy || sayahBusy || cancelBusy}
+                title="لغو ایمن — حذف محاسبه و هدر"
+                onClick={() => void cancelTxn()}
+              >
+                {cancelBusy ? <LoadingSpinner size="sm" inline /> : null}
+                لغو و حذف تراکنش
+              </button>
+            ) : null
+          }
+        />
+      ) : null}
+
+      {step === "sayahMatch" && trId ? (
+        <YaraneShebaReviewPanel
+          mode="sayah"
+          trId={trId}
+          isAdmin={isAdmin}
+          busy={busy}
+          onBusy={setSayahBusy}
+          onError={setError}
+          gateOk={sayahGateOk || sayahAdminSkip}
+          preprocessSaved={preprocessSaved || sayahAdminSkip || payedRows > 0}
+          onGateChange={setSayahGateOk}
+          onCheckedChange={setSayahChecked}
+          onPrev={() => setStep("shebaPreprocess")}
           onNext={() => {
             if (!sayahGateOk && !sayahAdminSkip) {
               setError("تطبیق شبا هنوز تایید نشده است");
@@ -1697,14 +1750,13 @@ export function YaraneWizard() {
             goToStep("calculate");
           }}
           nextDisabled={!sayahGateOk && !sayahAdminSkip}
-          nextLabel="ادامه به محاسبه"
           hint={
             <>
-              قبل از محاسبه پیش‌نویس، شبا و شناسه ملی/حقوقی مراکز مرتبط با این تراکنش یارانه
-              در سیاح بانک مرکزی تطبیق می‌شود.
+              همه مراکز با شبای دانلود و شناسه مرکز در سیاح تطبیق داده می‌شوند.
+              اگر شبا تطبیق ندهد، شبای دیگر همان مرکز هم آزموده می‌شود.
             </>
           }
-          besideSayah={
+          beside={
             <>
               {isAdmin && !sayahGateOk ? (
                 <button
@@ -1715,6 +1767,7 @@ export function YaraneWizard() {
                     setSayahAdminSkip(true);
                     setSayahChecked(true);
                     setSayahGateOk(true);
+                    setPreprocessSaved(true);
                     setError(null);
                   }}
                 >
@@ -1814,7 +1867,7 @@ export function YaraneWizard() {
               ))}
             </div>
           ) : null}
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 items-center">
             <button
               type="button"
               className="btn btn-ghost"
@@ -1857,16 +1910,6 @@ export function YaraneWizard() {
                     ? `اجرای محاسبه (${calcSupplyIds.length.toLocaleString("fa-IR")} محل)`
                     : "اجرای محاسبه"}
             </button>
-            {payedRows > 0 ? (
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={busy}
-                onClick={() => goToStep("report")}
-              >
-                ادامه
-              </button>
-            ) : null}
             {showDraftDownloadBtn ? (
               <button
                 type="button"
@@ -1896,6 +1939,16 @@ export function YaraneWizard() {
                 لغو و حذف تراکنش
               </button>
             ) : null}
+            {payedRows > 0 ? (
+              <button
+                type="button"
+                className="btn btn-ghost btn-step-continue"
+                disabled={busy}
+                onClick={() => goToStep("report")}
+              >
+                ادامه
+              </button>
+            ) : null}
             {!labOk ? (
               <span className="text-xs text-[var(--ink-soft)] self-center">
                 هدف فعلی خواندنی است — برای اجرا، lab یا تولید (155) با نوشتن را انتخاب کنید
@@ -1909,8 +1962,8 @@ export function YaraneWizard() {
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">گزارش پیش‌نویس</h2>
           <p className="text-sm text-[var(--ink-soft)] leading-7">
-            خلاصهٔ محاسبه یارانه (تعداد، مبلغ، محل تأمین). در صورت نیاز جزئیات مغایرت شبا را
-            ببینید — تطبیق اصلی در مرحله سیاح انجام شده است.
+            خلاصهٔ محاسبه یارانه (تعداد، مبلغ، محل تأمین). مغایرت شبا و شناسه در
+            پیش‌پردازش و تطبیق سیاح بررسی و ذخیره شده است.
           </p>
           <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div className="rounded-xl border border-[var(--line)] p-3">
@@ -1953,7 +2006,7 @@ export function YaraneWizard() {
               </div>
             </div>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 items-center">
             <button type="button" className="btn btn-ghost" onClick={() => setStep("calculate")}>
               قبلی
             </button>
@@ -1967,28 +2020,6 @@ export function YaraneWizard() {
               }}
             >
               بروزرسانی خلاصه
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy || (payedRows <= 0 && !key2)}
-              title="فاقد شبا + عدم تطبیق سیاح (بدون بارگذاری کل لیست)"
-              onClick={() =>
-                void loadShebaDeviations(1, "report", { refreshSayah: false })
-              }
-            >
-              {busy && checkShowDeviations ? (
-                <LoadingSpinner size="sm" inline />
-              ) : null}
-              مغایرت شبا
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={busy || (payedRows <= 0 && !key2)}
-              onClick={() => goToStep("payList")}
-            >
-              ادامه
             </button>
             {showDraftDownloadBtn ? (
               <button
@@ -2046,6 +2077,14 @@ export function YaraneWizard() {
                 لغو و حذف تراکنش
               </button>
             ) : null}
+            <button
+              type="button"
+              className="btn btn-ghost btn-step-continue"
+              disabled={busy || (payedRows <= 0 && !key2)}
+              onClick={() => goToStep("moheb")}
+            >
+              ادامه
+            </button>
           </div>
           {overlapOpen ? (
             <div className="space-y-2">
@@ -2233,8 +2272,8 @@ export function YaraneWizard() {
             />
           ) : (
             <p className="text-xs text-[var(--ink-soft)]">
-              جدول کامل محاسبه اینجا نشان داده نمی‌شود. برای مغایرت‌ها دکمهٔ «مغایرت
-              شبا» را بزنید.
+              جدول کامل محاسبه اینجا نشان داده نمی‌شود. مغایرت شبا در مراحل پیش‌پردازش
+              و سیاح آمده است.
             </p>
           )}
         </div>
@@ -2917,8 +2956,28 @@ export function YaraneWizard() {
           <MohebReturnStep
             family="yarane"
             trId={trId}
-            onPrev={() => goToStep("diskette")}
-            onNext={() => goToStep("finalApprove")}
+            confirmLabel="تایید نهایی"
+            confirmBlocked={busy || !trId || payedRows <= 0 || !canApproveAccess}
+            deferLiveExclude
+            onPrev={() => goToStep("report")}
+            onNext={() => void approve()}
+            downloadButton={
+              showDraftDownloadBtn || canDownloadDiskette ? (
+                <button
+                  type="button"
+                  className={`btn btn-ghost${showDraftDownloadBtn && !canDownloadDraftAccess ? " opacity-50" : ""}`}
+                  disabled={exportBusy}
+                  onClick={() =>
+                    openExportModal(
+                      !approved && paySource === "draft" ? { draft: true } : undefined,
+                    )
+                  }
+                >
+                  {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
+                  دانلود دیسکت
+                </button>
+              ) : null
+            }
             cancelButton={
               canShowCancel ? (
                 <button
@@ -2936,19 +2995,59 @@ export function YaraneWizard() {
         </div>
       ) : null}
 
-      {step === "financial" ? (
+      {step === "letterSend" ? (
         <div className="panel p-5 space-y-4">
-          <h2 className="font-[family-name:var(--font-display)] text-2xl">مالی</h2>
+          <h2 className="font-[family-name:var(--font-display)] text-2xl">ارسال نامه</h2>
           <p className="text-sm text-[var(--ink-soft)] leading-7">
-            خروجی سند مالی یارانه بر اساس قالب مراکز / فرزندان برای اعلام به امور مالی.
+            پس از تایید نهایی، نامه پرداخت با ردیف‌های اصلاح‌شده و بدون برگشتی محب ارسال می‌شود.
+            دیسکت همین مرحله با اصلاحات پیش‌پردازش و سیاح قابل دانلود است.
           </p>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 items-center">
+            <button type="button" className="btn btn-ghost" onClick={() => goToStep("moheb")}>
+              قبلی
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!canDownloadDiskette || exportBusy}
+              onClick={() => openExportModal()}
+            >
+              {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
+              دانلود دیسکت
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-step-continue"
+              onClick={() => goToStep("readyPay")}
+            >
+              ادامه
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {step === "readyPay" || step === "financial" ? (
+        <div className="panel p-5 space-y-4">
+          <h2 className="font-[family-name:var(--font-display)] text-2xl">آماده پرداخت</h2>
+          <p className="text-sm text-[var(--ink-soft)] leading-7">
+            تراکنش تایید شده و برگشتی‌های محب از پرداخت کنار گذاشته شده‌اند. دیسکت و سند مالی را از اینجا بگیرید.
+          </p>
+          <div className="flex flex-wrap gap-2 items-center">
             <button
               type="button"
               className="btn btn-ghost"
-              onClick={() => goToStep("finalApprove")}
+              onClick={() => goToStep("letterSend")}
             >
               قبلی
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={!canDownloadDiskette || exportBusy}
+              onClick={() => openExportModal()}
+            >
+              {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
+              دانلود دیسکت
             </button>
             <button
               type="button"

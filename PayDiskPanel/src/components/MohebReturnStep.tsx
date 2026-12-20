@@ -39,6 +39,10 @@ export function MohebReturnStep({
   onPrev,
   onNext,
   cancelButton,
+  confirmLabel = "ادامه به تایید نهایی",
+  confirmBlocked = false,
+  deferLiveExclude = false,
+  downloadButton,
 }: {
   family: "mostamari" | "yarane";
   trId: number | null;
@@ -48,6 +52,11 @@ export function MohebReturnStep({
   onPrev: () => void;
   onNext: () => void;
   cancelButton?: ReactNode;
+  confirmLabel?: string;
+  confirmBlocked?: boolean;
+  /** Wizard confirm excludes saved Moheb rows; do not prompt during save. */
+  deferLiveExclude?: boolean;
+  downloadButton?: ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -107,6 +116,17 @@ export function MohebReturnStep({
   const canPickFiles = Boolean(trId) && !locked && !busy;
   const canPreview = canPickFiles && files.length > 0;
   const hasPreviewErrors = previewed && rows.length > 0;
+  const savedKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const row of savedRows) {
+      keys.add(`${row.nid}|${row.sheba || row.account}|${row.errorText}|${row.money ?? ""}`);
+    }
+    return keys;
+  }, [savedRows]);
+  const unsavedPreview = previewed && rows.some(
+    (row) =>
+      !savedKeys.has(`${row.nid}|${row.sheba || row.account}|${row.errorText}|${row.money ?? ""}`),
+  );
 
   async function excludeLiveReturns() {
     if (!trId) return;
@@ -174,6 +194,7 @@ export function MohebReturnStep({
           const pending = Number(savedData.livePending || data.livePending || 0);
           setLivePending(pending);
           if (
+            !deferLiveExclude &&
             pending > 0 &&
             window.confirm(
               `این تراکنش از قبل در جدول اصلی نوشته شده است.\n\n${pending.toLocaleString("fa-IR")} ردیف برگشتی محب هنوز در جدول اصلی است.\nآیا این برگشتی‌ها از ردیف‌های تاییدشده حذف شوند؟`,
@@ -204,7 +225,7 @@ export function MohebReturnStep({
           ? ""
           : " اگر فایل پارت‌بندی شده باشد، پارت ۱ ردیف ۱ تا اندازه پارت است و پارت بعد از ردیف بعدی شروع می‌شود."}
       </p>
-      {standalone ? null : (
+      {standalone || family === "yarane" ? null : (
         <>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="text-xs space-y-1">
@@ -312,17 +333,23 @@ export function MohebReturnStep({
         >
           ذخیره به عنوان برگشتی
         </button>
+        {downloadButton}
+        {cancelButton ? <span className="inline-flex">{cancelButton}</span> : null}
         {standalone ? null : (
         <button
           type="button"
-          className="btn btn-ghost"
-          disabled={locked || busy}
+          className="btn btn-ghost btn-step-continue"
+          disabled={locked || busy || unsavedPreview || confirmBlocked}
+          title={
+            unsavedPreview
+              ? "ابتدا مغایرت‌های بارگذاری‌شده را ذخیره کنید"
+              : undefined
+          }
           onClick={onNext}
         >
-          ادامه به تایید نهایی
+          {confirmLabel}
         </button>
         )}
-        {cancelButton ? <span className="ms-auto inline-flex">{cancelButton}</span> : null}
       </div>
       {files.length ? (
         <div className="rounded-xl border border-[var(--line)] px-3 py-2">

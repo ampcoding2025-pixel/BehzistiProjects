@@ -95,8 +95,7 @@ async function insertYaraneDraftSupply(trId: number, supplyLocationId: number) {
     INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON cntr.CenterId = MO.CenterId
     INNER JOIN dbo.Person AS Person WITH (NOLOCK) ON Person.ID = MO.PersonId
     WHERE MO.MakeOverSupplyLocationId = @sid
-      AND Person.IsDead = 0
-      AND MO.UniverseSubsidy > 0;
+      AND Person.IsDead = 0;
   `);
 }
 
@@ -934,6 +933,8 @@ export async function labApproveYarane(trId: number) {
       await import("@/lib/lab/moheb-return");
     const liveAlready = await yaraneLiveHasRows(trId);
     if (liveAlready) {
+      const { excludeSavedMohebFromLive } = await import("@/lib/lab/moheb-return");
+      await excludeSavedMohebFromLive("yarane", trId);
       mohebLivePending = await countLiveMohebMatches("yarane", trId);
     } else {
       // Custom promote skips Moheb returns and supply-2 people saved as
@@ -1026,7 +1027,7 @@ export async function labApproveYarane(trId: number) {
     mohebLivePending,
     message:
       mohebLivePending
-        ? `تایید شد — ${mohebLivePending.toLocaleString("fa-IR")} ردیف برگشتی محب از قبل در جدول اصلی است`
+        ? `تایید شد — ${mohebLivePending.toLocaleString("fa-IR")} ردیف برگشتی محب به‌خاطر تطبیق غیریکتا در جدول اصلی ماند`
         : method === "unc-node"
         ? `تایید شد — فایل روی مسیر ارمغان نوشته شد (${key2})`
         : `تایید شد — ListExporMarakez فایل را ساخت (${key2})`,

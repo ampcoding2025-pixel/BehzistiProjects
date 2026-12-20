@@ -48,20 +48,20 @@ export function isKnownYaraneSupply(supplyLocationId: number) {
 }
 
 /**
- * Yarane pipeline aligned to Mostamari ops order:
- * Sayah → draft calc → report → payList → diskette → سامانه محب → approve → مالی
+ * Yarane pipeline:
+ * preprocess → Sayah → draft calc → report → سامانه محب → ارسال نامه → آماده پرداخت
+ * Diskette download stays available on every step after calculation.
  */
 export const WIZARD_STEPS = [
   { id: "family", label: "خانواده دیسکت", optional: false },
   { id: "type", label: "محل تأمین اعتبار", optional: false },
+  { id: "shebaPreprocess", label: "پیش‌پردازش شبا و شناسه", optional: false },
   { id: "sayahMatch", label: "تطبیق شبا", optional: false },
   { id: "calculate", label: "محاسبه پیش‌نویس", optional: false },
   { id: "report", label: "گزارش پیش‌نویس", optional: false },
-  { id: "payList", label: "لیست پرداخت", optional: false },
-  { id: "diskette", label: "دیسکت بانک", optional: true },
   { id: "moheb", label: "سامانه محب", optional: true },
-  { id: "finalApprove", label: "تایید و ارتقا", optional: false },
-  { id: "financial", label: "مالی", optional: true },
+  { id: "letterSend", label: "ارسال نامه", optional: false },
+  { id: "readyPay", label: "آماده پرداخت", optional: false },
 ] as const;
 
 export type WizardStepId = (typeof WIZARD_STEPS)[number]["id"];
@@ -70,10 +70,11 @@ export type WizardStepId = (typeof WIZARD_STEPS)[number]["id"];
 export function normalizeWizardStep(raw: string | null | undefined): WizardStepId {
   const id = String(raw || "").trim();
   if (id === "check" || id === "thresholds") return "report";
-  if (id === "list") return "payList";
-  if (id === "approve") return "finalApprove";
+  if (id === "list" || id === "payList" || id === "diskette") return "report";
+  if (id === "approve" || id === "finalApprove") return "moheb";
+  if (id === "financial") return "readyPay";
   if (WIZARD_STEPS.some((s) => s.id === id)) return id as WizardStepId;
-  return "sayahMatch";
+  return "shebaPreprocess";
 }
 
 /** Infer where to open the wizard for an existing MakeOver transaction. */
@@ -83,9 +84,9 @@ export function inferWizardStep(opts: {
   approved?: boolean;
 }): WizardStepId {
   const hasList = opts.key2 != null && String(opts.key2).trim() !== "";
-  if (opts.approved || hasList) return "financial";
+  if (opts.approved || hasList) return "readyPay";
   if (Number(opts.payedRows) > 0) return "report";
-  return "sayahMatch";
+  return "shebaPreprocess";
 }
 
 export function nextWizardStep(id: WizardStepId): WizardStepId | null {

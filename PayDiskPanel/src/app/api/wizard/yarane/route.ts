@@ -21,6 +21,11 @@ import {
   labYaraneThresholds,
 } from "@/lib/lab/writes";
 import {
+  assertYaraneCreateAllowed,
+  listYaraneSchedule,
+  yaraneTransactionWrittenToMain,
+} from "@/lib/lab/yarane-schedule";
+import {
   clearYaraneDeviationCache,
   labYaraneShebaDeviations,
 } from "@/lib/sayah/yarane-deviations";
@@ -48,7 +53,7 @@ export async function GET(req: Request) {
 
   const base = {
     ok: true as const,
-    labWrites: labWritesEnabled(),
+    labWrites: await labWritesEnabled(),
     calcDraft: isCalcDraftEnabled(),
     db: getDbTarget(),
     dbLabel: getActiveDbLabel(),
@@ -63,8 +68,33 @@ export async function GET(req: Request) {
       canDownloadDiskette: access.canDownloadDiskette,
       canDownloadDraft: access.canDownloadDraft,
       canObserve: access.canObserve,
+      canCancel: access.canCancel,
     },
   };
+
+  if (action === "schedule") {
+    try {
+      const raw = (url.searchParams.get("supplyIds") || "")
+        .split(",")
+        .map((n) => Number(n.trim()))
+        .filter((n) => Number.isFinite(n) && n > 0);
+      const rows = (await listYaraneSchedule()).filter(
+        (row) =>
+          (!raw.length || raw.includes(row.supplyLocationId)) &&
+          canUseSupply(access, row.supplyLocationId),
+      );
+      return NextResponse.json({ ...base, ok: true, rows });
+    } catch (err) {
+      return NextResponse.json(
+        {
+          ...base,
+          ok: false,
+          message: err instanceof Error ? err.message : String(err),
+        },
+        { status: 500 },
+      );
+    }
+  }
 
   if (trId > 0 && action === "compare") {
     try {
@@ -129,6 +159,7 @@ export async function GET(req: Request) {
         sampleTotal: t.payedRows > 0 ? t.payedRows : effectivePayed,
         supplies: [],
         approved: t.approved,
+        writtenToMain: hasLive,
         paySource,
         step: normalizeWizardStep(step),
       },
@@ -151,7 +182,7 @@ type Body = {
   date?: string;
   description?: string;
   supplyLocationId?: number;
-  /** Multi-supply calc (CalculateMarakezYarane / draft append). */
+  /** Multi-supply create and calc. */
   supplyLocationIds?: number[];
   trId?: number;
   page?: number;
@@ -189,9 +220,10 @@ export async function POST(req: Request) {
     "sheba_deviations",
     "thresholds",
     "compare",
+    "mostamari_overlap",
   ]);
 
-  if (!labWritesEnabled() && !readOnlyActions.has(action)) {
+  if (!(await labWritesEnabled()) && !readOnlyActions.has(action)) {
     return NextResponse.json(
       {
         ok: false,
@@ -210,11 +242,33 @@ export async function POST(req: Request) {
         if (!access.canCreate) {
           return forbidden("ایجاد تراکنش برای این کاربر مجاز نیست");
         }
-        const supply = body.supplyLocationId
-          ? Number(body.supplyLocationId)
-          : 0;
-        if (supply && !canUseSupply(access, supply)) {
-          return forbidden("این نوع تراکنش برای شما مجاز نیست");
+        const supplyIds = [
+          ...new Set(
+            (
+              Array.isArray(body.supplyLocationIds) && body.supplyLocationIds.length
+                ? body.supplyLocationIds
+                : [body.supplyLocationId]
+            )
+              .map((n) => Number(n))
+              .filter((n) => Number.isFinite(n) && n > 0),
+          ),
+        ];
+        const supply = supplyIds[0] || 0;
+        for (const id of supplyIds) {
+          if (!canUseSupply(access, id)) {
+            return forbidden("این نوع تراکنش برای شما مجاز نیست");
+          }
+        }
+        try {
+          await assertYaraneCreateAllowed(supplyIds);
+        } catch (err) {
+          return NextResponse.json(
+            {
+              ok: false,
+              message: err instanceof Error ? err.message : String(err),
+            },
+            { status: 400 },
+          );
         }
         const result = await labCreateYaraneTransaction({
           title: String(body.title || ""),
@@ -226,7 +280,7 @@ export async function POST(req: Request) {
         return NextResponse.json({
           ok: true,
           db: getDbTarget(),
-          labWrites: labWritesEnabled(),
+          labWrites: await labWritesEnabled(),
           by: user.username,
           result,
         });
@@ -266,7 +320,7 @@ export async function POST(req: Request) {
         return NextResponse.json({
           ok: true,
           db: getDbTarget(),
-          labWrites: labWritesEnabled(),
+          labWrites: await labWritesEnabled(),
           by: user.username,
           result,
         });
@@ -280,7 +334,7 @@ export async function POST(req: Request) {
         return NextResponse.json({
           ok: true,
           db: getDbTarget(),
-          labWrites: labWritesEnabled(),
+          labWrites: await labWritesEnabled(),
           result,
         });
       }
@@ -299,7 +353,36 @@ export async function POST(req: Request) {
         return NextResponse.json({
           ok: true,
           db: getDbTarget(),
-          labWrites: labWritesEnabled(),
+          labWrites: await labWritesEnabled(),
+          result,
+        });
+      }
+      case "mostamari_overlap": {
+        if (!canUseSupply(access, 2)) {
+          return forbidden("این نوع تراکنش برای شما مجاز نیست");
+        }
+        if (access.allowedMostamariIds !== null) {
+          const { MOSTAMARI_TYPES } = await import("@/lib/mostamari/types");
+          const allowed = MOSTAMARI_TYPES.some(
+            (t) =>
+              [37, 40, 43].includes(Number(t.supplyLocationId)) &&
+              access.allowedMostamariIds!.includes(t.id),
+          );
+          if (!allowed) {
+            return forbidden("دسترسی مستمری برای این گزارش کافی نیست");
+          }
+        }
+        const { listYaraneMostamariOverlap } = await import(
+          "@/lib/lab/yarane-mostamari-overlap"
+        );
+        const result = await listYaraneMostamariOverlap(Number(body.trId), {
+          page: body.page,
+          pageSize: body.pageSize ?? 10,
+        });
+        return NextResponse.json({
+          ok: true,
+          db: getDbTarget(),
+          labWrites: await labWritesEnabled(),
           result,
         });
       }
@@ -316,7 +399,7 @@ export async function POST(req: Request) {
         return NextResponse.json({
           ok: true,
           db: getDbTarget(),
-          labWrites: labWritesEnabled(),
+          labWrites: await labWritesEnabled(),
           result,
         });
       }
@@ -338,7 +421,7 @@ export async function POST(req: Request) {
         return NextResponse.json({
           ok: true,
           db: getDbTarget(),
-          labWrites: labWritesEnabled(),
+          labWrites: await labWritesEnabled(),
           result,
         });
       }
@@ -362,22 +445,29 @@ export async function POST(req: Request) {
         return NextResponse.json({
           ok: true,
           db: getDbTarget(),
-          labWrites: labWritesEnabled(),
+          labWrites: await labWritesEnabled(),
           by: user.username,
           result,
         });
       }
       case "cancel": {
-        if (!access.canCreate && !access.canApprove) {
-          return forbidden("لغو تراکنش برای این کاربر مجاز نیست");
+        const cancelTrId = Number(body.trId);
+        const written = await yaraneTransactionWrittenToMain(cancelTrId);
+        if (written && access.role !== "admin") {
+          return forbidden(
+            "پس از تایید و نوشتن در جدول اصلی فقط ادمین می‌تواند تراکنش را لغو کند",
+          );
         }
-        const result = await labCancelYaraneTransaction(Number(body.trId), {
+        if (!written && access.role !== "admin" && !access.canCancel) {
+          return forbidden("لغو پیش‌نویس برای این کاربر مجاز نیست");
+        }
+        const result = await labCancelYaraneTransaction(cancelTrId, {
           deleteHeader: body.deleteHeader !== false,
         });
         return NextResponse.json({
           ok: true,
           db: getDbTarget(),
-          labWrites: labWritesEnabled(),
+          labWrites: await labWritesEnabled(),
           by: user.username,
           result,
         });

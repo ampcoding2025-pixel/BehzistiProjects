@@ -163,6 +163,63 @@ export type ShebaDownloadFix = {
   sheba: string;
 };
 
+/** Step label for a center that was saved in preprocess and/or Sayah. */
+export async function loadShebaReviewMarks(
+  trId: number,
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  try {
+    await ensureShebaReviewTables();
+    const pool = await getAppPool();
+    const sql = await getAppSql();
+    const preReq = pool.request();
+    preReq.input("trId", sql.Int, trId);
+    const pre = await preReq.query(`
+      SELECT CenterId
+      FROM ${PREPROCESS_TABLE}
+      WHERE TransactionId = @trId
+    `);
+    const preprocess = new Set(
+      (pre.recordset as Array<Record<string, unknown>>).map((row) =>
+        String(row.CenterId ?? "").trim(),
+      ),
+    );
+    const sayahReq = pool.request();
+    sayahReq.input("trId", sql.Int, trId);
+    const sayah = await sayahReq.query(`
+      SELECT CenterId, Label, StayedMismatch
+      FROM ${MISMATCH_TABLE}
+      WHERE TransactionId = @trId
+    `);
+    const sayahByCenter = new Map<string, { label: string; stayed: boolean }>();
+    for (const row of sayah.recordset as Array<Record<string, unknown>>) {
+      const id = String(row.CenterId ?? "").trim();
+      if (!id) continue;
+      sayahByCenter.set(id, {
+        label: String(row.Label || "").trim(),
+        stayed: Number(row.StayedMismatch) === 1,
+      });
+    }
+    for (const id of new Set([...preprocess, ...sayahByCenter.keys()])) {
+      if (!id) continue;
+      const parts: string[] = [];
+      if (preprocess.has(id)) parts.push("پیش‌پردازش");
+      const sayahMark = sayahByCenter.get(id);
+      if (sayahMark) {
+        const sayahLabel = sayahMark.label && sayahMark.label !== "سیاح"
+          ? `سیاح · ${sayahMark.label}`
+          : "سیاح";
+        parts.push(sayahLabel);
+        if (sayahMark.stayed) parts.push("مغایرت مانده");
+      }
+      map.set(id, parts.join(" · "));
+    }
+  } catch {
+    return map;
+  }
+  return map;
+}
+
 /** Saved corrections for diskette download. Empty map if the review was never saved. */
 export async function loadShebaDownloadFixes(
   trId: number,

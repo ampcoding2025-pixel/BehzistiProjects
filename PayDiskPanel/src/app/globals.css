@@ -93,6 +93,31 @@ table.data th {
   background: #f7fafb;
 }
 
+.moheb-grid {
+  overflow-x: auto;
+}
+
+.moheb-grid table.data {
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+}
+
+.moheb-grid table.data th,
+.moheb-grid table.data td {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.moheb-grid table.data td:last-child,
+.moheb-grid table.data th:last-child,
+.moheb-grid table.data .moheb-error {
+  white-space: normal;
+  min-width: 16rem;
+  max-width: 28rem;
+}
+
 .sheba-review {
   width: 100%;
   min-width: 0;
@@ -117,6 +142,10 @@ table.data th {
 }
 
 .btn-step-continue {
+  margin-inline-start: auto;
+}
+
+.btn-step-end {
   margin-inline-start: auto;
 }
 

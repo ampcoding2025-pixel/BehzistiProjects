@@ -22,6 +22,10 @@ import type {
   MostamariExportIbnScope,
   MostamariExportNationScope,
 } from "@/lib/mostamari/export-formats";
+import {
+  loadShebaDownloadFixes,
+  loadShebaReviewMarks,
+} from "@/lib/sayah/sheba-review-store";
 
 export const MOHEB_RETURN_LABEL = "برگشتی از محب";
 export const MOHEB_RETURN_COL = "MohebReturn";
@@ -50,6 +54,13 @@ export type MohebReturnViewRow = {
   label: string;
   resolveStatus?: string;
   resolveNote?: string;
+  centerId?: string;
+  province?: string;
+  tel?: string;
+  address?: string;
+  email?: string;
+  /** پیش‌پردازش / سیاح, when this center was saved in those steps. */
+  reviewStep?: string;
 };
 
 export type MohebReturnState = {
@@ -304,6 +315,21 @@ export async function mohebReturnDraftFilter(
   if (!(await returnTableExists())) return "";
   const draft = draftTable(family);
   if (payTable === draft || payTable.endsWith("_Draft")) {
+    // یارانه دیسکت محب یک ردیف برای هر مرکز است؛ برگشتی همان مرکز همه افرادش را کنار می‌گذارد.
+    if (family === "yarane") {
+      return `AND NOT EXISTS (
+    SELECT 1
+    FROM ${RETURN_TABLE} AS mr WITH (NOLOCK)
+    INNER JOIN ${draft} AS d WITH (NOLOCK)
+      ON d.Id = mr.PayRowId AND d.TransactionId = mr.TransactionId
+    WHERE mr.Family = N'yarane'
+      AND mr.TransactionId = ${alias}.TransactionId
+      AND mr.PayRowId IS NOT NULL
+      AND mr.Matched = 1
+      AND mr.SourceTable LIKE N'%[_]Draft'
+      AND d.CenterId = ${alias}.CenterId
+  )`;
+    }
     return `AND NOT EXISTS (
     SELECT 1 FROM ${RETURN_TABLE} AS mr WITH (NOLOCK)
     WHERE mr.Family = N'${family}'
@@ -326,10 +352,7 @@ export async function mohebReturnDraftFilter(
       AND d.SupplyLocationId = ${alias}.SupplyLocationId
       AND LTRIM(RTRIM(ISNULL(${alias}.AccountNumber, N''))) = LTRIM(RTRIM(ISNULL(d.AccountNumber, N'')))
       AND ISNULL(${alias}.Money, 0) = ISNULL(d.Money, 0)`
-      : `d.PersonId = ${alias}.PersonId
-      AND d.CenterId = ${alias}.CenterId
-      AND LTRIM(RTRIM(ISNULL(${alias}.CenterAccount, N''))) = LTRIM(RTRIM(ISNULL(d.CenterAccount, N'')))
-      AND ISNULL(${alias}.UniverseSubsidy, 0) = ISNULL(d.UniverseSubsidy, 0)`;
+      : `d.CenterId = ${alias}.CenterId`;
 
   return `AND NOT EXISTS (
     SELECT 1
@@ -353,6 +376,28 @@ type ParsedErrorRow = {
   name: string;
   errorText: string;
 };
+
+function mohebErrorText(
+  family: MohebFamily,
+  fileError: string,
+  match: Candidate | null,
+  rejectedSheba: string,
+) {
+  const file = String(fileError || "").trim();
+  const parts = [file || "ستون خطا در فایل محب خالی است"];
+  if (!match) {
+    parts.push("این ردیف به لیست پرداخت وصل نشد");
+    return parts.join("؛ ");
+  }
+  if (family === "yarane") {
+    parts.push(
+      match.sheba && rejectedSheba && match.sheba !== rejectedSheba
+        ? `شبای ردشده با شبای دانلود فعلی فرق دارد؛ دانلود ${match.sheba}`
+        : "شبای ردشده همان شبای دانلود است",
+    );
+  }
+  return parts.join("؛ ");
+}
 
 function partitionOf(disketteRow: number, partSize: number) {
   if (!Number.isFinite(disketteRow) || disketteRow <= 0) {
@@ -402,6 +447,7 @@ function parseErrorWorkbook(buf: Buffer): ParsedErrorRow[] {
     "شناسه/کد ملی گیرنده/ذینفع",
     "شناسه/کد ملی گیرنده/ذی‌نفع",
     "کد ملی",
+    "کدملی",
     "شناسه ملی",
     "nid",
     "nationalid",
@@ -488,6 +534,8 @@ type Candidate = {
   account: string;
   money: number;
   supplyOrCenter: string;
+  /** Yarane: download sheba plus raw Account/IBN, so a Moheb reject of either can join. */
+  shebas?: string[];
 };
 
 type DisketteJoinOpts = {
@@ -816,35 +864,65 @@ async function loadYaraneDisketteAll(
       LTRIM(RTRIM(ISNULL(per.FirstName, N''))) AS FirstName,
       LTRIM(RTRIM(ISNULL(per.LastName, N''))) AS LastName,
       LTRIM(RTRIM(ISNULL(per.NID, N''))) AS NID,
-      LTRIM(RTRIM(ISNULL(cntr.NationalId, N''))) AS ReceiverNID,
-      ${YARANE_SHEBA_SQL} AS Sheba,
-      LTRIM(RTRIM(ISNULL(p.CenterAccount, N''))) AS AccountNumber,
-      CONVERT(bigint, ISNULL(p.UniverseSubsidy, 0)) AS Money,
-      LTRIM(RTRIM(ISNULL(cntr.CenterTitle, N''))) AS SupplyOrCenter
-    FROM ${payTable} AS p WITH (NOLOCK)
-    INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON p.CenterId = cntr.CenterId
-    INNER JOIN dbo.Person AS per WITH (NOLOCK) ON per.ID = p.PersonId
-    INNER JOIN dbo.CenterSubCatagory AS ssc WITH (NOLOCK)
-      ON ssc.CenterSubCatagoryId = cntr.CenterSubCatagoryId
-    WHERE p.TransactionId = @id
-      ${ibnPred}
-      ${nationPred(opts.nationScope, "per")}
+          LTRIM(RTRIM(ISNULL(cntr.NationalId, N''))) AS ReceiverNID,
+          ${YARANE_SHEBA_SQL} AS Sheba,
+          LTRIM(RTRIM(ISNULL(cntr.Account, N''))) AS CenterAccountRaw,
+          LTRIM(RTRIM(ISNULL(cntr.IBN, N''))) AS CenterIbnRaw,
+          LTRIM(RTRIM(ISNULL(p.CenterAccount, N''))) AS AccountNumber,
+          CONVERT(bigint, ISNULL(p.UniverseSubsidy, 0)) AS Money,
+          LTRIM(RTRIM(ISNULL(cntr.CenterTitle, N''))) AS SupplyOrCenter
+        FROM ${payTable} AS p WITH (NOLOCK)
+        INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON p.CenterId = cntr.CenterId
+        INNER JOIN dbo.Person AS per WITH (NOLOCK) ON per.ID = p.PersonId
+        INNER JOIN dbo.CenterSubCatagory AS ssc WITH (NOLOCK)
+          ON ssc.CenterSubCatagoryId = cntr.CenterSubCatagoryId
+        WHERE p.TransactionId = @id
+          ${ibnPred}
+          ${nationPred(opts.nationScope, "per")}
     ORDER BY p.Id DESC
   `);
-  return (rs.recordset as Array<Record<string, unknown>>).map(mapDisketteCandidate);
+  const fixes = await loadShebaDownloadFixes(trId);
+  return (rs.recordset as Array<Record<string, unknown>>).map((r) => {
+    const row = mapDisketteCandidate(r);
+    const saved = fixes.get(row.supplyOrCenterId);
+    const savedSheba = saved?.sheba && /^IR\d{24}$/.test(saved.sheba) ? saved.sheba : "";
+    const download = savedSheba || extractSheba(row.sheba) || shebaKey(row.sheba);
+    const shebas = [
+      download,
+      extractSheba(r.CenterAccountRaw),
+      extractSheba(r.CenterIbnRaw),
+      extractSheba(r.AccountNumber),
+      extractSheba(row.sheba),
+    ].filter((item, index, all) => item && all.indexOf(item) === index);
+    return {
+      ...row,
+      sheba: download || row.sheba,
+      nid: saved?.nid || row.nid,
+      receiverNid: saved?.nid || row.receiverNid,
+      shebas,
+    };
+  });
 }
 
-function dedupeErrorRows(errors: ParsedErrorRow[]): {
+function dedupeErrorRows(
+  errors: ParsedErrorRow[],
+  family: MohebFamily = "mostamari",
+): {
   rows: ParsedErrorRow[];
   removed: number;
 } {
   const map = new Map<string, ParsedErrorRow>();
   for (const err of errors) {
-    const key = err.sheba
-      ? `sheba:${err.sheba}`
-      : err.disketteRow
-        ? `row:${err.disketteRow}`
-        : `nid:${err.nid}|${err.account}|${err.money ?? ""}`;
+    // یارانه: چند مرکز می‌توانند یک شبای ردشده داشته باشند و مبلغشان فرق کند.
+    // حذف فقط وقتی همان سطر، همان شبا، همان شناسه و همان مبلغ دوباره آمده باشد.
+    const key =
+      family === "yarane" && err.sheba
+        ? `yarane:${err.sheba}|${err.nid}|${err.money ?? ""}|${err.disketteRow ?? ""}`
+        : err.sheba
+          ? `sheba:${err.sheba}`
+          : err.disketteRow
+            ? `row:${err.disketteRow}`
+            : `nid:${err.nid}|${err.account}|${err.money ?? ""}`;
     const prev = map.get(key);
     if (!prev) {
       map.set(key, { ...err });
@@ -1354,7 +1432,11 @@ async function loadLabeledView(
     account: String(r.AccountNumber || ""),
     money: r.Money == null ? null : Number(r.Money) || 0,
     supplyOrCenter: String(r.SupplyOrCenter || ""),
-    errorText: String(r.ErrorText || ""),
+    errorText:
+      String(r.ErrorText || "").trim() ||
+      (r.Matched
+        ? "ستون خطا در فایل محب خالی است"
+        : "ستون خطا در فایل محب خالی است؛ این ردیف به لیست پرداخت وصل نشد"),
     matched: !!r.Matched,
     label: String(r.Label || ""),
     resolveStatus: r.ResolveStatus == null ? "open" : String(r.ResolveStatus),
@@ -1416,11 +1498,103 @@ function mohebSavedMessage(
   return base;
 }
 
+function contactPart(value: unknown): string {
+  const text = String(value ?? "").trim();
+  if (!text) return "";
+  const lower = text.toLowerCase();
+  if (lower === "0" || lower === "-" || lower === "null" || lower === "ندارد") return "";
+  if (/^(\d)\1{5,}$/.test(text.replace(/\D/g, "")) && !text.includes("@")) return "";
+  return text;
+}
+
+function centerIdFromMohebRow(row: MohebReturnViewRow): string {
+  const direct = String(row.centerId || "").trim();
+  if (direct) return direct;
+  const fromTitle = String(row.supplyOrCenter || "").split("·")[0]?.trim() || "";
+  return /^\d+$/.test(fromTitle) ? fromTitle : "";
+}
+
+async function enrichYaraneMohebRows(
+  trId: number,
+  rows: MohebReturnViewRow[],
+): Promise<void> {
+  if (!rows.length) return;
+  const marks = await loadShebaReviewMarks(trId);
+  let payTable = "";
+  try {
+    payTable = await resolveCompareTable("yarane", trId);
+  } catch {
+    payTable = "";
+  }
+  const pool = await getReadPool();
+  const centers = new Map<
+    string,
+    { province: string; tel: string; address: string; email: string; nid: string; shebas: string[] }
+  >();
+  if (payTable) {
+    const req = pool.request();
+    req.timeout = 120_000;
+    req.input("id", sql.Int, trId);
+    const rs = await req.query(`
+      SELECT
+        CONVERT(nvarchar(20), cntr.CenterId) AS CenterId,
+        LTRIM(RTRIM(ISNULL(pr.ProvinceTitle, N''))) AS Province,
+        LTRIM(RTRIM(ISNULL(cntr.Tel, N''))) AS Tel,
+        LTRIM(RTRIM(ISNULL(cntr.Address, N''))) AS Address,
+        LTRIM(RTRIM(ISNULL(cntr.Email, N''))) AS Email,
+        LTRIM(RTRIM(ISNULL(cntr.NationalId, N''))) AS NationalId,
+        LTRIM(RTRIM(ISNULL(cntr.Account, N''))) AS Account,
+        LTRIM(RTRIM(ISNULL(cntr.IBN, N''))) AS IBN
+      FROM ${payTable} AS p WITH (NOLOCK)
+      INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON cntr.CenterId = p.CenterId
+      LEFT JOIN dbo.City AS cit WITH (NOLOCK) ON cit.CityId = cntr.CityID
+      LEFT JOIN dbo.Province AS pr WITH (NOLOCK) ON pr.ProvinceId = cit.ProvinceId
+      WHERE p.TransactionId = @id
+      GROUP BY
+        cntr.CenterId, pr.ProvinceTitle, cntr.Tel, cntr.Address, cntr.Email,
+        cntr.NationalId, cntr.Account, cntr.IBN
+    `);
+    for (const row of rs.recordset as Array<Record<string, unknown>>) {
+      const id = String(row.CenterId ?? "").trim();
+      if (!id) continue;
+      centers.set(id, {
+        province: contactPart(row.Province),
+        tel: contactPart(row.Tel),
+        address: contactPart(row.Address),
+        email: contactPart(row.Email),
+        nid: digits(row.NationalId),
+        shebas: [extractSheba(row.Account), extractSheba(row.IBN)].filter(Boolean),
+      });
+    }
+  }
+  for (const row of rows) {
+    let centerId = centerIdFromMohebRow(row);
+    if (!centerId && row.nid) {
+      const nid = digits(row.nid);
+      const sheba = shebaKey(row.sheba);
+      const hits = [...centers.entries()].filter(([, center]) => {
+        if (center.nid !== nid) return false;
+        if (!sheba) return true;
+        return center.shebas.includes(sheba) || center.shebas.length === 0;
+      });
+      if (hits.length === 1) centerId = hits[0]![0];
+    }
+    const center = centerId ? centers.get(centerId) : undefined;
+    row.centerId = centerId;
+    row.province = center?.province || "";
+    row.tel = center?.tel || "";
+    row.address = center?.address || "";
+    row.email = center?.email || "";
+    row.reviewStep = centerId ? marks.get(centerId) || "" : "";
+  }
+}
+
 export async function getMohebReturnState(
   family: MohebFamily,
   trId: number,
 ): Promise<MohebReturnState> {
   const rows = await loadLabeledView(family, trId);
+  if (family === "yarane") await enrichYaraneMohebRows(trId, rows);
   const livePending = await countLiveMohebMatches(family, trId);
   const saved = rows.filter((r) => r.matched).length;
   const excluded = await countMohebExcludedFromPayList(family, trId);
@@ -1527,7 +1701,7 @@ export async function applyMohebErrorFile(opts: {
   };
   const sourceTable = await resolveCompareTable(family, trId);
   const parsed = files.flatMap((buf) => parseErrorWorkbook(buf));
-  const deduped = dedupeErrorRows(parsed);
+  const deduped = dedupeErrorRows(parsed, family);
   const errors = deduped.rows;
 
   const disketteRows =
@@ -1536,18 +1710,37 @@ export async function applyMohebErrorFile(opts: {
       : await loadYaraneDisketteAll(trId, sourceTable, joinOpts);
   const byRow = new Map<number, Candidate>();
   const bySheba = new Map<string, Candidate[]>();
+  const centerSum = new Map<string, number>();
+  const centerRep = new Map<string, Candidate>();
+  const centerExcelRow = new Map<string, number>();
   for (const row of disketteRows) {
     if (row.disketteRow) byRow.set(row.disketteRow, row);
-    const sheba = candidateSheba(row);
-    if (!sheba) continue;
-    const list = bySheba.get(sheba) || [];
-    list.push(row);
-    bySheba.set(sheba, list);
+    if (family === "yarane") {
+      centerSum.set(
+        row.supplyOrCenterId,
+        (centerSum.get(row.supplyOrCenterId) || 0) + (row.money || 0),
+      );
+      if (!centerRep.has(row.supplyOrCenterId)) centerRep.set(row.supplyOrCenterId, row);
+    }
+    const keys =
+      family === "yarane" && row.shebas?.length
+        ? row.shebas
+        : [candidateSheba(row)].filter(Boolean);
+    for (const sheba of keys) {
+      const list = bySheba.get(sheba) || [];
+      list.push(row);
+      bySheba.set(sheba, list);
+    }
+  }
+  if (family === "yarane") {
+    const centerIds = [...centerRep.keys()].sort(
+      (a, b) => Number(a) - Number(b) || a.localeCompare(b),
+    );
+    // دیسکت محب یارانه با سربرگ در سطر ۱ و مراکز به ترتیب CenterId است.
+    centerIds.forEach((id, index) => centerExcelRow.set(id, index + 2));
   }
   const fileShebas = [...new Set(errors.map((err) => err.sheba).filter(Boolean))];
-  const diskShebas = new Set(
-    disketteRows.map((row) => candidateSheba(row)).filter(Boolean),
-  );
+  const diskShebas = new Set(bySheba.keys());
   if (fileShebas.length && diskShebas.size) {
     const overlap = fileShebas.filter((sheba) => diskShebas.has(sheba)).length;
     if (overlap === 0) {
@@ -1576,7 +1769,52 @@ export async function applyMohebErrorFile(opts: {
     let disketteRow: number | null = null;
     // Payment rows are joined on the preprocessed sheba. Row number is only a fallback
     // when the Moheb file has no sheba at all.
-    if (err.sheba) {
+    if (family === "yarane" && err.sheba) {
+      const hits = bySheba.get(err.sheba) || [];
+      let centers = [...new Set(hits.map((hit) => hit.supplyOrCenterId).filter(Boolean))];
+      if (err.nid) {
+        const nidCenters = centers.filter((id) => {
+          const rep = centerRep.get(id);
+          return (
+            !!rep &&
+            (nidKey(rep.receiverNid) === err.nid || nidKey(rep.nid) === err.nid)
+          );
+        });
+        if (nidCenters.length) centers = nidCenters;
+      }
+      if (err.money != null) {
+        const moneyCenters = centers.filter((id) => centerSum.get(id) === err.money);
+        if (moneyCenters.length) centers = moneyCenters;
+      }
+      if (err.disketteRow) {
+        const rowCenters = centers.filter(
+          (id) => centerExcelRow.get(id) === err.disketteRow,
+        );
+        if (rowCenters.length) centers = rowCenters;
+      }
+      centers = centers.filter((id) => !used.has(Number(id) || 0));
+      if (centers.length) {
+        for (const id of centers) {
+          const rep = centerRep.get(id);
+          if (!rep) continue;
+          used.add(Number(id) || 0);
+          const picked: Candidate = {
+            ...rep,
+            money: centerSum.get(id) || rep.money,
+            firstName: rep.supplyOrCenter || rep.firstName,
+            lastName: "",
+            supplyOrCenter: `${id} · ${rep.supplyOrCenter || ""}`.trim(),
+          };
+          rawMatches.push(picked);
+          resolvedRows.push({
+            err,
+            match: picked,
+            disketteRow: err.disketteRow || centerExcelRow.get(id) || rep.disketteRow,
+          });
+        }
+        continue;
+      }
+    } else if (err.sheba) {
       const hits = (bySheba.get(err.sheba) || []).filter(
         (hit) =>
           !used.has(hit.payRowId) &&
@@ -1625,11 +1863,12 @@ export async function applyMohebErrorFile(opts: {
       firstName: match?.firstName || nameParts[0] || "",
       lastName: match?.lastName || nameParts.slice(1).join(" ") || "",
       nid: match?.receiverNid || match?.nid || p.err.nid,
-      sheba: match?.sheba || p.err.sheba,
+      sheba: p.err.sheba || match?.sheba || "",
       account: match?.account || p.err.account,
       money: match?.money ?? p.err.money,
       supplyOrCenter: match?.supplyOrCenter || "",
-      errorText: (p.err.errorText || "").slice(0, 400),
+      centerId: match?.supplyOrCenterId || "",
+      errorText: mohebErrorText(family, p.err.errorText, match, p.err.sheba).slice(0, 400),
       matched: !!match,
       label: match ? MOHEB_RETURN_LABEL : "تطبیق نشد",
     };
@@ -1656,6 +1895,7 @@ export async function applyMohebErrorFile(opts: {
     await writeReturnRows(family, trId, storeTable, rows);
   }
 
+  if (family === "yarane") await enrichYaraneMohebRows(trId, rows);
   const labeledCount = rows.filter((r) => r.matched).length;
   const sourceFa = sourceTable.endsWith("_Draft") ? "پیش‌نویس" : "جدول اصلی";
   if (opts.save) {
@@ -1681,7 +1921,22 @@ export async function applyMohebErrorFile(opts: {
     labeledCount,
     rows,
     livePending,
-    message: `${labeledCount.toLocaleString("fa-IR")} ردیف نامنطبق از ${sourceFa} با شماره شبا پیدا شد. ${(disketteRows.length - labeledCount).toLocaleString("fa-IR")} ردیف ${sourceFa} با فایل محب مغایرت ندارد. ${deduped.removed.toLocaleString("fa-IR")} ردیف تکراری حذف شد`,
+    message:
+      family === "yarane"
+        ? (() => {
+            const matchedCenters = new Set(
+              rows.filter((row) => row.matched).map((row) => row.supplyOrCenter),
+            ).size;
+            const unmatched = rows.filter((row) => !row.matched).length;
+            const changed = rows.filter(
+              (row) => row.matched && row.errorText.includes("فرق دارد"),
+            ).length;
+            const same = rows.filter(
+              (row) => row.matched && row.errorText.includes("همان شبای دانلود"),
+            ).length;
+            return `${matchedCenters.toLocaleString("fa-IR")} مرکز ${sourceFa} با فایل محب پیدا شد. ${unmatched.toLocaleString("fa-IR")} ردیف فایل وصل نشد. ${changed.toLocaleString("fa-IR")} مرکز شبای ردشده با شبای دانلود فعلی فرق دارد. ${same.toLocaleString("fa-IR")} مرکز هنوز همان شبای ردشده را دارد. ${deduped.removed.toLocaleString("fa-IR")} ردیف تکراری حذف شد`;
+          })()
+        : `${labeledCount.toLocaleString("fa-IR")} ردیف نامنطبق از ${sourceFa} با شماره شبا پیدا شد. ${(disketteRows.length - labeledCount).toLocaleString("fa-IR")} ردیف ${sourceFa} با فایل محب مغایرت ندارد. ${deduped.removed.toLocaleString("fa-IR")} ردیف تکراری حذف شد`,
   };
 }
 

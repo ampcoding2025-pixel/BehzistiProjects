@@ -23,7 +23,23 @@ type MohebRow = {
   matched: boolean;
   label: string;
   resolveStatus?: string;
+  province?: string;
+  tel?: string;
+  address?: string;
+  email?: string;
+  reviewStep?: string;
 };
+
+function contactText(row: MohebRow) {
+  const parts = [row.tel, row.email, row.address]
+    .map((part) => String(part || "").trim())
+    .filter((part) => {
+      if (!part || part === "0" || part === "-" || part.toLowerCase() === "null") return false;
+      const digits = part.replace(/\D/g, "");
+      return !(digits.length >= 6 && /^(\d)\1+$/.test(digits) && !part.includes("@"));
+    });
+  return parts.join(" · ") || "—";
+}
 
 const PAGE_SIZE = 5;
 
@@ -107,6 +123,29 @@ export function MohebReturnStep({
     const start = (safePage - 1) * PAGE_SIZE;
     return rows.slice(start, start + PAGE_SIZE);
   }, [rows, safePage]);
+  const summary = useMemo(() => {
+    const matched = rows.filter((row) => row.matched);
+    const unmatched = rows.filter((row) => !row.matched);
+    const changed = matched.filter((row) => row.errorText.includes("فرق دارد"));
+    const same = matched.filter((row) => row.errorText.includes("همان شبای دانلود"));
+    const money = matched.reduce((sum, row) => sum + (Number(row.money) || 0), 0);
+    const byProvince = new Map<string, { count: number; money: number }>();
+    for (const row of matched) {
+      const key = String(row.province || "").trim() || "بدون استان";
+      const prev = byProvince.get(key) || { count: 0, money: 0 };
+      prev.count += 1;
+      prev.money += Number(row.money) || 0;
+      byProvince.set(key, prev);
+    }
+    return {
+      matched: matched.length,
+      unmatched: unmatched.length,
+      changed: changed.length,
+      same: same.length,
+      money,
+      provinces: [...byProvince.entries()].sort((a, b) => b[1].count - a[1].count),
+    };
+  }, [rows]);
   const savedTotalPages = Math.max(1, Math.ceil(savedRows.length / PAGE_SIZE) || 1);
   const savedSafePage = Math.min(savedPage, savedTotalPages);
   const savedPageRows = useMemo(() => {
@@ -334,11 +373,10 @@ export function MohebReturnStep({
           ذخیره به عنوان برگشتی
         </button>
         {downloadButton}
-        {cancelButton ? <span className="inline-flex">{cancelButton}</span> : null}
         {standalone ? null : (
         <button
           type="button"
-          className="btn btn-ghost btn-step-continue"
+          className="btn btn-ghost"
           disabled={locked || busy || unsavedPreview || confirmBlocked}
           title={
             unsavedPreview
@@ -350,6 +388,7 @@ export function MohebReturnStep({
           {confirmLabel}
         </button>
         )}
+        {cancelButton ? <span className="btn-step-end inline-flex">{cancelButton}</span> : null}
       </div>
       {files.length ? (
         <div className="rounded-xl border border-[var(--line)] px-3 py-2">
@@ -368,6 +407,40 @@ export function MohebReturnStep({
       ) : null}
       {error ? <p className="text-sm text-[var(--bad)]">{error}</p> : null}
       {message ? <p className="text-sm text-[var(--brand)]">{message}</p> : null}
+      {rows.length ? (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl border border-[var(--line)] p-3">
+            <div className="text-xs text-[var(--ink-soft)]">وصل‌شده</div>
+            <div className="font-semibold mt-1">{faNum(summary.matched)}</div>
+          </div>
+          <div className="rounded-xl border border-[var(--line)] p-3">
+            <div className="text-xs text-[var(--ink-soft)]">وصل‌نشده</div>
+            <div className="font-semibold mt-1">{faNum(summary.unmatched)}</div>
+          </div>
+          <div className="rounded-xl border border-[var(--line)] p-3">
+            <div className="text-xs text-[var(--ink-soft)]">شبا عوض شده / همان شبا</div>
+            <div className="font-semibold mt-1">
+              {faNum(summary.changed)} / {faNum(summary.same)}
+            </div>
+          </div>
+          <div className="rounded-xl border border-[var(--line)] p-3">
+            <div className="text-xs text-[var(--ink-soft)]">جمع مبلغ وصل‌شده</div>
+            <div className="font-semibold mt-1">{faNum(summary.money)}</div>
+          </div>
+          {family === "yarane" && summary.provinces.length ? (
+            <div className="rounded-xl border border-[var(--line)] p-3 sm:col-span-2 lg:col-span-4">
+              <div className="text-xs text-[var(--ink-soft)] mb-2">جمع استان</div>
+              <div className="flex flex-wrap gap-2 text-xs">
+                {summary.provinces.map(([name, item]) => (
+                  <span key={name} className="rounded-lg border border-[var(--line)] px-2 py-1">
+                    {name}: {faNum(item.count)} مرکز · {faNum(item.money)}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       {livePending > 0 ? (
         <div className="rounded-xl border border-[var(--line)] px-3 py-2 flex flex-wrap items-center gap-2">
           <p className="text-sm text-[var(--ink-soft)]">
@@ -407,7 +480,7 @@ export function MohebReturnStep({
             </Link>
           ) : null}
         </div>
-        <div className="requests-table w-full border border-[var(--line)] rounded-xl overflow-x-auto">
+        <div className="requests-table moheb-grid w-full border border-[var(--line)] rounded-xl overflow-x-auto">
           <table className="data text-xs">
             <thead>
               <tr>
@@ -416,8 +489,11 @@ export function MohebReturnStep({
                 <th>نام خانوادگی</th>
                 <th>کد ملی</th>
                 <th>شبا / حساب</th>
+                {family === "yarane" ? <th>استان</th> : null}
+                {family === "yarane" ? <th>تماس</th> : null}
+                {family === "yarane" ? <th>مرحله قبل</th> : null}
                 <th>مبلغ</th>
-                <th>شرح خطا</th>
+                <th className="moheb-error">شرح خطا</th>
                 <th>برچسب</th>
                 <th>وضعیت رفع</th>
               </tr>
@@ -430,15 +506,18 @@ export function MohebReturnStep({
                   <td>{r.lastName || "—"}</td>
                   <td dir="ltr">{r.nid || "—"}</td>
                   <td dir="ltr">{r.sheba || r.account || "—"}</td>
+                  {family === "yarane" ? <td>{r.province || "—"}</td> : null}
+                  {family === "yarane" ? <td>{contactText(r)}</td> : null}
+                  {family === "yarane" ? <td>{r.reviewStep || "—"}</td> : null}
                   <td dir="ltr">{r.money == null ? "—" : faNum(r.money)}</td>
-                  <td>{r.errorText || "—"}</td>
+                  <td className="moheb-error">{r.errorText || "—"}</td>
                   <td>{r.label || "—"}</td>
                   <td>{r.resolveStatus === "resolved" ? "رفع شده" : "باز"}</td>
                 </tr>
               ))}
               {!savedPageRows.length ? (
                 <tr>
-                  <td colSpan={9}>برگشتی ذخیره‌شده‌ای برای این تراکنش نیست</td>
+                  <td colSpan={family === "yarane" ? 12 : 9}>برگشتی ذخیره‌شده‌ای برای این تراکنش نیست</td>
                 </tr>
               ) : null}
             </tbody>
@@ -454,21 +533,22 @@ export function MohebReturnStep({
         ) : null}
       </div>
 
-      <div className="requests-table w-full border border-[var(--line)] rounded-xl overflow-x-auto">
+      <div className="requests-table moheb-grid w-full border border-[var(--line)] rounded-xl overflow-x-auto">
         <table className="data text-xs">
           <thead>
             <tr>
               <th>ردیف</th>
               <th>شماره سطر</th>
-              <th>پارت</th>
-              <th>ردیف پارت</th>
               <th>نام</th>
               <th>نام خانوادگی</th>
               <th>کد ملی</th>
               <th>شبا / حساب</th>
-              <th>محل / مرکز</th>
+                <th>محل / مرکز</th>
+              {family === "yarane" ? <th>استان</th> : null}
+              {family === "yarane" ? <th>تماس</th> : null}
+              {family === "yarane" ? <th>مرحله قبل</th> : null}
               <th>مبلغ</th>
-              <th>شرح خطا</th>
+              <th className="moheb-error">شرح خطا</th>
               <th>برگشتی محب</th>
             </tr>
           </thead>
@@ -477,23 +557,24 @@ export function MohebReturnStep({
               <tr key={`${r.rowNo}-${r.nid}-${r.sheba}`}>
                 <td>{faNum(r.rowNo)}</td>
                 <td>{r.disketteRow ? faNum(r.disketteRow) : "—"}</td>
-                <td>{r.partNo ? faNum(r.partNo) : "—"}</td>
-                <td>{r.partRow ? faNum(r.partRow) : "—"}</td>
                 <td>{r.firstName || "—"}</td>
                 <td>{r.lastName || "—"}</td>
                 <td dir="ltr">{r.nid || "—"}</td>
                 <td dir="ltr">{r.sheba || r.account || "—"}</td>
                 <td>{r.supplyOrCenter || "—"}</td>
+                {family === "yarane" ? <td>{r.province || "—"}</td> : null}
+                {family === "yarane" ? <td>{contactText(r)}</td> : null}
+                {family === "yarane" ? <td>{r.reviewStep || "—"}</td> : null}
                 <td dir="ltr">
                   {r.money == null ? "—" : faNum(r.money)}
                 </td>
-                <td>{r.errorText || "—"}</td>
+                <td className="moheb-error">{r.errorText || "—"}</td>
                 <td>{r.label || "—"}</td>
               </tr>
             ))}
             {!pageRows.length ? (
               <tr>
-                <td colSpan={12}>پس از بارگذاری فایل خطا، ردیف‌ها اینجا نمایش داده می‌شوند</td>
+                <td colSpan={family === "yarane" ? 13 : 10}>پس از بارگذاری فایل خطا، ردیف‌ها اینجا نمایش داده می‌شوند</td>
               </tr>
             ) : null}
           </tbody>

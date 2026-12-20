@@ -26,7 +26,7 @@ export async function execWhitelistedProc(
   const db = getActiveDbInfo();
   const dbLabel = `${db.host}/${db.database}`;
 
-  if (labWritesEnabled()) {
+  if (await labWritesEnabled()) {
     const trId = Number(params.TrId ?? params.TransactionId ?? params.trId);
     const supplyRaw = params.SupplyLocationId ?? params.supplyLocationId;
     const supplyLocationId =

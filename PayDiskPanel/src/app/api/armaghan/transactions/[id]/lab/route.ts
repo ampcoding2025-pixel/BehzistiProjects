@@ -21,12 +21,13 @@ type Body = {
 export async function GET() {
   const user = await getSessionUser();
   if (!user) return unauthorized();
+  const writes = await labWritesEnabled();
   return NextResponse.json({
     ok: true,
-    labWrites: labWritesEnabled(),
+    labWrites: writes,
     dbMode: getDbMode(),
     db: getDbTarget(),
-    note: labWritesEnabled()
+    note: writes
       ? isLabDb()
         ? "Lab: CalculateMarakezYarane + UPDATE Key2/Key3 مجاز است"
         : "تولید (155): نوشتن/محاسبه با حساب write فعال است"
@@ -42,7 +43,7 @@ export async function POST(
   if (!user) return unauthorized();
   if (!canRunWorker(user.role)) return forbidden("فقط اپراتور/ادمین");
 
-  if (!labWritesEnabled()) {
+  if (!(await labWritesEnabled())) {
     return NextResponse.json(
       {
         ok: false,

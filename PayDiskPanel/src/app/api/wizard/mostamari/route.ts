@@ -45,9 +45,9 @@ import {
   type MostamariTypeId,
 } from "@/lib/mostamari/types";
 
-function meta() {
+async function meta() {
   return {
-    labWrites: labWritesEnabled(),
+    labWrites: await labWritesEnabled(),
     calcDraft: isCalcDraftEnabled(),
     dbLabel: getActiveDbLabel(),
     db: getDbTarget(),
@@ -90,7 +90,7 @@ export async function GET(req: Request) {
       const typeId = (url.searchParams.get("typeId") || "") as MostamariTypeId;
       return NextResponse.json({
         ok: true,
-        ...meta(),
+        ...(await meta()),
         types: allowedTypes,
         access: accessPayload,
         pipeline: pipelineForType(typeId || null),
@@ -101,7 +101,7 @@ export async function GET(req: Request) {
       const data = await mostamariIbnDuplicates(
         Number(url.searchParams.get("limit") || 50),
       );
-      return NextResponse.json({ ...data, ...meta(), ok: true });
+      return NextResponse.json({ ...data, ...(await meta()), ok: true });
     }
 
     if (trId > 0 && action === "review") {
@@ -111,7 +111,7 @@ export async function GET(req: Request) {
         includeAlive: url.searchParams.get("alive") === "1",
         includeSample: url.searchParams.get("sample") === "1",
       });
-      return NextResponse.json({ ...data, ...meta(), ok: true });
+      return NextResponse.json({ ...data, ...(await meta()), ok: true });
     }
 
     if (trId > 0 && action === "list") {
@@ -147,7 +147,7 @@ export async function GET(req: Request) {
           personId: url.searchParams.get("personId"),
         },
       });
-      return NextResponse.json({ ...data, ...meta(), ok: true });
+      return NextResponse.json({ ...data, ...(await meta()), ok: true });
     }
 
     if (trId > 0 && action === "hold-count") {
@@ -167,34 +167,34 @@ export async function GET(req: Request) {
         pageSize: Number(url.searchParams.get("pageSize") || 20),
         q: url.searchParams.get("q") || undefined,
       });
-      return NextResponse.json({ ...data, ...meta(), ok: true });
+      return NextResponse.json({ ...data, ...(await meta()), ok: true });
     }
 
     if (trId > 0 && action === "list-count") {
       const data = await mostamariPaymentListCount(trId, {
         excludeMoheb: url.searchParams.get("excludeMoheb") === "1",
       });
-      return NextResponse.json({ ...data, ...meta(), ok: true });
+      return NextResponse.json({ ...data, ...(await meta()), ok: true });
     }
 
     if (trId > 0 && action === "calc-progress") {
       const data = await mostamariCalcProgress(trId);
-      return NextResponse.json({ ...data, ...meta(), ok: true });
+      return NextResponse.json({ ...data, ...(await meta()), ok: true });
     }
 
     if (trId > 0 && action === "approve-progress") {
       const data = await mostamariApproveProgress(trId);
-      return NextResponse.json({ ...data, ...meta(), ok: true });
+      return NextResponse.json({ ...data, ...(await meta()), ok: true });
     }
 
     if (trId > 0 && action === "compare") {
       const data = await compareMostamariCalculation(trId);
-      return NextResponse.json({ ...data, ...meta(), ok: true });
+      return NextResponse.json({ ...data, ...(await meta()), ok: true });
     }
 
     if (trId > 0 && action === "compare-draft") {
       const data = await compareMostamariDraftVsLive(trId);
-      return NextResponse.json({ ...data, ...meta(), ok: true });
+      return NextResponse.json({ ...data, ...(await meta()), ok: true });
     }
 
     if (trId > 0 && action === "assert-sp") {
@@ -206,7 +206,7 @@ export async function GET(req: Request) {
         peerTrId,
         typeId: typeId || null,
       });
-      return NextResponse.json({ ...data, ...meta(), ok: true });
+      return NextResponse.json({ ...data, ...(await meta()), ok: true });
     }
 
     if (trId > 0 && action === "pair-diff") {
@@ -216,7 +216,7 @@ export async function GET(req: Request) {
         peer,
         Number(url.searchParams.get("limit") || 30),
       );
-      return NextResponse.json({ ...data, ...meta(), ok: true });
+      return NextResponse.json({ ...data, ...(await meta()), ok: true });
     }
 
     if (trId > 0 && action === "missing-ibn") {
@@ -226,7 +226,7 @@ export async function GET(req: Request) {
         Number(url.searchParams.get("limit") || 40),
         (typeRaw || null) as MostamariTypeId | null,
       );
-      return NextResponse.json({ ...data, ...meta(), ok: true });
+      return NextResponse.json({ ...data, ...(await meta()), ok: true });
     }
 
     if (trId > 0) {
@@ -236,7 +236,7 @@ export async function GET(req: Request) {
         "") as MostamariTypeId | "";
       return NextResponse.json({
         ...data,
-        ...meta(),
+        ...(await meta()),
         types: allowedTypes,
         access: accessPayload,
         pipeline: pipelineForType(typeId || null),
@@ -246,7 +246,7 @@ export async function GET(req: Request) {
 
     return NextResponse.json({
       ok: true,
-      ...meta(),
+      ...(await meta()),
       types: allowedTypes,
       access: accessPayload,
       note: isLabDb()
@@ -356,7 +356,7 @@ export async function POST(req: Request) {
       });
     }
 
-    if (!labWritesEnabled()) {
+    if (!(await labWritesEnabled())) {
       return NextResponse.json(
         {
           ok: false,

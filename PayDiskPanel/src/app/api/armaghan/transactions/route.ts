@@ -130,8 +130,8 @@ export async function GET(req: Request) {
       db: getDbTarget(),
       dbLabel: getActiveDbLabel(),
       mode: getDbMode(),
-      readonly: !labWritesEnabled(),
-      labWrites: labWritesEnabled(),
+      readonly: !(await labWritesEnabled()),
+      labWrites: await labWritesEnabled(),
       ...result,
     });
   } catch (err) {

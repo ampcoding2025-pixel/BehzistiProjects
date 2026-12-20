@@ -23,10 +23,18 @@ import {
   YARANE_ARMAGHAN_LIST_SELECT,
 } from "@/lib/lab/yarane-export";
 import { buildYaraneCenterReport } from "@/lib/lab/yarane-center-report";
+import {
+  countMultiSupplyCenters,
+  countSavedMultiSupplyPersons,
+  deleteSavedMultiSupplyPersons,
+  moveSupply2MultiSupplyPersons,
+  yaraneSupply2OverlapExcludeSql,
+} from "@/lib/lab/persons-with-multiple-supply-id";
 
 /** True when the active DB may create/calculate/mark list (lab or HQ writes). */
-export function labWritesEnabled() {
-  return targetAllowsWrites();
+export async function labWritesEnabled() {
+  const { ensureActiveTarget } = await import("@/lib/db/pool");
+  return targetAllowsWrites(await ensureActiveTarget());
 }
 
 /**
@@ -114,13 +122,19 @@ export async function labCalculateYarane(
 
   // Live already written → dry-run only (no Draft INSERT).
   if (isCalcDraftEnabled() && (await yaraneLiveHasRows(trId))) {
+    await moveSupply2MultiSupplyPersons(trId);
     const pool = await getReadPool();
     const started = Date.now();
+    const overlapPred = await yaraneSupply2OverlapExcludeSql(
+      "dbo.PayedMakeOvers",
+      "p",
+    );
     const liveRs = await pool.request().input("id", sql.Int, trId).query(`
       SELECT COUNT(*) AS payedRows,
              COUNT(DISTINCT MakeOverSupplyLocationId) AS supplyCount
-      FROM dbo.PayedMakeOvers WITH (NOLOCK)
-      WHERE TransactionId = @id
+      FROM dbo.PayedMakeOvers AS p WITH (NOLOCK)
+      WHERE p.TransactionId = @id
+        ${overlapPred}
     `);
     const payedRows = Number(liveRs.recordset[0]?.payedRows || 0);
     const supplyCount = Number(liveRs.recordset[0]?.supplyCount || 0);
@@ -177,6 +191,9 @@ export async function labCalculateYarane(
   } catch {
     /* soft */
   }
+  const overlapMove = await moveSupply2MultiSupplyPersons(trId, {
+    rebuild: true,
+  });
   const payTable = await resolveYaranePayTable(trId);
 
   const pool = await getWritePool();
@@ -203,7 +220,11 @@ export async function labCalculateYarane(
     rowsAffected,
     payedRows,
     supplyCount,
-    message: `${proc} اجرا شد — ${supplyIds.length.toLocaleString("fa-IR")} محل تأمین · ${isCalcDraftEnabled() ? "پیش‌نویس" : "PayedMakeOvers"}=${payedRows.toLocaleString("fa-IR")}`,
+    excludedMultiSupply: overlapMove.savedPeople,
+    message:
+      overlapMove.savedPeople > 0
+        ? `${proc} اجرا شد — ${supplyIds.length.toLocaleString("fa-IR")} محل تأمین · ${isCalcDraftEnabled() ? "پیش‌نویس" : "PayedMakeOvers"}=${payedRows.toLocaleString("fa-IR")} · ${overlapMove.savedPeople.toLocaleString("fa-IR")} نفر مشترک با مستمری ۳۷، ۴۰ یا ۴۳ از محل تأمین ۲ کنار گذاشته شد`
+        : `${proc} اجرا شد — ${supplyIds.length.toLocaleString("fa-IR")} محل تأمین · ${isCalcDraftEnabled() ? "پیش‌نویس" : "PayedMakeOvers"}=${payedRows.toLocaleString("fa-IR")}`,
   };
 }
 
@@ -496,7 +517,9 @@ export async function labReviewYarane(
   const offset = (page - 1) * pageSize;
   const includeSample = opts?.includeSample !== false;
 
+  await moveSupply2MultiSupplyPersons(trId);
   const payTable = await resolveYaranePayTable(trId);
+  const overlapPred = await yaraneSupply2OverlapExcludeSql(payTable, "p");
 
   const hdr = pool.request();
   hdr.input("id", sql.BigInt, trId);
@@ -512,10 +535,12 @@ export async function labReviewYarane(
     SELECT
       COUNT(*) AS payedRows,
       COUNT(DISTINCT MakeOverSupplyLocationId) AS supplyCount,
+      COUNT(DISTINCT p.CenterId) AS centerCount,
       -- Match ListExporMarakez / دیسکت Money (UniverseSubsidy only)
       SUM(CONVERT(bigint, ISNULL(UniverseSubsidy,0))) AS subsidySum
-    FROM ${payTable} WITH (NOLOCK)
-    WHERE TransactionId = @id
+    FROM ${payTable} AS p WITH (NOLOCK)
+    WHERE p.TransactionId = @id
+      ${overlapPred}
   `);
 
   const a = aggregates.recordset[0] || {};
@@ -537,10 +562,11 @@ export async function labReviewYarane(
       INNER JOIN dbo.Person AS per WITH (NOLOCK) ON per.ID = mo.PersonId
       WHERE ISNULL(per.IsDead, 0) = 1
         AND mo.MakeOverSupplyLocationId IN (
-          SELECT DISTINCT MakeOverSupplyLocationId
-          FROM ${payTable} WITH (NOLOCK)
-          WHERE TransactionId = @id
-            AND MakeOverSupplyLocationId IS NOT NULL
+          SELECT DISTINCT p.MakeOverSupplyLocationId
+          FROM ${payTable} AS p WITH (NOLOCK)
+          WHERE p.TransactionId = @id
+            AND p.MakeOverSupplyLocationId IS NOT NULL
+            ${overlapPred}
         )
     `);
     deadCount = Number(deadRs.recordset[0]?.deadCount || 0);
@@ -556,6 +582,7 @@ export async function labReviewYarane(
       header: header.recordset[0],
       payedRows: 0,
       supplyCount: 0,
+      centerCount: 0,
       subsidySum: 0,
       deadCount,
       deadSubsidySum,
@@ -567,6 +594,7 @@ export async function labReviewYarane(
       totalPages: 1,
       readyToApprove: false,
       centerReport: null,
+      overlapCenterCount: await countMultiSupplyCenters(trId),
       message: "هنوز ردیف محاسبه‌ای نیست — محاسبه را اجرا کنید",
     };
   }
@@ -583,6 +611,7 @@ export async function labReviewYarane(
     LEFT JOIN dbo.MakeOverSupplyLocation s WITH (NOLOCK)
       ON s.MakeOverSupplyLocationId = p.MakeOverSupplyLocationId
     WHERE p.TransactionId = @id
+      ${overlapPred}
     GROUP BY p.MakeOverSupplyLocationId, s.MakeOverSupplyLocationTitle
     ORDER BY COUNT_BIG(*) DESC
   `);
@@ -605,6 +634,7 @@ export async function labReviewYarane(
       INNER JOIN dbo.City WITH (NOLOCK) ON Center.CityID = City.CityId
       INNER JOIN dbo.Province WITH (NOLOCK) ON City.ProvinceId = Province.ProvinceId
       WHERE p.TransactionId = @id
+        ${overlapPred}
       ORDER BY p.Id DESC
       OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
     `);
@@ -626,6 +656,7 @@ export async function labReviewYarane(
     header: header.recordset[0],
     payedRows,
     supplyCount: Number(a.supplyCount || 0),
+    centerCount: Number(a.centerCount || 0),
     subsidySum: Number(a.subsidySum || 0),
     deadCount,
     deadSubsidySum,
@@ -637,7 +668,12 @@ export async function labReviewYarane(
     totalPages,
     readyToApprove: payedRows > 0,
     centerReport,
-    message: `${payedRows.toLocaleString("fa-IR")} ردیف محاسبه آماده بررسی است`,
+    excludedMultiSupply: await countSavedMultiSupplyPersons(trId),
+    overlapCenterCount: await countMultiSupplyCenters(trId),
+    message:
+      (await countSavedMultiSupplyPersons(trId)) > 0
+        ? `${payedRows.toLocaleString("fa-IR")} ردیف محاسبه آماده بررسی است · ${(await countSavedMultiSupplyPersons(trId)).toLocaleString("fa-IR")} نفر مشترک با مستمری ۳۷، ۴۰ یا ۴۳ از پرداخت محل تأمین ۲ کنار گذاشته شد`
+        : `${payedRows.toLocaleString("fa-IR")} ردیف محاسبه آماده بررسی است`,
   };
 }
 
@@ -660,6 +696,7 @@ export async function labYaranePersonList(
   const offset = (page - 1) * pageSize;
   const started = Date.now();
 
+  await moveSupply2MultiSupplyPersons(trId);
   const payTable =
     opts?.excludeMoheb && (await yaraneDraftHasRows(trId))
       ? "dbo.PayedMakeOvers_Draft"
@@ -668,6 +705,7 @@ export async function labYaranePersonList(
   const mohebPred = opts?.excludeMoheb
     ? await mohebReturnDraftFilter("yarane", payTable, "p")
     : "";
+  const overlapPred = await yaraneSupply2OverlapExcludeSql(payTable, "p");
   const countReq = pool.request();
   countReq.timeout = 60_000;
   countReq.input("id", sql.Int, trId);
@@ -679,6 +717,7 @@ export async function labYaranePersonList(
     FROM ${payTable} AS p WITH (NOLOCK)
     WHERE p.TransactionId = @id
       ${mohebPred}
+      ${overlapPred}
   `
       : `
     SELECT COUNT(*) AS total
@@ -688,6 +727,7 @@ export async function labYaranePersonList(
     WHERE p.TransactionId = @id
       ${ibnPred}
       ${mohebPred}
+      ${overlapPred}
   `,
   );
   const total = Number(countRs.recordset[0]?.total || 0);
@@ -714,6 +754,7 @@ export async function labYaranePersonList(
     WHERE p.TransactionId = @id
       ${ibnPred.replace(/Center\./g, "cntr.")}
       ${mohebPred}
+      ${overlapPred}
     ORDER BY p.Id DESC
     OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
   `);
@@ -884,15 +925,20 @@ export async function labApproveYarane(trId: number) {
   }
 
   // Promote draft → live PayedMakeOvers before Key2 / diskette (Armaghan path needs live).
+  // If live rows were written earlier, do not rewrite them here. Saved Moheb
+  // returns are removed only after the operator confirms.
+  let mohebLivePending = 0;
+  await moveSupply2MultiSupplyPersons(trId);
   if (isCalcDraftEnabled() && (await yaraneDraftHasRows(trId))) {
-    const { listMohebReturnIds, promoteDraftExcludingMoheb } = await import(
-      "@/lib/lab/moheb-return"
-    );
-    const mohebIds = await listMohebReturnIds("yarane", trId);
-    if (mohebIds.length) {
-      await promoteDraftExcludingMoheb("yarane", trId);
+    const { promoteDraftExcludingMoheb, countLiveMohebMatches } =
+      await import("@/lib/lab/moheb-return");
+    const liveAlready = await yaraneLiveHasRows(trId);
+    if (liveAlready) {
+      mohebLivePending = await countLiveMohebMatches("yarane", trId);
     } else {
-      await labExecProc("PromoteYaraneDraft", { trId });
+      // Custom promote skips Moheb returns and supply-2 people saved as
+      // multi-supply. PromoteYaraneDraft copies every draft row.
+      await promoteDraftExcludingMoheb("yarane", trId);
     }
   }
 
@@ -914,6 +960,7 @@ export async function labApproveYarane(trId: number) {
       payedRows: review.payedRows,
       listMs: Date.now() - started,
       ms: Date.now() - started,
+      mohebLivePending,
       message: `تایید شد — Key2=${key2} (نوشتن دیسکت ارمغان غیرفعال است)`,
     };
   }
@@ -934,6 +981,11 @@ export async function labApproveYarane(trId: number) {
   } catch (uncErr) {
     errors.push(uncErr instanceof Error ? uncErr.message : String(uncErr));
     try {
+      if (mohebLivePending > 0) {
+        throw new Error(
+          `ListExporMarakez استفاده نشد چون ${mohebLivePending.toLocaleString("fa-IR")} ردیف برگشتی محب هنوز در جدول اصلی است`,
+        );
+      }
       const exported = await labListExporMarakez(trId, key2);
       method = "list-expor-marakez";
       uncPath = exported.uncPath;
@@ -971,8 +1023,11 @@ export async function labApproveYarane(trId: number) {
     payedRows: review.payedRows,
     listMs: Date.now() - started,
     ms: Date.now() - started,
+    mohebLivePending,
     message:
-      method === "unc-node"
+      mohebLivePending
+        ? `تایید شد — ${mohebLivePending.toLocaleString("fa-IR")} ردیف برگشتی محب از قبل در جدول اصلی است`
+        : method === "unc-node"
         ? `تایید شد — فایل روی مسیر ارمغان نوشته شد (${key2})`
         : `تایید شد — ListExporMarakez فایل را ساخت (${key2})`,
   };
@@ -1004,7 +1059,8 @@ export async function labCancelYaraneTransaction(
     }
   }
   const { deleteMohebReturns } = await import("@/lib/lab/moheb-return");
-  await deleteMohebReturns("yarane", trId).catch(() => 0);
+  await deleteMohebReturns("yarane", trId);
+  await deleteSavedMultiSupplyPersons(trId);
   const draftDel = await pool
     .request()
     .input("id", sql.Int, trId)
@@ -1106,7 +1162,7 @@ export async function labCancelYaraneTransaction(
     headerDeleted,
     ms: Date.now() - started,
     message: headerDeleted
-      ? `تراکنش #${trId} لغو شد — ${draftDeleted.toLocaleString("fa-IR")} ردیف پیش‌نویس، ${payedDeleted.toLocaleString("fa-IR")} ردیف جدول اصلی حذف و هدر پاک شد`
+      ? `تراکنش #${trId} لغو شد — ${draftDeleted.toLocaleString("fa-IR")} ردیف پیش‌نویس، ${payedDeleted.toLocaleString("fa-IR")} ردیف جدول اصلی و برگشتی‌های محب حذف و هدر پاک شد`
       : `پیش‌نویس #${trId}: ${draftDeleted.toLocaleString("fa-IR")} ردیف پیش‌نویس و ${payedDeleted.toLocaleString("fa-IR")} ردیف جدول اصلی پاک شد (هدر مانده)`,
   };
 }

@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -347,6 +348,7 @@ export function MostamariWizard() {
   const [listTotal, setListTotal] = useState(0);
   const [listTotalExact, setListTotalExact] = useState(false);
   const [listCountBusy, setListCountBusy] = useState(false);
+  const listCountSeq = useRef(0);
   const [listLoading, setListLoading] = useState(false);
   /** Download diskette enabled only after a successful «بارگذاری لیست». */
   const [listLoaded, setListLoaded] = useState(false);
@@ -802,12 +804,7 @@ export function MostamariWizard() {
     ) : null;
 
   function openExportModal() {
-    if (!canDownloadDiskette) return;
-    setExportFormat(!approved ? "moheb-xlsx" : exportAdvice.format);
-    setExportModalOpen(true);
-    if (trId && !listTotalExact && !listCountBusy) {
-      void refreshListCount(trId, listPageSize);
-    }
+    openBankModal();
   }
 
   /** Start browser download immediately (streams to Downloads) — no waiting on full blob. */
@@ -829,7 +826,9 @@ export function MostamariWizard() {
     const url = `/api/wizard/mostamari/export?trId=${trId}&format=${encodeURIComponent(format)}&ibn=${encodeURIComponent(ibnScope)}${mohebXlsx ? "&bundle=zip&partSize=20000" : ""}`;
     const fallback = mohebXlsx
       ? `mostamari-moheb-${trId}-parts.zip`
-      : `mostamari-paylist-${trId}.${format === "tsv" ? "tsv" : "csv"}`;
+      : format === "person-report"
+        ? `mostamari-person-report-${trId}.xlsx`
+        : `mostamari-paylist-${trId}.${format === "tsv" ? "tsv" : "csv"}`;
     try {
       const { downloadUrlAsFile } = await import("@/lib/browser-download");
       await downloadUrlAsFile(url, fallback);
@@ -1364,28 +1363,33 @@ export function MostamariWizard() {
     return true;
   }
 
+  function applyExactListTotal(total: number, pageSize: number) {
+    const ps = Math.max(1, pageSize);
+    setListTotal(total);
+    setListTotalExact(true);
+    setListTotalPages(Math.max(1, Math.ceil(Math.max(total, 1) / ps) || 1));
+  }
+
   async function refreshListCount(
     id: number,
     pageSize = listPageSize,
     excludeMoheb = false,
   ) {
+    const seq = ++listCountSeq.current;
     setListCountBusy(true);
     try {
       const res = await fetch(
         `/api/wizard/mostamari?action=list-count&trId=${id}${excludeMoheb ? "&excludeMoheb=1" : ""}`,
       );
       const data = await res.json();
+      if (seq !== listCountSeq.current) return;
       if (res.ok && data.ok) {
-        const total = Number(data.total || 0);
-        const ps = Math.max(1, pageSize);
-        setListTotal(total);
-        setListTotalExact(true);
-        setListTotalPages(Math.max(1, Math.ceil(Math.max(total, 1) / ps) || 1));
+        applyExactListTotal(Number(data.total || 0), pageSize);
       }
     } catch {
-      /* keep page-based estimate */
+      /* keep the last exact total; do not grow pages from the current page */
     } finally {
-      setListCountBusy(false);
+      if (seq === listCountSeq.current) setListCountBusy(false);
     }
   }
 
@@ -1409,16 +1413,12 @@ export function MostamariWizard() {
         setListPage(pg);
         setListPageSize(ps);
         setListLoaded(true);
-        // Page fetch is fast; exact COUNT_BIG runs in background (was blocking the button).
-        if (pg === 1) {
-          setListTotal(Number(data.total || 0));
-          setListTotalPages(Number(data.totalPages || 1));
-          setListTotalExact(false);
-          void refreshListCount(id, ps, excludeMoheb);
+        if (data.totalExact) {
+          listCountSeq.current += 1;
+          setListCountBusy(false);
+          applyExactListTotal(Number(data.total || 0), ps);
         } else {
-          setListTotalPages((prev) =>
-            Math.max(prev, Number(data.totalPages || pg)),
-          );
+          void refreshListCount(id, ps, excludeMoheb);
         }
         setMsg(data.message || null);
       } else {
@@ -2381,8 +2381,8 @@ export function MostamariWizard() {
               <div>
                 <MostamariPersonReportTable report={personReport} />
                 <p className="text-[11px] text-[var(--ink-soft)] mt-2 leading-5">
-                  خلاصه به‌ازای هر محل تأمین، سپس فرم گزارش با صفحه‌بندی
-                  ۵تایی. دانلود اکسل کامل از دیسکت (قالب «فرم گزارش»).
+                  فرم گزارش در یک جدول، با صفحه‌بندی ۵تایی، و خلاصه تعداد و
+                  مبلغ هر محل تأمین در انتها. دانلود اکسل کامل از دیسکت.
                 </p>
               </div>
             ) : null}
@@ -2817,10 +2817,8 @@ export function MostamariWizard() {
             locked={navLocked}
             onPrev={goPrev}
             onNext={goNext}
+            cancelButton={cancelTxnBtn}
           />
-          {cancelTxnBtn ? (
-            <div className="flex justify-end">{cancelTxnBtn}</div>
-          ) : null}
         </div>
       ) : null}
 
@@ -2933,7 +2931,7 @@ export function MostamariWizard() {
           ) : null}
           {approved ? (
             <p className="text-sm text-[var(--brand)]">
-              تایید شده — ردیف‌های برگشتی محب به جدول اصلی نوشته نشده‌اند.
+              تایید شده — برگشتی‌های محب فقط وقتی از جدول اصلی کم می‌شوند که پیش‌نویس بدون آن‌ها ارتقا یابد، یا بعد از تایید حذف آن‌ها را تایید کنید.
             </p>
           ) : null}
           {!approved &&
@@ -3098,6 +3096,23 @@ export function MostamariWizard() {
                     setMsg(
                       `تایید شد — Ky=${data.ky || selectedType?.ky || ""} · اکنون دانلود دیسکت فعال است`,
                     );
+                    const pending = Number(data.mohebLivePending || 0);
+                    if (
+                      pending > 0 &&
+                      window.confirm(
+                        `تراکنش تایید شد، اما از قبل در جدول اصلی نوشته شده بود.\n\n${pending.toLocaleString("fa-IR")} ردیف برگشتی محب هنوز در جدول اصلی است.\nآیا این برگشتی‌ها از ردیف‌های تاییدشده حذف شوند؟`,
+                      )
+                    ) {
+                      await fetch("/api/wizard/moheb-return", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          family: "mostamari",
+                          trId,
+                          action: "exclude-live",
+                        }),
+                      });
+                    }
                     if (trId) void loadList(trId, 1, listPageSize);
                   })();
                 }}

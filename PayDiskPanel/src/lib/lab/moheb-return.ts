@@ -48,6 +48,8 @@ export type MohebReturnViewRow = {
   errorText: string;
   matched: boolean;
   label: string;
+  resolveStatus?: string;
+  resolveNote?: string;
 };
 
 export type MohebReturnState = {
@@ -58,6 +60,8 @@ export type MohebReturnState = {
   labeledCount: number;
   rows: MohebReturnViewRow[];
   message: string;
+  /** Matched returns that are still in the main pay table. */
+  livePending?: number;
 };
 
 const MOSTAMARI_DRAFT = "dbo.PayedContinusPayment_Draft";
@@ -66,10 +70,11 @@ const YARANE_DRAFT = "dbo.PayedMakeOvers_Draft";
 const YARANE_LIVE = "dbo.PayedMakeOvers";
 const RETURN_TABLE = "dbo.PayedMohebReturn";
 
-/** Yarane destination sheba. Center.IBN is often empty; the pay row keeps the IR in CenterAccount. */
+/** Yarane destination sheba is the center sheba: Center.IBN, else Center.Account, else the pay-row copy. */
 const YARANE_SHEBA_SQL = `LTRIM(RTRIM(COALESCE(
   NULLIF(NULLIF(LTRIM(RTRIM(cntr.IBN)), N''), N'null'),
-  NULLIF(LTRIM(RTRIM(p.CenterAccount)), N''),
+  NULLIF(NULLIF(LTRIM(RTRIM(cntr.Account)), N''), N'null'),
+  NULLIF(NULLIF(LTRIM(RTRIM(p.CenterAccount)), N''), N'null'),
   N''
 )))`;
 
@@ -127,14 +132,72 @@ function nidKey(value: unknown): string {
   return d.padStart(10, "0");
 }
 
-function shebaKey(value: unknown): string {
-  const raw = String(value ?? "")
-    .replace(/\s/g, "")
-    .toUpperCase();
+function latinDigits(value: unknown): string {
+  return String(value ?? "")
+    .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+}
+
+/** Iranian IBAN, including when Moheb puts it inside the rejection sentence. */
+function extractSheba(value: unknown): string {
+  const raw = latinDigits(value).replace(/\s/g, "").toUpperCase();
+  const embedded = raw.match(/IR\d{24}/);
+  if (embedded) return embedded[0];
   const d = digits(raw);
-  if (raw.startsWith("IR") && d.length >= 24) return `IR${d.slice(-24)}`;
+  if (raw.startsWith("IR") && d.length >= 24) return `IR${d.slice(0, 24)}`;
   if (d.length === 24) return `IR${d}`;
-  return raw;
+  return "";
+}
+
+function shebaKey(value: unknown): string {
+  const extracted = extractSheba(value);
+  if (extracted) return extracted;
+  return latinDigits(value).replace(/\s/g, "").toUpperCase();
+}
+
+function nidFromText(value: unknown): string {
+  const text = latinDigits(value);
+  const labeled = text.match(
+    /(?:کد\s*\/\s*شناسه\s*ملی|کد\s*ملی|شناسه\s*ملی)\s*[:：]?\s*([0-9]{10,11})/,
+  );
+  if (labeled?.[1]) return nidKey(labeled[1]);
+  return "";
+}
+
+/**
+ * Moheb error workbook preprocess.
+ * The official template keeps the header «شماره شبا مقصد», but some returns
+ * write the rejection sentence in that cell instead of a bare IBAN.
+ * Join key is always the extracted sheba.
+ */
+function shebaFromErrorRow(line: Array<string | number | null>, shebaIdx: number): string {
+  if (shebaIdx >= 0) {
+    const fromCol = extractSheba(line[shebaIdx]);
+    if (fromCol) return fromCol;
+  }
+  for (const cell of line) {
+    const found = extractSheba(cell);
+    if (found) return found;
+  }
+  return "";
+}
+
+function nidFromErrorRow(
+  line: Array<string | number | null>,
+  nidIdx: number,
+  shebaIdx: number,
+): string {
+  const nidCell = nidIdx >= 0 ? String(line[nidIdx] ?? "").trim() : "";
+  const nidDigits = digits(nidCell);
+  if (nidDigits.length >= 8 && nidDigits.length <= 11 && !/[\u0600-\u06FF]/.test(nidCell)) {
+    return nidKey(nidCell);
+  }
+  return (
+    nidFromText(nidCell) ||
+    nidFromText(shebaIdx >= 0 ? line[shebaIdx] : "") ||
+    line.map((cell) => nidFromText(cell)).find(Boolean) ||
+    ""
+  );
 }
 
 function moneyKey(value: unknown): number | null {
@@ -230,15 +293,46 @@ export async function mohebReturnDraftFilter(
   payTable: string,
   alias = "l",
 ): Promise<string> {
-  if (!payTable.endsWith("_Draft")) return "";
   if (!(await returnTableExists())) return "";
-  return `AND NOT EXISTS (
+  const draft = draftTable(family);
+  if (payTable === draft || payTable.endsWith("_Draft")) {
+    return `AND NOT EXISTS (
     SELECT 1 FROM ${RETURN_TABLE} AS mr WITH (NOLOCK)
     WHERE mr.Family = N'${family}'
       AND mr.TransactionId = ${alias}.TransactionId
       AND mr.PayRowId = ${alias}.Id
       AND mr.Matched = 1
       AND mr.SourceTable LIKE N'%[_]Draft'
+  )`;
+  }
+
+  const live = family === "mostamari" ? MOSTAMARI_LIVE : YARANE_LIVE;
+  if (payTable !== live) return "";
+
+  // Live rows no longer carry the draft Id. Match the saved return back
+  // through the draft row so a diskette cannot pay a Moheb return that
+  // is still sitting in the main table.
+  const match =
+    family === "mostamari"
+      ? `d.PersonId = ${alias}.PersonId
+      AND d.SupplyLocationId = ${alias}.SupplyLocationId
+      AND LTRIM(RTRIM(ISNULL(${alias}.AccountNumber, N''))) = LTRIM(RTRIM(ISNULL(d.AccountNumber, N'')))
+      AND ISNULL(${alias}.Money, 0) = ISNULL(d.Money, 0)`
+      : `d.PersonId = ${alias}.PersonId
+      AND d.CenterId = ${alias}.CenterId
+      AND LTRIM(RTRIM(ISNULL(${alias}.CenterAccount, N''))) = LTRIM(RTRIM(ISNULL(d.CenterAccount, N'')))
+      AND ISNULL(${alias}.UniverseSubsidy, 0) = ISNULL(d.UniverseSubsidy, 0)`;
+
+  return `AND NOT EXISTS (
+    SELECT 1
+    FROM ${RETURN_TABLE} AS mr WITH (NOLOCK)
+    INNER JOIN ${draft} AS d WITH (NOLOCK)
+      ON d.Id = mr.PayRowId AND d.TransactionId = mr.TransactionId
+    WHERE mr.Family = N'${family}'
+      AND mr.TransactionId = ${alias}.TransactionId
+      AND mr.Matched = 1
+      AND mr.PayRowId IS NOT NULL
+      AND ${match}
   )`;
 }
 
@@ -332,11 +426,10 @@ function parseErrorWorkbook(buf: Buffer): ParsedErrorRow[] {
     const rowRaw = rowIdx >= 0 ? digits(line[rowIdx]) : "";
     const disketteRow = rowRaw ? Number(rowRaw) : null;
     const nidCell = nidIdx >= 0 ? String(line[nidIdx] ?? "").trim() : "";
-    const nidDigits = digits(nidCell);
-    // This Moheb file puts the Persian rejection text in the national-id column
-    // and leaves the «خطا» column empty.
-    const nid = nidDigits.length >= 8 ? nidKey(nidCell) : "";
-    const sheba = shebaIdx >= 0 ? shebaKey(line[shebaIdx]) : "";
+    const shebaCell = shebaIdx >= 0 ? String(line[shebaIdx] ?? "").trim() : "";
+    // Official Moheb template: sheba may be a bare IBAN or a sentence that contains it.
+    const sheba = shebaFromErrorRow(line, shebaIdx);
+    const nid = nidFromErrorRow(line, nidIdx, shebaIdx);
     const account = accIdx >= 0 ? digits(line[accIdx]) : "";
     const money = moneyIdx >= 0 ? moneyKey(line[moneyIdx]) : null;
     const name = nameIdx >= 0 ? String(line[nameIdx] ?? "").trim() : "";
@@ -354,6 +447,7 @@ function parseErrorWorkbook(buf: Buffer): ParsedErrorRow[] {
       .map((item) => item.cell);
     const errorParts = [
       errorFromCol,
+      /[\u0600-\u06FF]/.test(shebaCell) ? shebaCell : "",
       nid ? "" : nidCell,
       ...extraErrors,
     ].filter((text) => text && /[\u0600-\u06FFA-Za-z]/.test(text));
@@ -555,9 +649,9 @@ async function loadYaraneDisketteRows(
   const pool = await getReadPool();
   const ibnPred =
     opts.ibnScope === "with-ibn"
-      ? `AND cntr.IBN IS NOT NULL AND LTRIM(RTRIM(cntr.IBN)) <> N'' AND cntr.IBN <> N'null'`
+      ? `AND ${YARANE_SHEBA_SQL} LIKE N'IR%'`
       : opts.ibnScope === "without-ibn"
-        ? `AND (cntr.IBN IS NULL OR LTRIM(RTRIM(cntr.IBN)) = N'' OR cntr.IBN = N'null')`
+        ? `AND NOT (${YARANE_SHEBA_SQL} LIKE N'IR%')`
         : "";
   const out: Candidate[] = [];
   for (let i = 0; i < wanted.length; i += 400) {
@@ -698,9 +792,9 @@ async function loadYaraneDisketteAll(
   const pool = await getReadPool();
   const ibnPred =
     opts.ibnScope === "with-ibn"
-      ? `AND cntr.IBN IS NOT NULL AND LTRIM(RTRIM(cntr.IBN)) <> N'' AND cntr.IBN <> N'null'`
+      ? `AND ${YARANE_SHEBA_SQL} LIKE N'IR%'`
       : opts.ibnScope === "without-ibn"
-        ? `AND (cntr.IBN IS NULL OR LTRIM(RTRIM(cntr.IBN)) = N'' OR cntr.IBN = N'null')`
+        ? `AND NOT (${YARANE_SHEBA_SQL} LIKE N'IR%')`
         : "";
   const req = pool.request();
   req.timeout = 180_000;
@@ -842,9 +936,7 @@ async function loadMostamariDisketteBySheba(
 }
 
 function candidateSheba(row: Candidate): string {
-  if (row.sheba) return row.sheba;
-  const fromAccount = shebaKey(row.account);
-  return fromAccount.startsWith("IR") ? fromAccount : "";
+  return extractSheba(row.sheba) || extractSheba(row.account);
 }
 
 function rowJoinAccepts(err: ParsedErrorRow, row: Candidate | undefined): boolean {
@@ -1086,7 +1178,21 @@ async function ensureReturnTable(): Promise<void> {
       ALTER TABLE ${RETURN_TABLE} ADD PartRow int NULL;
     IF COL_LENGTH(N'${RETURN_TABLE}', N'PartSize') IS NULL
       ALTER TABLE ${RETURN_TABLE} ADD PartSize int NULL;
+    IF COL_LENGTH(N'${RETURN_TABLE}', N'ResolveStatus') IS NULL
+      ALTER TABLE ${RETURN_TABLE} ADD ResolveStatus nvarchar(20) NOT NULL
+        CONSTRAINT DF_PayedMohebReturn_Resolve DEFAULT (N'open');
+    IF COL_LENGTH(N'${RETURN_TABLE}', N'ResolveNote') IS NULL
+      ALTER TABLE ${RETURN_TABLE} ADD ResolveNote nvarchar(400) NULL;
+    IF COL_LENGTH(N'${RETURN_TABLE}', N'ResolvedBy') IS NULL
+      ALTER TABLE ${RETURN_TABLE} ADD ResolvedBy nvarchar(100) NULL;
+    IF COL_LENGTH(N'${RETURN_TABLE}', N'ResolvedAt') IS NULL
+      ALTER TABLE ${RETURN_TABLE} ADD ResolvedAt datetime2 NULL;
   `);
+}
+
+/** Create PayedMohebReturn and later columns used by the returns report. */
+export async function ensureMohebReturnSchema(): Promise<void> {
+  await ensureReturnTable();
 }
 
 async function returnTableExists(): Promise<boolean> {
@@ -1126,6 +1232,14 @@ export async function listMohebReturnIds(
   return labeledIds(family, trId);
 }
 
+function returnMergeKey(row: { payRowId: number | null; sheba: string; nid: string; disketteRow: number | null }) {
+  if (row.payRowId && row.payRowId > 0) return `id:${row.payRowId}`;
+  if (row.sheba) return `sheba:${shebaKey(row.sheba)}`;
+  if (row.nid) return `nid:${nidKey(row.nid)}`;
+  if (row.disketteRow) return `row:${row.disketteRow}`;
+  return "";
+}
+
 async function writeReturnRows(
   family: MohebFamily,
   trId: number,
@@ -1133,6 +1247,21 @@ async function writeReturnRows(
   rows: MohebReturnViewRow[],
 ): Promise<void> {
   await ensureReturnTable();
+  const previous = await loadLabeledView(family, trId);
+  const merged = new Map<string, MohebReturnViewRow>();
+  for (const row of previous) {
+    const key = returnMergeKey(row);
+    if (key) merged.set(key, row);
+  }
+  for (const row of rows) {
+    const key = returnMergeKey(row);
+    if (!key) continue;
+    const prev = merged.get(key);
+    // A later file must not erase returns saved from an earlier file.
+    if (prev?.matched && !row.matched) continue;
+    merged.set(key, row);
+  }
+  const nextRows = [...merged.values()];
   const pool = await getWritePool();
   await pool
     .request()
@@ -1142,6 +1271,7 @@ async function writeReturnRows(
       DELETE FROM ${RETURN_TABLE}
       WHERE Family = @family AND TransactionId = @id
     `);
+  rows = nextRows;
 
   const sqlText = (value: string | null | undefined) =>
     value ? `N'${String(value).replace(/'/g, "''").slice(0, 400)}'` : "NULL";
@@ -1181,6 +1311,7 @@ async function loadLabeledView(
 ): Promise<MohebReturnViewRow[]> {
   if (!(await returnTableExists())) return [];
   const hasRowCols = await columnExists(RETURN_TABLE, "DisketteRow");
+  const hasResolve = await columnExists(RETURN_TABLE, "ResolveStatus");
   const pool = await getReadPool();
   const rs = await pool
     .request()
@@ -1195,6 +1326,7 @@ async function loadLabeledView(
             ? ", DisketteRow, FileRow, PartNo, PartRow, PartSize"
             : ""
         }
+        ${hasResolve ? ", ResolveStatus, ResolveNote" : ""}
       FROM ${RETURN_TABLE} WITH (NOLOCK)
       WHERE Family = @family AND TransactionId = @id
       ORDER BY Id
@@ -1217,7 +1349,63 @@ async function loadLabeledView(
     errorText: String(r.ErrorText || ""),
     matched: !!r.Matched,
     label: String(r.Label || ""),
+    resolveStatus: r.ResolveStatus == null ? "open" : String(r.ResolveStatus),
+    resolveNote: r.ResolveNote == null ? "" : String(r.ResolveNote),
   }));
+}
+
+async function countSavedMohebReturns(
+  family: MohebFamily,
+  trId: number,
+): Promise<number> {
+  if (!(await returnTableExists())) return 0;
+  const pool = await getReadPool();
+  const rs = await pool
+    .request()
+    .input("family", sql.NVarChar, family)
+    .input("id", sql.Int, trId)
+    .query(`
+      SELECT COUNT_BIG(*) AS c
+      FROM ${RETURN_TABLE} WITH (NOLOCK)
+      WHERE Family = @family
+        AND TransactionId = @id
+        AND Matched = 1
+    `);
+  return Number(rs.recordset[0]?.c || 0);
+}
+
+/** Matched returns that are no longer in the payable list of this transaction. */
+async function countMohebExcludedFromPayList(
+  family: MohebFamily,
+  trId: number,
+): Promise<number> {
+  const saved = await countSavedMohebReturns(family, trId);
+  if (!saved) return 0;
+  const liveHas =
+    family === "mostamari"
+      ? await mostamariLiveHasRows(trId)
+      : await yaraneLiveHasRows(trId);
+  if (liveHas) {
+    const pending = await countLiveMohebMatches(family, trId);
+    return Math.max(0, saved - pending);
+  }
+  return saved;
+}
+
+function mohebSavedMessage(
+  trId: number,
+  saved: number,
+  excluded: number,
+  livePending: number,
+): string {
+  if (!saved) return "هنوز برگشتی محب برای این تراکنش ذخیره نشده است";
+  const base =
+    `${saved.toLocaleString("fa-IR")} ردیف برگشتی محب برای تراکنش #${trId} ذخیره شد` +
+    ` و ${excluded.toLocaleString("fa-IR")} ردیف از لیست پرداخت کنار گذاشته شد`;
+  if (livePending > 0) {
+    return `${base}. ${livePending.toLocaleString("fa-IR")} ردیف هنوز در جدول اصلی است و فقط پس از تایید شما حذف می‌شود`;
+  }
+  return base;
 }
 
 export async function getMohebReturnState(
@@ -1225,16 +1413,18 @@ export async function getMohebReturnState(
   trId: number,
 ): Promise<MohebReturnState> {
   const rows = await loadLabeledView(family, trId);
+  const livePending = await countLiveMohebMatches(family, trId);
+  const saved = rows.filter((r) => r.matched).length;
+  const excluded = await countMohebExcludedFromPayList(family, trId);
   return {
     ok: true,
     family,
     trId,
     draft: true,
-    labeledCount: rows.filter((r) => r.matched).length,
+    labeledCount: saved,
     rows,
-    message: rows.length
-      ? `${rows.filter((r) => r.matched).length.toLocaleString("fa-IR")} ردیف با برچسب ${MOHEB_RETURN_LABEL}`
-      : "هنوز فایل خطای محب بارگذاری نشده است",
+    livePending,
+    message: mohebSavedMessage(trId, saved, excluded, livePending),
   };
 }
 
@@ -1337,11 +1527,14 @@ export async function applyMohebErrorFile(opts: {
       ? await loadMostamariDisketteAll(trId, sourceTable, joinOpts)
       : await loadYaraneDisketteAll(trId, sourceTable, joinOpts);
   const byRow = new Map<number, Candidate>();
-  const bySheba = new Map<string, Candidate>();
+  const bySheba = new Map<string, Candidate[]>();
   for (const row of disketteRows) {
     if (row.disketteRow) byRow.set(row.disketteRow, row);
     const sheba = candidateSheba(row);
-    if (sheba && !bySheba.has(sheba)) bySheba.set(sheba, row);
+    if (!sheba) continue;
+    const list = bySheba.get(sheba) || [];
+    list.push(row);
+    bySheba.set(sheba, list);
   }
   const fileShebas = [...new Set(errors.map((err) => err.sheba).filter(Boolean))];
   const diskShebas = new Set(
@@ -1373,7 +1566,24 @@ export async function applyMohebErrorFile(opts: {
   for (const err of errors) {
     let match: Candidate | null = null;
     let disketteRow: number | null = null;
-    if (err.disketteRow) {
+    // Payment rows are joined on the preprocessed sheba. Row number is only a fallback
+    // when the Moheb file has no sheba at all.
+    if (err.sheba) {
+      const hits = (bySheba.get(err.sheba) || []).filter(
+        (hit) =>
+          !used.has(hit.payRowId) &&
+          (err.money == null || !hit.money || hit.money === err.money),
+      );
+      if (hits.length === 1) {
+        match = hits[0]!;
+      } else if (hits.length > 1 && err.nid) {
+        const nidHits = hits.filter(
+          (hit) => nidKey(hit.receiverNid) === err.nid || nidKey(hit.nid) === err.nid,
+        );
+        if (nidHits.length === 1) match = nidHits[0]!;
+      }
+      if (match) disketteRow = match.disketteRow;
+    } else if (err.disketteRow) {
       const dataRow = err.disketteRow + headerOffset;
       if (dataRow > 0) {
         disketteRow = globalRowFromFile(
@@ -1383,17 +1593,6 @@ export async function applyMohebErrorFile(opts: {
         );
         const hit = byRow.get(disketteRow);
         if (rowJoinAccepts(err, hit) && hit && !used.has(hit.payRowId)) match = hit;
-      }
-    }
-    if (!match && err.sheba) {
-      const hit = bySheba.get(err.sheba);
-      if (
-        hit &&
-        !used.has(hit.payRowId) &&
-        (err.money == null || hit.money === err.money)
-      ) {
-        match = hit;
-        disketteRow = hit.disketteRow;
       }
     }
     if (match) used.add(match.payRowId);
@@ -1428,22 +1627,44 @@ export async function applyMohebErrorFile(opts: {
     };
   });
 
-  let liveNote = "";
+  let livePending = 0;
   if (opts.save) {
-    await writeReturnRows(family, trId, storeTable, rows.filter((row) => row.matched));
-    const corrected = await correctLivePayRowsForMoheb(family, trId);
-    if (corrected.liveHadRows) {
-      liveNote = ` ${corrected.removed.toLocaleString("fa-IR")} ردیف نامنطبق از جدول اصلی حذف شد`;
-      if (corrected.skipped > 0) {
-        liveNote += ` و ${corrected.skipped.toLocaleString("fa-IR")} ردیف به‌خاطر تطبیق غیریکتا در جدول اصلی ماند`;
-      }
-      liveNote += ".";
+    const mapped = await mapMatchesToDraft(
+      family,
+      trId,
+      sourceTable,
+      resolvedRows.map((item) => item.match),
+    );
+    for (let i = 0; i < rows.length; i++) {
+      const match = mapped[i];
+      if (!match) continue;
+      rows[i] = {
+        ...rows[i]!,
+        payRowId: match.payRowId,
+        matched: true,
+        label: MOHEB_RETURN_LABEL,
+      };
     }
+    await writeReturnRows(family, trId, storeTable, rows);
   }
 
   const labeledCount = rows.filter((r) => r.matched).length;
   const sourceFa = sourceTable.endsWith("_Draft") ? "پیش‌نویس" : "جدول اصلی";
-  const savedFa = opts.save ? " و در جدول برگشتی ذخیره شد" : "";
+  if (opts.save) {
+    const saved = await countSavedMohebReturns(family, trId);
+    livePending = await countLiveMohebMatches(family, trId);
+    const excluded = await countMohebExcludedFromPayList(family, trId);
+    return {
+      ok: true,
+      family,
+      trId,
+      draft: sourceTable.endsWith("_Draft"),
+      labeledCount: saved,
+      rows,
+      livePending,
+      message: mohebSavedMessage(trId, saved, excluded, livePending),
+    };
+  }
   return {
     ok: true,
     family,
@@ -1451,7 +1672,72 @@ export async function applyMohebErrorFile(opts: {
     draft: sourceTable.endsWith("_Draft"),
     labeledCount,
     rows,
-    message: `${labeledCount.toLocaleString("fa-IR")} ردیف نامنطبق پیش‌نویس از ${sourceFa} (${disketteRows.length.toLocaleString("fa-IR")} ردیف) پیدا شد${savedFa}.${liveNote} ${(disketteRows.length - labeledCount).toLocaleString("fa-IR")} ردیف پیش‌نویس از محب گذشته است. ${deduped.removed.toLocaleString("fa-IR")} ردیف تکراری حذف شد`,
+    livePending,
+    message: `${labeledCount.toLocaleString("fa-IR")} ردیف نامنطبق از ${sourceFa} با شماره شبا پیدا شد. ${(disketteRows.length - labeledCount).toLocaleString("fa-IR")} ردیف ${sourceFa} با فایل محب مغایرت ندارد. ${deduped.removed.toLocaleString("fa-IR")} ردیف تکراری حذف شد`,
+  };
+}
+
+/** How many saved Moheb returns still have a unique or repeated row in the main table. */
+export async function countLiveMohebMatches(
+  family: MohebFamily,
+  trId: number,
+): Promise<number> {
+  if (!Number.isFinite(trId) || trId <= 0) return 0;
+  if (!(await returnTableExists())) return 0;
+  const liveHas =
+    family === "mostamari"
+      ? await mostamariLiveHasRows(trId)
+      : await yaraneLiveHasRows(trId);
+  if (!liveHas) return 0;
+  const pool = await getReadPool();
+  const req = pool.request();
+  req.timeout = 60_000;
+  req.input("family", sql.NVarChar, family);
+  req.input("id", sql.Int, trId);
+  const draft = draftTable(family);
+  const live = family === "mostamari" ? MOSTAMARI_LIVE : YARANE_LIVE;
+  const join =
+    family === "mostamari"
+      ? `d.PersonId = l.PersonId
+         AND d.SupplyLocationId = l.SupplyLocationId
+         AND LTRIM(RTRIM(ISNULL(l.AccountNumber, N''))) = LTRIM(RTRIM(ISNULL(d.AccountNumber, N'')))
+         AND ISNULL(l.Money, 0) = ISNULL(d.Money, 0)`
+      : `d.PersonId = l.PersonId
+         AND d.CenterId = l.CenterId
+         AND LTRIM(RTRIM(ISNULL(l.CenterAccount, N''))) = LTRIM(RTRIM(ISNULL(d.CenterAccount, N'')))
+         AND ISNULL(l.UniverseSubsidy, 0) = ISNULL(d.UniverseSubsidy, 0)`;
+  const rs = await req.query(`
+    SELECT COUNT_BIG(*) AS c
+    FROM ${RETURN_TABLE} AS mr WITH (NOLOCK)
+    INNER JOIN ${draft} AS d WITH (NOLOCK)
+      ON d.Id = mr.PayRowId AND d.TransactionId = mr.TransactionId
+    INNER JOIN ${live} AS l WITH (NOLOCK)
+      ON l.TransactionId = d.TransactionId
+     AND ${join}
+    WHERE mr.Family = @family
+      AND mr.TransactionId = @id
+      AND mr.Matched = 1
+      AND mr.PayRowId IS NOT NULL
+  `);
+  return Number(rs.recordset[0]?.c || 0);
+}
+
+export async function excludeSavedMohebFromLive(
+  family: MohebFamily,
+  trId: number,
+): Promise<{ removed: number; skipped: number; message: string }> {
+  const corrected = await correctLivePayRowsForMoheb(family, trId);
+  const left = await countLiveMohebMatches(family, trId);
+  return {
+    removed: corrected.removed,
+    skipped: corrected.skipped,
+    message: corrected.liveHadRows
+      ? `${corrected.removed.toLocaleString("fa-IR")} ردیف برگشتی محب از لیست پرداخت جدول اصلی کنار گذاشته شد` +
+        (corrected.skipped
+          ? ` و ${corrected.skipped.toLocaleString("fa-IR")} ردیف به‌خاطر تطبیق غیریکتا ماند`
+          : "") +
+        (left ? `؛ ${left.toLocaleString("fa-IR")} ردیف هنوز در جدول اصلی است` : "")
+      : "جدول اصلی این تراکنش ردیفی ندارد",
   };
 }
 
@@ -1495,33 +1781,34 @@ export async function correctLivePayRowsForMoheb(
             AND mr.Matched = 1
             AND mr.PayRowId IS NOT NULL
         );
-        ;WITH matched AS (
-          SELECT d.PersonId, d.SupplyLocationId, d.AccountNumber, d.Money
-          FROM ${RETURN_TABLE} AS mr
-          INNER JOIN ${MOSTAMARI_DRAFT} AS d
-            ON d.Id = mr.PayRowId AND d.TransactionId = mr.TransactionId
-          WHERE mr.Family = @family
-            AND mr.TransactionId = @id
-            AND mr.Matched = 1
-            AND mr.PayRowId IS NOT NULL
-        ),
-        hits AS (
-          SELECT l.Id,
-            COUNT(*) OVER (
-              PARTITION BY l.PersonId, l.SupplyLocationId, l.AccountNumber, l.Money
-            ) AS liveMatches
-          FROM ${MOSTAMARI_LIVE} AS l
-          INNER JOIN matched AS m
-            ON m.PersonId = l.PersonId
-           AND m.SupplyLocationId = l.SupplyLocationId
-           AND LTRIM(RTRIM(ISNULL(l.AccountNumber, N''))) = LTRIM(RTRIM(ISNULL(m.AccountNumber, N'')))
-           AND ISNULL(l.Money, 0) = ISNULL(m.Money, 0)
-          WHERE l.TransactionId = @id
-        )
+        IF OBJECT_ID('tempdb..#mohebHits') IS NOT NULL DROP TABLE #mohebHits;
+        SELECT l.Id,
+          COUNT(*) OVER (
+            PARTITION BY l.PersonId, l.SupplyLocationId, l.AccountNumber, l.Money
+          ) AS liveMatches
+        INTO #mohebHits
+        FROM ${MOSTAMARI_LIVE} AS l
+        WHERE l.TransactionId = @id
+          AND EXISTS (
+            SELECT 1
+            FROM ${RETURN_TABLE} AS mr
+            INNER JOIN ${MOSTAMARI_DRAFT} AS d
+              ON d.Id = mr.PayRowId AND d.TransactionId = mr.TransactionId
+            WHERE mr.Family = @family
+              AND mr.TransactionId = @id
+              AND mr.Matched = 1
+              AND mr.PayRowId IS NOT NULL
+              AND d.PersonId = l.PersonId
+              AND d.SupplyLocationId = l.SupplyLocationId
+              AND LTRIM(RTRIM(ISNULL(l.AccountNumber, N''))) = LTRIM(RTRIM(ISNULL(d.AccountNumber, N'')))
+              AND ISNULL(l.Money, 0) = ISNULL(d.Money, 0)
+          );
         DELETE FROM ${MOSTAMARI_LIVE}
         WHERE TransactionId = @id
-          AND Id IN (SELECT Id FROM hits WHERE liveMatches = 1);
-        SELECT @@ROWCOUNT AS removed, @matched AS matched;
+          AND Id IN (SELECT Id FROM #mohebHits WHERE liveMatches = 1);
+        SELECT @@ROWCOUNT AS removed, @matched AS matched,
+          (SELECT COUNT(*) FROM #mohebHits WHERE liveMatches > 1) AS ambiguous;
+        DROP TABLE #mohebHits;
       `
       : `
         DECLARE @matched int = (
@@ -1534,42 +1821,43 @@ export async function correctLivePayRowsForMoheb(
             AND mr.Matched = 1
             AND mr.PayRowId IS NOT NULL
         );
-        ;WITH matched AS (
-          SELECT d.PersonId, d.CenterId, d.CenterAccount, d.UniverseSubsidy
-          FROM ${RETURN_TABLE} AS mr
-          INNER JOIN ${YARANE_DRAFT} AS d
-            ON d.Id = mr.PayRowId AND d.TransactionId = mr.TransactionId
-          WHERE mr.Family = @family
-            AND mr.TransactionId = @id
-            AND mr.Matched = 1
-            AND mr.PayRowId IS NOT NULL
-        ),
-        hits AS (
-          SELECT l.Id,
-            COUNT(*) OVER (
-              PARTITION BY l.PersonId, l.CenterId, l.CenterAccount, l.UniverseSubsidy
-            ) AS liveMatches
-          FROM ${YARANE_LIVE} AS l
-          INNER JOIN matched AS m
-            ON m.PersonId = l.PersonId
-           AND m.CenterId = l.CenterId
-           AND LTRIM(RTRIM(ISNULL(l.CenterAccount, N''))) = LTRIM(RTRIM(ISNULL(m.CenterAccount, N'')))
-           AND ISNULL(l.UniverseSubsidy, 0) = ISNULL(m.UniverseSubsidy, 0)
-          WHERE l.TransactionId = @id
-        )
+        IF OBJECT_ID('tempdb..#mohebHits') IS NOT NULL DROP TABLE #mohebHits;
+        SELECT l.Id,
+          COUNT(*) OVER (
+            PARTITION BY l.PersonId, l.CenterId, l.CenterAccount, l.UniverseSubsidy
+          ) AS liveMatches
+        INTO #mohebHits
+        FROM ${YARANE_LIVE} AS l
+        WHERE l.TransactionId = @id
+          AND EXISTS (
+            SELECT 1
+            FROM ${RETURN_TABLE} AS mr
+            INNER JOIN ${YARANE_DRAFT} AS d
+              ON d.Id = mr.PayRowId AND d.TransactionId = mr.TransactionId
+            WHERE mr.Family = @family
+              AND mr.TransactionId = @id
+              AND mr.Matched = 1
+              AND mr.PayRowId IS NOT NULL
+              AND d.PersonId = l.PersonId
+              AND d.CenterId = l.CenterId
+              AND LTRIM(RTRIM(ISNULL(l.CenterAccount, N''))) = LTRIM(RTRIM(ISNULL(d.CenterAccount, N'')))
+              AND ISNULL(l.UniverseSubsidy, 0) = ISNULL(d.UniverseSubsidy, 0)
+          );
         DELETE FROM ${YARANE_LIVE}
         WHERE TransactionId = @id
-          AND Id IN (SELECT Id FROM hits WHERE liveMatches = 1);
-        SELECT @@ROWCOUNT AS removed, @matched AS matched;
+          AND Id IN (SELECT Id FROM #mohebHits WHERE liveMatches = 1);
+        SELECT @@ROWCOUNT AS removed, @matched AS matched,
+          (SELECT COUNT(*) FROM #mohebHits WHERE liveMatches > 1) AS ambiguous;
+        DROP TABLE #mohebHits;
       `;
 
   const rs = await req.query(sqlText);
-  const last = Array.isArray(rs.recordsets)
-    ? rs.recordsets[rs.recordsets.length - 1]?.[0]
-    : rs.recordset?.[0];
+  const sets = Array.isArray(rs.recordsets) ? rs.recordsets : [rs.recordset];
+  const last = [...sets]
+    .reverse()
+    .find((set) => set?.[0] && Object.prototype.hasOwnProperty.call(set[0], "removed"))?.[0];
   const removed = Number(last?.removed || 0);
-  const matched = Number(last?.matched || 0);
-  const skipped = Math.max(0, matched - removed);
+  const skipped = Number(last?.ambiguous || 0);
 
   if (family === "mostamari" && removed > 0) {
     try {
@@ -1643,6 +1931,10 @@ export async function promoteDraftExcludingMoheb(
     return Number(rs.recordset?.[0]?.cnt || 0);
   }
 
+  const { yaraneDraftPromoteExcludeSql } = await import(
+    "@/lib/lab/persons-with-multiple-supply-id"
+  );
+  const overlapPred = await yaraneDraftPromoteExcludeSql();
   const rs = await req.query(`
     DELETE FROM dbo.PayedMakeOvers WHERE TransactionId = @id;
     INSERT INTO dbo.PayedMakeOvers (
@@ -1660,7 +1952,8 @@ export async function promoteDraftExcludingMoheb(
       TransactionId, NewUniversalSubsidy, Ver, CenterAccount, BankId
     FROM dbo.PayedMakeOvers_Draft WITH (NOLOCK)
     WHERE TransactionId = @id
-      ${skipPred};
+      ${skipPred}
+      ${overlapPred};
     SELECT @@ROWCOUNT AS cnt;
   `);
   return Number(rs.recordset?.[0]?.cnt || 0);

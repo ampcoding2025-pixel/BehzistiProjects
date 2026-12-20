@@ -43,9 +43,8 @@ import {
 import { buildMostamariPersonReport } from "@/lib/lab/mostamari-person-report";
 import { buildMostamariMultiSupplyReport } from "@/lib/lab/mostamari-multi-supply-report";
 import {
-  listMohebReturnIds,
-  promoteDraftExcludingMoheb,
   deleteMohebReturns,
+  promoteDraftExcludingMoheb,
 } from "@/lib/lab/moheb-return";
 import { assertSqlProc, type AllowedSqlProc } from "@/lib/worker/whitelist";
 import {
@@ -188,7 +187,9 @@ export async function getMostamariTransaction(
         : inferred
           ? ("title" as const)
           : null,
-      approved: !!(row.AcceptorUserId || row.AcceptanceDateTime || row.Year),
+      approved:
+        !!(row.AcceptorUserId || row.AcceptanceDateTime || row.Year) ||
+        paySource === "live",
       /** Period month from Year column when set (e.g. 140506). */
       yearMonth: row.Year != null ? String(row.Year).replace(/\D/g, "").slice(0, 6) : null,
     },
@@ -1076,6 +1077,11 @@ export async function mostamariPaymentList(
   }
 
   const excludeHoldKeys = payScope === "pay" ? holdKeys : null;
+  const countPromise = countMostamariOpsPayList(trId, "all", {
+    q,
+    excludeHoldKeys,
+    excludeMoheb: !!opts?.excludeMoheb,
+  }).catch(() => null);
   const { rows: fetched, listSource, ibnSource } =
     await queryMostamariOpsPayListPage({
       trId,
@@ -1097,17 +1103,27 @@ export async function mostamariPaymentList(
       ? ("hold" as const)
       : ("pay" as const),
   }));
-  const totalPages = hasMore ? page + 1 : Math.max(1, page);
+  const counted = await Promise.race([
+    countPromise,
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 8000)),
+  ]);
+  const totalExact = counted != null;
   const minKnown = offset + rows.length;
+  const total = totalExact ? counted : minKnown;
+  const totalPages = totalExact
+    ? Math.max(1, Math.ceil(Math.max(total, 1) / pageSize) || 1)
+    : hasMore
+      ? page + 1
+      : Math.max(1, page);
 
   return {
     ok: true as const,
     trId,
     page,
     pageSize,
-    hasMore,
-    totalExact: false as const,
-    total: minKnown,
+    hasMore: totalExact ? page < totalPages : hasMore,
+    totalExact,
+    total,
     totalPages,
     columns: [...MOSTAMARI_OPS_LIST_COLS, "payStatus"],
     rows,
@@ -1414,6 +1430,14 @@ export async function labExportMostamariBank(trId: number, fileName?: string) {
         `dbo.Export استفاده نشد چون ${holdCount.toLocaleString("fa-IR")} ردیف IsNotPaid=1 دارد و SP فلگ را رعایت نمی‌کند.`,
     );
   }
+  const { countLiveMohebMatches } = await import("@/lib/lab/moheb-return");
+  const mohebLive = await countLiveMohebMatches("mostamari", trId);
+  if (mohebLive > 0) {
+    throw new Error(
+      `ساخت دیسکت بانک ناموفق (UNC: ${errors[0] || "—"}).\n` +
+        `dbo.Export استفاده نشد چون ${mohebLive.toLocaleString("fa-IR")} ردیف برگشتی محب هنوز در جدول اصلی است.`,
+    );
+  }
 
   try {
     assertSqlProc("Export");
@@ -1502,15 +1526,8 @@ function scheduleMostamariPromoteAndKy(opts: {
     void (async () => {
       const started = Date.now();
       try {
-        const mohebIds = await listMohebReturnIds("mostamari", trId);
-        if (mohebIds.length) {
-          await promoteDraftExcludingMoheb("mostamari", trId);
-        } else {
-          await labExecProc("PromoteMostamariDraft", {
-            trId,
-            syncIt: false,
-          });
-        }
+        // Always skip saved Moheb returns. PromoteMostamariDraft copies every draft row.
+        await promoteDraftExcludingMoheb("mostamari", trId);
         await applyMostamariKyYear(opts);
         scheduleMostamariItReceiverNidNewSync(trId);
         console.info(
@@ -1633,8 +1650,11 @@ export async function labApproveMostamari(opts: {
     }
     existingBankFile = gate.header.FileName || null;
 
-    // Already approved — idempotent.
+    // Already approved — idempotent. Live rows written earlier stay until the
+    // operator confirms removal of saved Moheb returns.
     if (gate.header.approved) {
+      const { countLiveMohebMatches } = await import("@/lib/lab/moheb-return");
+      const mohebLivePending = await countLiveMohebMatches("mostamari", trId);
       return {
         ok: true as const,
         action: "approve" as const,
@@ -1646,8 +1666,11 @@ export async function labApproveMostamari(opts: {
         promoted: false,
         promoting: false as const,
         itSync: "skip" as const,
+        mohebLivePending,
         ms: Date.now() - started,
-        message: `قبلا تایید شده — Ky=${gate.header.Ky || type!.ky}`,
+        message: mohebLivePending
+          ? `قبلا تایید شده — ${mohebLivePending.toLocaleString("fa-IR")} ردیف برگشتی محب هنوز در جدول اصلی است`
+          : `قبلا تایید شده — Ky=${gate.header.Ky || type!.ky}`,
         bankWarning: null as string | null,
       };
     }
@@ -1741,6 +1764,8 @@ export async function labApproveMostamari(opts: {
   scheduleMostamariItReceiverNidNewSync(trId);
 
   // Diskette is downloaded to the operator’s PC on the bank-prep step — never written to Armaghan UNC here.
+  const { countLiveMohebMatches } = await import("@/lib/lab/moheb-return");
+  const mohebLivePending = await countLiveMohebMatches("mostamari", trId);
   return {
     ok: true as const,
     action: "approve" as const,
@@ -1752,8 +1777,11 @@ export async function labApproveMostamari(opts: {
     promoted: false,
     promoting: false as const,
     itSync: "background" as const,
+    mohebLivePending,
     ms: Date.now() - started,
-    message: `تایید شد — Ky=${type!.ky} · Year=${yearMonth}`,
+    message: mohebLivePending
+      ? `تایید شد — Ky=${type!.ky} · Year=${yearMonth}. ${mohebLivePending.toLocaleString("fa-IR")} ردیف برگشتی محب از قبل در جدول اصلی است`
+      : `تایید شد — Ky=${type!.ky} · Year=${yearMonth}`,
     bankWarning: null as string | null,
   };
 }
@@ -1907,7 +1935,7 @@ export async function labCancelMostamariTransaction(
   if (!hdr.recordset[0]) {
     throw new Error(`تراکنش #${trId} یافت نشد`);
   }
-  const returnsDeleted = await deleteMohebReturns("mostamari", trId).catch(() => 0);
+  const returnsDeleted = await deleteMohebReturns("mostamari", trId);
   const draftDel = await pool
     .request()
     .input("id", sql.Int, trId)

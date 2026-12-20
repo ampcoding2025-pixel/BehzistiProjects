@@ -4,6 +4,7 @@ import { getSessionUser, unauthorized } from "@/lib/auth/http";
 import { ensureActiveTarget } from "@/lib/db/pool";
 import {
   applyMohebErrorFile,
+  excludeSavedMohebFromLive,
   getMohebReturnState,
   type MohebFamily,
 } from "@/lib/lab/moheb-return";
@@ -51,6 +52,33 @@ export async function POST(req: Request) {
       { ok: false, message: "بارگذاری فایل محب برای این کاربر مجاز نیست" },
       { status: 403 },
     );
+  }
+
+  const contentType = req.headers.get("content-type") || "";
+  if (contentType.includes("application/json")) {
+    try {
+      const body = (await req.json()) as {
+        family?: string;
+        trId?: number;
+        action?: string;
+      };
+      const family = parseFamily(body.family);
+      const trId = Number(body.trId || 0);
+      if (!family || trId <= 0 || body.action !== "exclude-live") {
+        return NextResponse.json(
+          { ok: false, message: "family و trId لازم است" },
+          { status: 400 },
+        );
+      }
+      const result = await excludeSavedMohebFromLive(family, trId);
+      const state = await getMohebReturnState(family, trId);
+      return NextResponse.json({ ...state, ...result, ok: true });
+    } catch (err) {
+      return NextResponse.json(
+        { ok: false, message: err instanceof Error ? err.message : String(err) },
+        { status: 400 },
+      );
+    }
   }
 
   try {

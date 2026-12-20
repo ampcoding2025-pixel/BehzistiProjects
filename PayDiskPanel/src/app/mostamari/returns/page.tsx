@@ -9,14 +9,14 @@ export default function MostamariReturnsPage() {
     <AppShell
       crumbs={[
         { label: "پنل", href: "/" },
-        { label: "مستمری", href: "/?family=mostamari" },
+        { label: "گزارش‌ها", href: "/reports" },
         { label: "برگشتی‌ها" },
       ]}
     >
       <div className="space-y-4 max-w-6xl">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className="font-[family-name:var(--font-display)] text-2xl">
-            برگشتی‌های مستمری (بانک)
+            برگشتی‌ها
           </h1>
           <Link href="/?family=mostamari" className="btn btn-ghost">
             بازگشت به فهرست

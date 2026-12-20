@@ -442,6 +442,60 @@ export async function* iterateYaranePayListExport(
   }
 }
 
+export async function listYaraneMohebCenterIds(
+  trId: number,
+  ibnScope: YaraneExportIbnScope = "all",
+  opts?: {
+    payTable?: "dbo.PayedMakeOvers" | "dbo.PayedMakeOvers_Draft";
+    nationScope?: YaraneExportNationScope;
+    window?: YaraneExportWindow | null;
+  },
+): Promise<string[]> {
+  if (!Number.isFinite(trId) || trId <= 0) return [];
+  const scope = normalizeIbnScope(ibnScope);
+  const nation = normalizeNationScope(opts?.nationScope);
+  const payTable =
+    opts?.payTable === "dbo.PayedMakeOvers_Draft"
+      ? "dbo.PayedMakeOvers_Draft"
+      : "dbo.PayedMakeOvers";
+  const scopePred = ibnScopeSql(scope).replace(/Center\./g, "cntr.");
+  const nationPred = yaraneNationScopeSql(nation).replace(/Person\./g, "per.");
+  const { mohebReturnDraftFilter } = await import("@/lib/lab/moheb-return");
+  const mohebPred = await mohebReturnDraftFilter("yarane", payTable, "p");
+  const { moveSupply2MultiSupplyPersons, yaraneSupply2OverlapExcludeSql } =
+    await import("@/lib/lab/persons-with-multiple-supply-id");
+  await moveSupply2MultiSupplyPersons(trId);
+  const overlapPred = await yaraneSupply2OverlapExcludeSql(payTable, "p");
+  const win = normalizeYaraneWindow(opts?.window);
+  const pool = await getReadPool();
+  const req = pool.request();
+  req.input("id", sql.Int, trId);
+  const pageSql = win
+    ? "OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY"
+    : "";
+  if (win) {
+    req.input("offset", sql.Int, win.offset);
+    req.input("pageSize", sql.Int, win.limit);
+  }
+  const rs = await req.query(`
+    SELECT cntr.CenterId
+    FROM ${payTable} p WITH (NOLOCK)
+    INNER JOIN dbo.Center cntr WITH (NOLOCK) ON p.CenterId = cntr.CenterId
+    INNER JOIN dbo.Person per WITH (NOLOCK) ON per.ID = p.PersonId
+    WHERE p.TransactionId = @id
+      ${scopePred}
+      ${nationPred}
+      ${mohebPred}
+      ${overlapPred}
+    GROUP BY cntr.CenterId, cntr.BirthDate, cntr.NationalId, cntr.IsPersonal
+    ORDER BY cntr.CenterId
+    ${pageSql}
+  `);
+  return (rs.recordset as Array<{ CenterId?: unknown }>).map((row) =>
+    String(row.CenterId ?? ""),
+  );
+}
+
 export async function countYaraneMohebCenterRows(
   trId: number,
   ibnScope: YaraneExportIbnScope = "all",

@@ -127,7 +127,10 @@ export async function GET(req: Request) {
   async function yaraneMohebXlsx(
     partWindow?: { offset: number; limit: number } | null,
   ): Promise<Buffer> {
-    const { mohebCsvToXlsx } = await import("@/lib/lab/mostamari-export-zip");
+    const { listYaraneMohebCenterIds } = await import("@/lib/lab/yarane-export");
+    const { buildHighlightedMohebXlsx, collectYaraneMohebRows } = await import(
+      "@/lib/lab/yarane-moheb-xlsx"
+    );
     const chunks: string[] = [];
     for await (const text of iterateYaranePayListExport(
       trId,
@@ -137,8 +140,13 @@ export async function GET(req: Request) {
     )) {
       chunks.push(text);
     }
-    const out = mohebCsvToXlsx(chunks.join(""));
-    return Buffer.from(out);
+    const centerIds = await listYaraneMohebCenterIds(trId, ibnScope, {
+      payTable,
+      nationScope,
+      window: partWindow,
+    });
+    const rows = await collectYaraneMohebRows(trId, chunks.join(""), centerIds);
+    return buildHighlightedMohebXlsx(rows);
   }
 
   if (url.searchParams.get("estimate") === "1") {

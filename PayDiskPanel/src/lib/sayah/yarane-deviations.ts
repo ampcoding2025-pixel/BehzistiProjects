@@ -109,7 +109,7 @@ function bindSqlPersonFilters(
     ["Center", "cntr.CenterTitle"],
     ["Account", "p.CenterAccount"],
     ["NationalId", "cntr.NationalId"],
-    ["ibn", "cntr.IBN"],
+    ["ibn", YARANE_CENTER_SHEBA_SQL],
   ];
   const parts: string[] = [];
   for (const [key, col] of pairs) {
@@ -159,7 +159,7 @@ type DeviationCache = {
 /** In-process cache so pagination / list+check reuse Sayah results. */
 const deviationCache = new Map<number, DeviationCache>();
 const CACHE_TTL_MS = 15 * 60 * 1000;
-const CACHE_VERSION = 2; // v2: IR any-case + pad 22–23 digit Shebas
+const CACHE_VERSION = 4; // v4: supply-2 multi-supply people are excluded
 const SAYAH_CONCURRENCY = 8;
 
 function clampPage(page: number) {
@@ -168,6 +168,14 @@ function clampPage(page: number) {
 function clampPageSize(pageSize: number, fallback = 5) {
   return Math.min(100, Math.max(1, Number(pageSize) || fallback));
 }
+
+/** Center sheba shown and checked for یارانه: IBN, else Center.Account, else the pay-row copy. */
+const YARANE_CENTER_SHEBA_SQL = `LTRIM(RTRIM(COALESCE(
+  NULLIF(NULLIF(LTRIM(RTRIM(cntr.IBN)), N''), N'null'),
+  NULLIF(NULLIF(LTRIM(RTRIM(cntr.Account)), N''), N'null'),
+  NULLIF(NULLIF(LTRIM(RTRIM(p.CenterAccount)), N''), N'null'),
+  N''
+)))`;
 
 function resolveCenterSheba(ibn: string | null, account: string | null) {
   const fromIbn = fixShebaId(ibn);
@@ -250,7 +258,11 @@ export async function labYaraneShebaDeviations(
   const filters = opts?.filters;
   const onlySayahMismatch = !!opts?.onlySayahMismatch;
   const started = Date.now();
+  const { moveSupply2MultiSupplyPersons, yaraneSupply2OverlapExcludeSql } =
+    await import("@/lib/lab/persons-with-multiple-supply-id");
+  await moveSupply2MultiSupplyPersons(trId);
   const payTable = await resolveYaranePayTable(trId);
+  const overlapPred = await yaraneSupply2OverlapExcludeSql(payTable, "p");
 
   const cached = deviationCache.get(trId);
   const cacheFresh =
@@ -285,7 +297,7 @@ export async function labYaraneShebaDeviations(
     const centersReq = pool.request();
     centersReq.timeout = 90_000;
     centersReq.input("id", sql.Int, trId);
-    // Sheba = PayedMakeOvers.CenterAccount (Armaghan diskette), not Center.Account.
+    // Sheba = Center.IBN, else Center.Account, else the pay-row copy.
     // NID = Center.NationalId (مرکز) — not Person.NID (مددجو / mostamari path).
     const centersRs = await centersReq.query(`
       SELECT
@@ -300,6 +312,7 @@ export async function labYaraneShebaDeviations(
       FROM ${payTable} AS p WITH (NOLOCK)
       INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON cntr.CenterId = p.CenterId
       WHERE p.TransactionId = @id
+        ${overlapPred}
       GROUP BY
         cntr.CenterId,
         cntr.CenterTitle,
@@ -333,18 +346,21 @@ export async function labYaraneShebaDeviations(
       IsPersonal: number;
     }>) {
       const centerId = Number(c.CenterId);
+      const centerSheba = resolveCenterSheba(c.ibn, c.CenterAccountFallback);
       const paySheba = fixShebaId(c.PayCenterAccount);
-      const resolved = paySheba.sheba
-        ? {
-            sheba: paySheba.sheba,
-            addedIr: paySheba.addedIr,
-            padded: paySheba.padded,
-            hadIr: paySheba.hadIr,
-            source: "pay" as const,
-          }
-        : resolveCenterSheba(c.ibn, c.CenterAccountFallback);
+      const resolved = centerSheba.sheba
+        ? centerSheba
+        : paySheba.sheba
+          ? {
+              sheba: paySheba.sheba,
+              addedIr: paySheba.addedIr,
+              padded: paySheba.padded,
+              hadIr: paySheba.hadIr,
+              source: "pay" as const,
+            }
+          : centerSheba;
       const raw = String(
-        c.PayCenterAccount || c.ibn || c.CenterAccountFallback || "",
+        c.ibn || c.CenterAccountFallback || c.PayCenterAccount || "",
       ).trim();
 
       if (!resolved.sheba) {
@@ -515,7 +531,7 @@ export async function labYaraneShebaDeviations(
         LTRIM(RTRIM(pr.ProvinceTitle)) AS Province,
         p.CenterAccount AS Account,
         LTRIM(RTRIM(cntr.NationalId)) AS NationalId,
-        LTRIM(RTRIM(cntr.IBN)) AS ibn,
+        ${YARANE_CENTER_SHEBA_SQL} AS ibn,
         LTRIM(STR(ISNULL(cntr.IsPersonal, 0))) AS IsPersonal,
         ${CENTER_CONTACT_SELECT},
         cntr.CenterId AS CenterId
@@ -526,6 +542,7 @@ export async function labYaraneShebaDeviations(
       LEFT JOIN dbo.Province AS pr WITH (NOLOCK) ON pr.ProvinceId = cit.ProvinceId
       WHERE p.TransactionId = @id
         AND cntr.CenterId IN (${list})
+        ${await yaraneSupply2OverlapExcludeSql(payTable, "p")}
       ORDER BY p.Id DESC
     `);
     return (peopleRs.recordset as Array<Record<string, unknown>>).map((r) => ({
@@ -558,6 +575,7 @@ export async function labYaraneShebaDeviations(
       INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON cntr.CenterId = p.CenterId
       WHERE p.TransactionId = @id AND p.CenterId IN (${list})
         ${filterSql}
+        ${await yaraneSupply2OverlapExcludeSql(payTable, "p")}
     `);
     missingCount = Number(countRs.recordset[0]?.total || 0);
   }
@@ -605,7 +623,7 @@ export async function labYaraneShebaDeviations(
         LTRIM(RTRIM(pr.ProvinceTitle)) AS Province,
         p.CenterAccount AS Account,
         LTRIM(RTRIM(cntr.NationalId)) AS NationalId,
-        LTRIM(RTRIM(cntr.IBN)) AS ibn,
+        ${YARANE_CENTER_SHEBA_SQL} AS ibn,
         LTRIM(STR(ISNULL(cntr.IsPersonal, 0))) AS IsPersonal,
         ${CENTER_CONTACT_SELECT}
       FROM ${payTable} AS p WITH (NOLOCK)
@@ -615,6 +633,7 @@ export async function labYaraneShebaDeviations(
       LEFT JOIN dbo.Province AS pr WITH (NOLOCK) ON pr.ProvinceId = cit.ProvinceId
       WHERE p.TransactionId = @id AND p.CenterId IN (${list})
         ${filterSql}
+        ${await yaraneSupply2OverlapExcludeSql(payTable, "p")}
       ORDER BY p.Id DESC
       OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
     `);
@@ -691,7 +710,7 @@ export function clearYaraneDeviationCache(trId?: number) {
   else deviationCache.delete(trId);
 }
 
-const MISSING_IBN_PRED = `(cntr.IBN IS NULL OR LTRIM(RTRIM(cntr.IBN)) = N'' OR LOWER(LTRIM(RTRIM(cntr.IBN))) = N'null')`;
+const MISSING_IBN_PRED = `(NULLIF(${YARANE_CENTER_SHEBA_SQL}, N'') IS NULL)`
 
 async function checkCentersViaSayah(
   toCheck: Array<{
@@ -881,7 +900,7 @@ export async function labYaraneShebaDeviationsCrossTxn(opts: {
         LTRIM(RTRIM(pr.ProvinceTitle)) AS Province,
         p.CenterAccount AS Account,
         LTRIM(RTRIM(cntr.NationalId)) AS NationalId,
-        LTRIM(RTRIM(cntr.IBN)) AS ibn,
+        ${YARANE_CENTER_SHEBA_SQL} AS ibn,
         LTRIM(STR(ISNULL(cntr.IsPersonal, 0))) AS IsPersonal,
         ${CENTER_CONTACT_SELECT}
       FROM dbo.PayedMakeOvers AS p WITH (NOLOCK)
@@ -987,16 +1006,19 @@ export async function labYaraneShebaDeviationsCrossTxn(opts: {
     NationalId: string | null;
     IsPersonal: number;
   }>) {
+    const centerSheba = resolveCenterSheba(c.ibn, c.CenterAccountFallback);
     const paySheba = fixShebaId(c.PayCenterAccount);
-    const resolved = paySheba.sheba
-      ? {
-          sheba: paySheba.sheba,
-          addedIr: paySheba.addedIr,
-          padded: paySheba.padded,
-          hadIr: paySheba.hadIr,
-          source: "pay" as const,
-        }
-      : resolveCenterSheba(c.ibn, c.CenterAccountFallback);
+    const resolved = centerSheba.sheba
+      ? centerSheba
+      : paySheba.sheba
+        ? {
+            sheba: paySheba.sheba,
+            addedIr: paySheba.addedIr,
+            padded: paySheba.padded,
+            hadIr: paySheba.hadIr,
+            source: "pay" as const,
+          }
+        : centerSheba;
     if (!resolved.sheba) {
       if (resolved.hadIr) {
         invalidFormatCount += 1;
@@ -1085,7 +1107,7 @@ export async function labYaraneShebaDeviationsCrossTxn(opts: {
       LTRIM(RTRIM(pr.ProvinceTitle)) AS Province,
       p.CenterAccount AS Account,
       LTRIM(RTRIM(cntr.NationalId)) AS NationalId,
-      LTRIM(RTRIM(cntr.IBN)) AS ibn,
+      ${YARANE_CENTER_SHEBA_SQL} AS ibn,
       LTRIM(STR(ISNULL(cntr.IsPersonal, 0))) AS IsPersonal,
       ${CENTER_CONTACT_SELECT},
       cntr.CenterId AS CenterId

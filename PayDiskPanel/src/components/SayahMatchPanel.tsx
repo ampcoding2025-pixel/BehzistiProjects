@@ -26,6 +26,7 @@ type SayahStats = {
 
 type SayahMismatch = {
   nationalId: string;
+  legalId?: string;
   shebaId: string;
   result: {
     message: string | null;
@@ -229,9 +230,18 @@ export function SayahMatchPanel(props: Props) {
 
   const locked = !!props.busy || running;
   const nidColTitle =
-    showNidMode && nidMode === "madadjo"
-      ? "کد ملی مددجو"
-      : "کد ملی صاحب حساب";
+    props.scope === "yarane-center"
+      ? "شناسه مرکز"
+      : showNidMode && nidMode === "madadjo"
+        ? "کد ملی مددجو"
+        : "کد ملی صاحب حساب";
+
+  function sayahIdentity(row: SayahMismatch): string {
+    const nationalId = String(row.nationalId || "").trim();
+    if (nationalId && nationalId !== "0") return nationalId;
+    const legalId = String(row.legalId || "").trim();
+    return legalId && legalId !== "0" ? legalId : nationalId;
+  }
 
   return (
     <div className="panel p-5 space-y-4">
@@ -396,7 +406,7 @@ export function SayahMatchPanel(props: Props) {
                     sayahDetail: "علت / پاسخ سیاح",
                   },
                   rows: mismatches.map((r) => ({
-                    nationalId: r.nationalId,
+                    nationalId: sayahIdentity(r),
                     shebaId: r.shebaId,
                     matched:
                       r.result.matched === true
@@ -421,7 +431,7 @@ export function SayahMatchPanel(props: Props) {
               sayahDetail: "پاسخ سیاح",
             }}
             rows={mismatches.slice(0, limit).map((r) => ({
-              nationalId: r.nationalId,
+              nationalId: sayahIdentity(r),
               shebaId: r.shebaId,
               matched:
                 r.result.matched === true

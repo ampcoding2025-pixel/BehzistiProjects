@@ -845,6 +845,7 @@ export async function customerHasShebaIdBatch(
   const out: Array<{
     id?: string | number;
     nationalId: string;
+    legalId: string;
     shebaId: string;
     result: SayahMatchResult;
   }> = [];
@@ -860,6 +861,7 @@ export async function customerHasShebaIdBatch(
         return {
           id: item.id,
           nationalId: item.nationalId,
+          legalId: item.legalId,
           shebaId: item.shebaId,
           result,
         };

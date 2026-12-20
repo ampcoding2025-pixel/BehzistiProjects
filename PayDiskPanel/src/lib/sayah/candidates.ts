@@ -170,7 +170,7 @@ export async function loadMostamariPayCandidates(
 /**
  * Yarane ≠ Mostamari columns:
  * - NID: Center.NationalId (مرکز) — NOT Person.NID (مددجو) / ReceiverNID
- * - Sheba: PayedMakeOvers.CenterAccount (دیسکت ارمغان) → else Center.IBN → Center.Account
+ * - Sheba: Center.IBN, else Center.Account, else PayedMakeOvers.CenterAccount
  */
 function mapYaraneCenterRows(
   rows: Array<Record<string, unknown>>,
@@ -181,7 +181,7 @@ function mapYaraneCenterRows(
     const fromPay = fixShebaId(String(row.PayCenterAccount || ""));
     const fromIbn = fixShebaId(String(row.ibn || ""));
     const fromAcc = fixShebaId(String(row.Account || ""));
-    const sheba = fromPay.sheba || fromIbn.sheba || fromAcc.sheba;
+    const sheba = fromIbn.sheba || fromAcc.sheba || fromPay.sheba;
     if (!sheba) continue;
     const isPersonal = Number(row.IsPersonal) === 1;
     const natRaw = String(row.NationalId || "").replace(/\D/g, "");

@@ -248,9 +248,11 @@ export async function POST(req: Request) {
           : "";
 
     const nidLabel =
-      scope === "mostamari-pay" && nidMode === "madadjo"
-        ? "کد ملی مددجو"
-        : "کد ملی صاحب حساب";
+      scope === "yarane-center"
+        ? "شناسه مرکز"
+        : scope === "mostamari-pay" && nidMode === "madadjo"
+          ? "کد ملی مددجو"
+          : "کد ملی صاحب حساب";
 
     const mismatchDetail = sampleMismatchMsg
       ? ` — پاسخ سیاح: ${sampleMismatchMsg}`
@@ -265,9 +267,9 @@ export async function POST(req: Request) {
       ...batch,
       gateOk,
       message: gateOk
-        ? `تطبیق موفق (${nidLabel}↔شبا): ${batch.matchCount.toLocaleString("fa-IR")} از ${batch.checked.toLocaleString("fa-IR")}${via}`
+        ? `تطبیق موفق (${nidLabel}↔${scope === "yarane-center" ? "شبا مرکز" : "شبا"}): ${batch.matchCount.toLocaleString("fa-IR")} از ${batch.checked.toLocaleString("fa-IR")}${via}`
         : batch.mismatchCount > 0
-          ? `${batch.mismatchCount.toLocaleString("fa-IR")} عدم تطبیق شبا↔${nidLabel} — قبل از محاسبه رفع کنید${mismatchDetail}`
+          ? `${batch.mismatchCount.toLocaleString("fa-IR")} عدم تطبیق ${scope === "yarane-center" ? "شبا مرکز" : "شبا"}↔${nidLabel} — قبل از محاسبه رفع کنید${mismatchDetail}`
           : `${batch.errorCount.toLocaleString("fa-IR")} خطا از سرویس سیاح${transportHint}`,
       dbLabel: getActiveDbLabel(),
     });

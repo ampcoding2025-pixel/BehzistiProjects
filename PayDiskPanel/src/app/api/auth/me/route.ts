@@ -17,11 +17,19 @@ export async function GET() {
   if (!user) return NextResponse.json({ ok: false, user: null }, { status: 401 });
 
   // Prefer App DB display name / department over stale session cookie.
+  // A wedged App DB request must not hide the signed-in name and logout button.
   let displayName = user.displayName;
   let department = user.department || "";
   try {
-    await refreshPanelUsersCache().catch(() => undefined);
-    const panel = await findPanelUser(user.username);
+    const panel = await Promise.race([
+      (async () => {
+        await refreshPanelUsersCache();
+        return findPanelUser(user.username);
+      })(),
+      new Promise<undefined>((resolve) =>
+        setTimeout(() => resolve(undefined), 3500),
+      ),
+    ]);
     if (panel) {
       displayName =
         bestPersonName(user.username, panel.displayName, user.displayName) ||

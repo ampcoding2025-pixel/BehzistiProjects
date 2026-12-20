@@ -273,7 +273,20 @@ export async function ensurePanelAuthSchema() {
       throw err;
     });
   }
-  await panelAuthSchemaReady;
+  try {
+    await Promise.race([
+      panelAuthSchemaReady,
+      new Promise<never>((_, reject) =>
+        setTimeout(
+          () => reject(new Error("Panel schema check timed out")),
+          12_000,
+        ),
+      ),
+    ]);
+  } catch (err) {
+    panelAuthSchemaReady = null;
+    throw err;
+  }
 }
 
 async function ensurePanelAuthSchemaOnce() {

@@ -7,7 +7,7 @@
 import { join } from "path";
 import { pathToFileURL } from "url";
 import { appendFileSync, mkdirSync, readFileSync } from "fs";
-import { DB_TARGETS, peekActiveTarget } from "@/lib/db/config";
+import { deferredSqlRequest, withSqlDriver } from "@/lib/db/sql-driver-gate";
 
 type AnyRequest = {
   timeout?: number;
@@ -37,20 +37,6 @@ type DriversApi = {
   loadWindows: () => SqlModule;
   loadTedious?: () => unknown;
 };
-
-/**
- * After App DB binds msnodesqlv8, put HQ Tedious back so the next prod
- * pool.request() does not hit «connection.queryRaw is not a function».
- */
-function restoreHqDriverAfterAppDb() {
-  try {
-    const active = peekActiveTarget();
-    if (DB_TARGETS[active]?.auth === "windows") return;
-    driversApi?.loadTedious?.();
-  } catch {
-    /* ignore */
-  }
-}
 
 let pool: AnyPool | null = null;
 let inflight: Promise<AnyPool> | null = null;
@@ -166,18 +152,23 @@ async function loadWindowsSql(): Promise<SqlModule> {
   return sqlTypes;
 }
 
+function bindAppDriver() {
+  if (!driversApi) {
+    throw new Error("درایور App DB هنوز بارگذاری نشده");
+  }
+  driversApi.loadWindows();
+}
+
 function wrapAppPool(raw: AnyPool): AnyPool {
   return {
     request: () => {
-      if (!driversApi) {
-        throw new Error("درایور App DB هنوز بارگذاری نشده");
-      }
-      // Rebind before every request (ops pools may have switched to Tedious).
-      driversApi.loadWindows();
-      const req = raw.request();
-      // Request is already bound to msnodesqlv8 — restore HQ driver for peers.
-      restoreHqDriverAfterAppDb();
-      return req;
+      bindAppDriver();
+      return deferredSqlRequest(
+        () => raw.request() as never,
+        "windows",
+        bindAppDriver,
+        35_000,
+      ) as unknown as AnyRequest;
     },
     close: () => raw.close(),
   };
@@ -229,14 +220,13 @@ export async function getAppPool(): Promise<AnyPool> {
     throw new Error("دیتابیس برنامه PayDiskPanel غیرفعال است (PAYDISK_APP_SQL_DISABLED)");
   }
   if (pool) {
-    await loadWindowsSql();
-    // Do not leave msnodesqlv8 bound — first HQ query after login races this.
-    restoreHqDriverAfterAppDb();
     return pool;
   }
   if (inflight) return inflight;
   inflight = (async () => {
     // Rebind AFTER any 155/Tedious use — App DB is always Windows/ODBC.
+    await getDriversApi();
+    return withSqlDriver("windows", bindAppDriver, async () => {
     const sql = await loadWindowsSql();
     let candidates = appConnectionCandidates();
     // Under NSSM LocalSystem, Windows-auth candidates hang/fail — if SQL auth
@@ -256,14 +246,12 @@ export async function getAppPool(): Promise<AnyPool> {
           requestTimeout: 30_000,
         }).connect();
         const raw = await withTimeout(connectP, 10_000, "App DB connect");
-        // Rebind after await — prod Tedious may have flipped shared.driver.
-        await loadWindowsSql();
+        // Bind and create the request in one turn. An await here lets Tedious
+        // replace the Request class and the ODBC ping never settles.
+        bindAppDriver();
         const pingReq = raw.request();
-        restoreHqDriverAfterAppDb();
         await withTimeout(pingReq.query("SELECT 1 AS ok"), 8_000, "App DB ping");
-        await loadWindowsSql();
         pool = wrapAppPool(raw);
-        restoreHqDriverAfterAppDb();
         logAppOdbc(`ok ${connectionString.replace(/Pwd=[^;]+/gi, "Pwd=***")}`);
         return pool;
       } catch (err) {
@@ -275,6 +263,7 @@ export async function getAppPool(): Promise<AnyPool> {
     }
     pool = null;
     throw friendlyAppDbError(lastErr);
+    });
   })().finally(() => {
     inflight = null;
   });

@@ -25,6 +25,11 @@ import {
   resolveSchemaCaps,
   type DbSchemaCaps,
 } from "./schema";
+import {
+  deferredSqlRequest,
+  withSqlDriver,
+  type SqlDriverKind,
+} from "./sql-driver-gate";
 
 type AnyRequest = {
   /** Per-request ms override (mssql / msnodesqlv8). Calculate* needs 15–30+ min. */
@@ -150,15 +155,23 @@ function rebindDriverSync(target: DbTargetId) {
  * mssql keeps one process-wide Request class. Rebind before every request()
  * so a lab ODBC touch cannot leave msnodesqlv8 bound onto a Tedious pool.
  */
+function sqlKind(target: DbTargetId): SqlDriverKind {
+  return DB_TARGETS[target].auth === "windows" ? "windows" : "tedious";
+}
+
 function wrapPool(pool: AnyPool, target: DbTargetId): AnyPool {
+  const kind = sqlKind(target);
+  const bind = () => rebindDriverSync(target);
   return {
     request: () => {
       if (!drivers) {
         throw new Error("SQL driver not loaded yet — await getReadPool() first");
       }
-      if (DB_TARGETS[target].auth === "windows") drivers.loadWindows();
-      else drivers.loadTedious();
-      return pool.request();
+      return deferredSqlRequest(
+        () => pool.request(),
+        kind,
+        bind,
+      ) as unknown as AnyRequest;
     },
     close: () => pool.close(),
   };
@@ -221,62 +234,68 @@ function readPoolMax(target: DbTargetId): number {
 }
 
 async function openPool(target: DbTargetId): Promise<AnyPool> {
-  const d = await activateDriver(target);
+  await getDrivers();
   const meta = DB_TARGETS[target];
   const poolMax = readPoolMax(target);
+  const kind = sqlKind(target);
+  const bind = () => rebindDriverSync(target);
 
   if (meta.auth === "windows") {
     // Do NOT put LoginTimeout in the ODBC string (Driver 18 → Invalid attribute).
     // connectionTimeout below is the real deadline. Try several driver strings.
-    const sqlWin = d.loadWindows();
-    const candidates = labConnectionCandidates();
-    let lastErr: unknown;
-    for (const connectionString of candidates) {
-      try {
-        const pool = await new sqlWin.ConnectionPool({
-          connectionString,
-          connectionTimeout: 15000,
-          requestTimeout: LAB_CALC_REQUEST_TIMEOUT_MS,
-          pool: { max: poolMax, min: 0, idleTimeoutMillis: 60000 },
-        }).connect();
-        // Rebind after await — App DB may have flipped shared.driver mid-connect.
-        rebindDriverSync(target);
-        await pool.request().query("SELECT 1 AS ok");
-        return pool;
-      } catch (err) {
-        lastErr = err;
-        const msg = err instanceof Error ? err.message : String(err);
-        if (
-          !/Invalid connection string attribute|Data source name not found|IM002|certificate|SSL Provider|Login failed|queryRaw/i.test(
-            msg,
-          )
-        ) {
-          throw err;
+    return withSqlDriver(kind, bind, async () => {
+      const sqlWin = drivers!.loadWindows();
+      const candidates = labConnectionCandidates();
+      let lastErr: unknown;
+      for (const connectionString of candidates) {
+        try {
+          const pool = await new sqlWin.ConnectionPool({
+            connectionString,
+            connectionTimeout: 15000,
+            requestTimeout: LAB_CALC_REQUEST_TIMEOUT_MS,
+            pool: { max: poolMax, min: 0, idleTimeoutMillis: 60000 },
+          }).connect();
+          // Rebind after await — App DB may have flipped shared.driver mid-connect.
+          bind();
+          await pool.request().query("SELECT 1 AS ok");
+          return pool;
+        } catch (err) {
+          lastErr = err;
+          const msg = err instanceof Error ? err.message : String(err);
+          if (
+            !/Invalid connection string attribute|Data source name not found|IM002|certificate|SSL Provider|Login failed|queryRaw/i.test(
+              msg,
+            )
+          ) {
+            throw err;
+          }
         }
       }
-    }
-    throw lastErr instanceof Error
-      ? lastErr
-      : new Error(String(lastErr || "lab ODBC connect failed"));
+      throw lastErr instanceof Error
+        ? lastErr
+        : new Error(String(lastErr || "lab ODBC connect failed"));
+    });
   }
 
-  const sql = d.loadTedious();
   const cfg = tediousConfigFor(target);
   if (!cfg) {
     throw new Error(
       "SQL credentials missing (.env.local PAYDISK_SQL_USER / PAYDISK_SQL_PASSWORD_B64)",
     );
   }
-  const pool = await (new sql.ConnectionPool({
-    ...cfg,
-    connectionTimeout: 10000,
-    // Long exports stream for many minutes; avoid mid-download request timeout.
-    requestTimeout: 600000,
-    pool: { max: poolMax, min: 0, idleTimeoutMillis: 30000 },
-  }).connect() as unknown as Promise<AnyPool>);
-  // Critical after await: login App-DB ODBC often rebinds msnodesqlv8 here.
-  rebindDriverSync(target);
-  return pool;
+  return withSqlDriver(kind, bind, async () => {
+    const sql = drivers!.loadTedious();
+    const pool = await (new sql.ConnectionPool({
+      ...cfg,
+      connectionTimeout: 10000,
+      // Long exports stream for many minutes; avoid mid-download request timeout.
+      requestTimeout: 600000,
+      pool: { max: poolMax, min: 0, idleTimeoutMillis: 30000 },
+    }).connect() as unknown as Promise<AnyPool>);
+    // Critical after await: login App-DB ODBC often rebinds msnodesqlv8 here.
+    bind();
+    return pool;
+  });
 }
 
 /**
@@ -304,15 +323,19 @@ async function ensurePool(target: DbTargetId): Promise<AnyPool> {
       const pool = await openPool(target);
       // Verify with a cheap query before publishing as live
       try {
-        rebindDriverSync(target);
-        await pool.request().query("SELECT 1 AS ok");
+        await withSqlDriver(sqlKind(target), () => rebindDriverSync(target), () => {
+          rebindDriverSync(target);
+          return pool.request().query("SELECT 1 AS ok");
+        });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         // One retry: App DB ODBC ↔ Tedious driver flip on first login.
         if (/queryRaw is not a function/i.test(msg)) {
           try {
-            rebindDriverSync(target);
-            await pool.request().query("SELECT 1 AS ok");
+            await withSqlDriver(sqlKind(target), () => rebindDriverSync(target), () => {
+              rebindDriverSync(target);
+              return pool.request().query("SELECT 1 AS ok");
+            });
           } catch (retryErr) {
             try {
               await pool.close();
@@ -400,7 +423,7 @@ export async function getSchemaCaps(
 }
 
 async function openWritePool(target: DbTargetId): Promise<AnyPool> {
-  const d = await activateDriver(target);
+  await getDrivers();
   if (DB_TARGETS[target].auth === "windows") {
     return openPool(target);
   }
@@ -410,13 +433,15 @@ async function openWritePool(target: DbTargetId): Promise<AnyPool> {
       "Write credentials missing — set PAYDISK_HQ_WRITES=true and PAYDISK_SQL_WRITE_USER / PAYDISK_SQL_WRITE_PASSWORD_B64",
     );
   }
-  const sql = d.loadTedious();
-  return new sql.ConnectionPool({
-    ...cfg,
-    connectionTimeout: 10000,
-    requestTimeout: LAB_CALC_REQUEST_TIMEOUT_MS,
-    pool: { max: 3, min: 0, idleTimeoutMillis: 60000 },
-  }).connect() as unknown as Promise<AnyPool>;
+  return withSqlDriver("tedious", () => rebindDriverSync(target), async () => {
+    const sql = drivers!.loadTedious();
+    return new sql.ConnectionPool({
+      ...cfg,
+      connectionTimeout: 10000,
+      requestTimeout: LAB_CALC_REQUEST_TIMEOUT_MS,
+      pool: { max: 3, min: 0, idleTimeoutMillis: 60000 },
+    }).connect() as unknown as Promise<AnyPool>;
+  });
 }
 
 async function ensureWritePool(target: DbTargetId): Promise<AnyPool> {
@@ -449,7 +474,10 @@ async function ensureWritePool(target: DbTargetId): Promise<AnyPool> {
   attempt = (async () => {
     try {
       const pool = await openWritePool(target);
-      await pool.request().query("SELECT 1 AS ok");
+      await withSqlDriver(sqlKind(target), () => rebindDriverSync(target), () => {
+        rebindDriverSync(target);
+        return pool.request().query("SELECT 1 AS ok");
+      });
       writeLive.set(target, pool);
       return pool;
     } catch (err) {

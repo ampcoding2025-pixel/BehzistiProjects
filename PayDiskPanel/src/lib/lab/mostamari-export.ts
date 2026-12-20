@@ -25,6 +25,11 @@ import {
   type MostamariExportIbnScope,
   type MostamariExportNationScope,
 } from "@/lib/mostamari/export-formats";
+import { downloadNid, downloadSheba } from "@/lib/sayah/sheba-preprocess";
+import {
+  loadShebaDownloadFixes,
+  type ShebaDownloadFix,
+} from "@/lib/sayah/sheba-review-store";
 import { gregorianToJalali } from "@/lib/shamsi";
 
 /** Hold + Moheb-return predicates. Draft Moheb rows stay out of the diskette. */
@@ -118,6 +123,19 @@ function formatMohebBirth(v: unknown): string {
 function mohebReceiverNid(value: unknown): string {
   const nid = String(value ?? "").trim();
   return /^\d{1,9}$/.test(nid) ? nid.padStart(10, "0") : nid;
+}
+
+/** Apply saved preprocess/Sayah findings, then format-clean NID and sheba. */
+function applyMostamariDownloadFix(
+  row: Record<string, unknown>,
+  fixes: Map<string, ShebaDownloadFix>,
+) {
+  const saved = fixes.get(String(row.PersonId ?? ""));
+  const nid = saved?.nid || downloadNid(row.NIDSahebHesab, true);
+  const savedSheba = saved?.sheba && /^IR\d{24}$/.test(saved.sheba) ? saved.sheba : "";
+  row.NIDSahebHesab = nid || mohebReceiverNid(row.NIDSahebHesab);
+  row.NIDMadadjo = downloadNid(row.NIDMadadjo, true) || row.NIDMadadjo;
+  row.sheba = savedSheba || downloadSheba(row.sheba);
 }
 
 function mohebRowLine(row: Record<string, unknown>): string {
@@ -409,6 +427,7 @@ async function* iterateSqlStream(
   });
 
   const payablePred = await payableAndClause("l", payTable);
+  const fixes = await loadShebaDownloadFixes(trId);
   const sqlText = exportSelectSql(
     payTable,
     ibnSrc,
@@ -441,6 +460,7 @@ async function* iterateSqlStream(
     if (queueHead === queue.length && finished) break;
 
     const row = queue[queueHead++]!;
+    applyMostamariDownloadFix(row, fixes);
     if (queueHead >= 4_096) {
       queue.splice(0, queueHead);
       queueHead = 0;
@@ -486,6 +506,7 @@ async function* iterateKeysetFallback(
   let emitted = 0;
   const payablePred = await payableAndClause("l", payTable);
   const nationPred = nationScopePred(nationScope);
+  const fixes = await loadShebaDownloadFixes(trId);
   const windowed = win.limit != null;
 
   const runBatch = async (
@@ -596,7 +617,10 @@ async function* iterateKeysetFallback(
       first = false;
     }
     let chunk = "";
-    for (const row of rows) chunk += `${rowLine(row, format)}\r\n`;
+    for (const row of rows) {
+      applyMostamariDownloadFix(row, fixes);
+      chunk += `${rowLine(row, format)}\r\n`;
+    }
     yield chunk;
     emitted += rows.length;
     afterId = Number(rows[rows.length - 1]!._rowId);
@@ -769,6 +793,7 @@ export async function* iterateMostamariPayListExport(
   const excludeHoldKeys = await getActiveMostamariHoldKeySet(trId).catch(
     () => new Set<string>(),
   );
+  const fixes = await loadShebaDownloadFixes(trId);
   let offset = win.offset;
   let emitted = 0;
   const hardLimit = win.limit;
@@ -790,6 +815,7 @@ export async function* iterateMostamariPayListExport(
     let chunk = "";
     for (const row of rows) {
       if (!rowMatchesNation(row, nation)) continue;
+      applyMostamariDownloadFix(row, fixes);
       chunk += `${rowLine(row, format)}\r\n`;
       emitted += 1;
       if (hardLimit != null && emitted >= hardLimit) break;

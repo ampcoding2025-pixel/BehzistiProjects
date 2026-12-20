@@ -70,13 +70,21 @@ const YARANE_DRAFT = "dbo.PayedMakeOvers_Draft";
 const YARANE_LIVE = "dbo.PayedMakeOvers";
 const RETURN_TABLE = "dbo.PayedMohebReturn";
 
-/** Yarane destination sheba is the center sheba: Center.IBN, else Center.Account, else the pay-row copy. */
-const YARANE_SHEBA_SQL = `LTRIM(RTRIM(COALESCE(
-  NULLIF(NULLIF(LTRIM(RTRIM(cntr.IBN)), N''), N'null'),
-  NULLIF(NULLIF(LTRIM(RTRIM(cntr.Account)), N''), N'null'),
-  NULLIF(NULLIF(LTRIM(RTRIM(p.CenterAccount)), N''), N'null'),
-  N''
-)))`;
+/** Yarane destination sheba is the center sheba: standard Account, else IBN, else the pay-row copy. */
+const YARANE_SHEBA_SQL = `LTRIM(RTRIM(CASE
+  WHEN NULLIF(NULLIF(LTRIM(RTRIM(cntr.Account)), N''), N'null') LIKE N'IR%'
+   AND LEN(NULLIF(NULLIF(LTRIM(RTRIM(cntr.Account)), N''), N'null')) = 26
+    THEN NULLIF(NULLIF(LTRIM(RTRIM(cntr.Account)), N''), N'null')
+  WHEN NULLIF(NULLIF(LTRIM(RTRIM(cntr.IBN)), N''), N'null') LIKE N'IR%'
+   AND LEN(NULLIF(NULLIF(LTRIM(RTRIM(cntr.IBN)), N''), N'null')) = 26
+    THEN NULLIF(NULLIF(LTRIM(RTRIM(cntr.IBN)), N''), N'null')
+  ELSE COALESCE(
+    NULLIF(NULLIF(LTRIM(RTRIM(cntr.Account)), N''), N'null'),
+    NULLIF(NULLIF(LTRIM(RTRIM(cntr.IBN)), N''), N'null'),
+    NULLIF(NULLIF(LTRIM(RTRIM(p.CenterAccount)), N''), N'null'),
+    N''
+  )
+END))`;
 
 function draftTable(family: MohebFamily) {
   return family === "mostamari" ? MOSTAMARI_DRAFT : YARANE_DRAFT;

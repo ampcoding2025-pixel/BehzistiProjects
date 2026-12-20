@@ -93,6 +93,33 @@ table.data th {
   background: #f7fafb;
 }
 
+.sheba-review {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.sheba-review .requests-table {
+  overflow: hidden;
+}
+
+.sheba-review table.data {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.sheba-review table.data th,
+.sheba-review table.data td {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
+  min-width: 0;
+}
+
+.btn-step-continue {
+  margin-inline-start: auto;
+}
+
 table.data tbody tr:hover td {
   background: #f4faf9;
 }

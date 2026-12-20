@@ -169,15 +169,34 @@ function clampPageSize(pageSize: number, fallback = 5) {
   return Math.min(100, Math.max(1, Number(pageSize) || fallback));
 }
 
-/** Center sheba shown and checked for یارانه: IBN, else Center.Account, else the pay-row copy. */
-const YARANE_CENTER_SHEBA_SQL = `LTRIM(RTRIM(COALESCE(
-  NULLIF(NULLIF(LTRIM(RTRIM(cntr.IBN)), N''), N'null'),
-  NULLIF(NULLIF(LTRIM(RTRIM(cntr.Account)), N''), N'null'),
-  NULLIF(NULLIF(LTRIM(RTRIM(p.CenterAccount)), N''), N'null'),
-  N''
-)))`;
+/** Center sheba shown and checked for یارانه: standard Account, else IBN, else the pay-row copy. */
+const YARANE_CENTER_SHEBA_SQL = `LTRIM(RTRIM(CASE
+  WHEN NULLIF(NULLIF(LTRIM(RTRIM(cntr.Account)), N''), N'null') LIKE N'IR%'
+   AND LEN(NULLIF(NULLIF(LTRIM(RTRIM(cntr.Account)), N''), N'null')) = 26
+    THEN NULLIF(NULLIF(LTRIM(RTRIM(cntr.Account)), N''), N'null')
+  WHEN NULLIF(NULLIF(LTRIM(RTRIM(cntr.IBN)), N''), N'null') LIKE N'IR%'
+   AND LEN(NULLIF(NULLIF(LTRIM(RTRIM(cntr.IBN)), N''), N'null')) = 26
+    THEN NULLIF(NULLIF(LTRIM(RTRIM(cntr.IBN)), N''), N'null')
+  ELSE COALESCE(
+    NULLIF(NULLIF(LTRIM(RTRIM(cntr.Account)), N''), N'null'),
+    NULLIF(NULLIF(LTRIM(RTRIM(cntr.IBN)), N''), N'null'),
+    NULLIF(NULLIF(LTRIM(RTRIM(p.CenterAccount)), N''), N'null'),
+    N''
+  )
+END))`;
 
 function resolveCenterSheba(ibn: string | null, account: string | null) {
+  const fromAcc = fixShebaId(account);
+  const accountDigits = String(account || "").replace(/\D/g, "");
+  if (fromAcc.sheba && accountDigits.length <= 24) {
+    return {
+      sheba: fromAcc.sheba,
+      addedIr: fromAcc.addedIr,
+      padded: fromAcc.padded,
+      hadIr: fromAcc.hadIr,
+      source: "account" as const,
+    };
+  }
   const fromIbn = fixShebaId(ibn);
   if (fromIbn.sheba) {
     return {
@@ -186,16 +205,6 @@ function resolveCenterSheba(ibn: string | null, account: string | null) {
       padded: fromIbn.padded,
       hadIr: fromIbn.hadIr,
       source: "ibn" as const,
-    };
-  }
-  const fromAcc = fixShebaId(account);
-  if (fromAcc.sheba) {
-    return {
-      sheba: fromAcc.sheba,
-      addedIr: fromAcc.addedIr,
-      padded: fromAcc.padded,
-      hadIr: fromAcc.hadIr,
-      source: "account" as const,
     };
   }
   return {

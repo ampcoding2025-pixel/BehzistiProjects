@@ -29,6 +29,7 @@ export type MostamariTypeId =
 export type MostamariStepId =
   | "type"
   | "define"
+  | "shebaPreprocess"
   | "sayahMatch"
   | "calculate"
   | "report"
@@ -64,6 +65,11 @@ export const MOSTAMARI_STEP_CATALOG: Record<MostamariStepId, MostamariStepDef> =
     id: "define",
     label: "تعریف",
     labelEn: "Define",
+  },
+  shebaPreprocess: {
+    id: "shebaPreprocess",
+    label: "پیش‌پردازش شبا و شناسه",
+    labelEn: "Sheba preprocess",
   },
   sayahMatch: {
     id: "sayahMatch",
@@ -168,6 +174,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     pipeline: [
       "type",
       "define",
+      "shebaPreprocess",
       "sayahMatch",
       "calculate",
       "report",
@@ -191,6 +198,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     pipeline: [
       "type",
       "define",
+      "shebaPreprocess",
       "sayahMatch",
       "calculate",
       "report",
@@ -212,6 +220,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     pipeline: [
       "type",
       "define",
+      "shebaPreprocess",
       "sayahMatch",
       "calculate",
       "report",
@@ -235,6 +244,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     pipeline: [
       "type",
       "define",
+      "shebaPreprocess",
       "sayahMatch",
       "calculate",
       "report",
@@ -258,6 +268,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     pipeline: [
       "type",
       "define",
+      "shebaPreprocess",
       "sayahMatch",
       "calculate",
       "report",
@@ -281,6 +292,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     pipeline: [
       "type",
       "define",
+      "shebaPreprocess",
       "sayahMatch",
       "calculate",
       "report",
@@ -304,6 +316,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     pipeline: [
       "type",
       "define",
+      "shebaPreprocess",
       "sayahMatch",
       "calculate",
       "report",
@@ -328,6 +341,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     pipeline: [
       "type",
       "define",
+      "shebaPreprocess",
       "sayahMatch",
       "calculate",
       "report",
@@ -351,6 +365,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     pipeline: [
       "type",
       "define",
+      "shebaPreprocess",
       "sayahMatch",
       "calculate",
       "report",
@@ -374,6 +389,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     pipeline: [
       "type",
       "define",
+      "shebaPreprocess",
       "sayahMatch",
       "calculate",
       "report",
@@ -397,6 +413,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     pipeline: [
       "type",
       "define",
+      "shebaPreprocess",
       "sayahMatch",
       "calculate",
       "report",
@@ -420,6 +437,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     pipeline: [
       "type",
       "define",
+      "shebaPreprocess",
       "sayahMatch",
       "calculate",
       "report",
@@ -578,7 +596,7 @@ export function pipelineForType(typeId: MostamariTypeId | "" | null | undefined)
   const t = typeId ? getMostamariType(typeId) : null;
   const ids =
     t?.pipeline ??
-    ["type", "define", "sayahMatch", "calculate", "report", "payList", "moheb", "finalApprove", "approve"];
+    ["type", "define", "shebaPreprocess", "sayahMatch", "calculate", "report", "payList", "moheb", "finalApprove", "approve"];
   return ids.map((id) => MOSTAMARI_STEP_CATALOG[id]);
 }
 
@@ -641,6 +659,7 @@ export function pipelineForTypes(
   const order: MostamariStepId[] = [
     "type",
     "define",
+    "shebaPreprocess",
     "sayahMatch",
     "calculate",
     "report",

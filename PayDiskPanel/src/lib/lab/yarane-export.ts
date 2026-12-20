@@ -3,6 +3,11 @@ import { once } from "events";
 import path from "path";
 import { getReadPool, sql } from "@/lib/db/pool";
 import { MOSTAMARI_MOHEB_COLS } from "@/lib/mostamari/export-formats";
+import {
+  downloadNid,
+  downloadSheba,
+} from "@/lib/sayah/sheba-preprocess";
+import { loadShebaDownloadFixes } from "@/lib/sayah/sheba-review-store";
 import { gregorianToJalali } from "@/lib/shamsi";
 import {
   YARANE_EXPORT_FORMATS,
@@ -62,9 +67,13 @@ export const YARANE_ARMAGHAN_LIST_SELECT = `
   cit.CityTitle AS City,
   cntr.CenterTitle AS Center,
   p.CenterAccount AS Account,
+  cntr.Account AS CenterAccount,
+  cntr.IBN AS CenterIbn,
   LTRIM(STR(p.UniverseSubsidy)) AS [Money (RLS)],
   LTRIM(STR(cntr.IsPersonal)) AS IsPersonal,
   cntr.NationalId AS NationalId,
+  cntr.CenterId AS CenterId,
+  ISNULL(cntr.IsPersonal, 0) AS CenterIsPersonal,
   ssc.CenterSubCatagoryTitle AS Category
 `;
 
@@ -120,16 +129,19 @@ function normalizeNationScope(
 
 /**
  * Destination sheba for a yarane pay row: the center sheba, not the beneficiary.
- * Prefer Center.IBN, then Center.Account (often the IR), then the pay-row copy.
- * Callers that alias Center as cntr should replace `Center.` with `cntr.`.
+ * Prefer a standard Center.Account, because pay rows follow Account and Sayah
+ * accepts Account when Center.IBN is a different sheba. Fall back to IBN, then
+ * the pay-row copy. Callers that alias Center as cntr should replace `Center.`.
  */
 export function yaraneShebaSql(): string {
-  return `LTRIM(RTRIM(COALESCE(
-    NULLIF(NULLIF(LTRIM(RTRIM(Center.IBN)), N''), N'null'),
-    NULLIF(NULLIF(LTRIM(RTRIM(Center.Account)), N''), N'null'),
-    NULLIF(NULLIF(LTRIM(RTRIM(p.CenterAccount)), N''), N'null'),
-    N''
-  )))`;
+  const account = `NULLIF(NULLIF(LTRIM(RTRIM(Center.Account)), N''), N'null')`;
+  const ibn = `NULLIF(NULLIF(LTRIM(RTRIM(Center.IBN)), N''), N'null')`;
+  const pay = `NULLIF(NULLIF(LTRIM(RTRIM(p.CenterAccount)), N''), N'null')`;
+  return `LTRIM(RTRIM(CASE
+    WHEN ${account} LIKE N'IR%' AND LEN(${account}) = 26 THEN ${account}
+    WHEN ${ibn} LIKE N'IR%' AND LEN(${ibn}) = 26 THEN ${ibn}
+    ELSE COALESCE(${account}, ${ibn}, ${pay}, N'')
+  END))`;
 }
 
 function yaraneHasShebaSql(): string {
@@ -227,6 +239,7 @@ async function* iterateYaraneMohebCsv(
   const win = normalizeYaraneWindow(opts.window);
   let offset = win?.offset || 0;
   let remaining = win?.limit ?? Number.POSITIVE_INFINITY;
+  const fixes = await loadShebaDownloadFixes(opts.trId);
   for (;;) {
     if (remaining <= 0) break;
     const pageSize = Math.min(BATCH, remaining);
@@ -238,6 +251,7 @@ async function* iterateYaraneMohebCsv(
     const shebaExpr = yaraneShebaSql().replace(/Center\./g, "cntr.");
     const rs = await req.query(`
       SELECT
+        cntr.CenterId AS CenterId,
         cntr.BirthDate AS BirthDate,
         LTRIM(RTRIM(ISNULL(cntr.NationalId, N''))) AS NationalId,
         CASE WHEN ISNULL(cntr.IsPersonal, 0) = 1 THEN N'1' ELSE N'0' END AS IsPersonal,
@@ -263,14 +277,19 @@ async function* iterateYaraneMohebCsv(
     if (!rows.length) break;
     let chunk = "";
     for (const row of rows) {
+      const personal = String(row.IsPersonal ?? "").trim() === "1";
+      const saved = fixes.get(String(row.CenterId ?? ""));
+      const nid = saved?.nid || downloadNid(row.NationalId, personal) || mohebReceiverNid(row.NationalId);
+      const savedSheba = saved?.sheba && /^IR\d{24}$/.test(saved.sheba) ? saved.sheba : "";
+      const sheba = savedSheba || downloadSheba(row.sheba);
       const vals = [
         "",
         row.Money == null ? "" : String(row.Money).trim(),
         mohebExecutorNid(),
         String(row.IsPersonal ?? "").trim(),
         formatMohebBirth(row.BirthDate),
-        mohebReceiverNid(row.NationalId),
-        String(row.sheba ?? "").trim(),
+        nid,
+        sheba,
       ];
       chunk += `${vals.map(mohebCell).join(",")}\r\n`;
     }
@@ -331,6 +350,7 @@ export async function* iterateYaranePayListExport(
   await moveSupply2MultiSupplyPersons(trId);
   const overlapPred = await yaraneSupply2OverlapExcludeSql(payTable, "p");
   const pool = await getReadPool();
+  const fixes = await loadShebaDownloadFixes(trId);
 
   if (format === "moheb-csv" || format === "moheb-xlsx") {
     yield* iterateYaraneMohebCsv(pool, {
@@ -397,6 +417,22 @@ export async function* iterateYaranePayListExport(
     if (!rows.length) break;
     let chunk = "";
     for (const row of rows) {
+      const personal = Number(row.CenterIsPersonal) === 1;
+      const saved = fixes.get(String(row.CenterId ?? ""));
+      row.NationalId = saved?.nid || downloadNid(row.NationalId, personal);
+      const paySheba = downloadSheba(row.Account);
+      const accountSheba = downloadSheba(row.CenterAccount);
+      const ibnSheba = downloadSheba(row.CenterIbn);
+      const payOk = /^IR\d{24}$/.test(paySheba);
+      const savedSheba = saved?.sheba && /^IR\d{24}$/.test(saved.sheba) ? saved.sheba : "";
+      row.Account =
+        savedSheba ||
+        (payOk ? paySheba : "") ||
+        (/^IR\d{24}$/.test(accountSheba) ? accountSheba : "") ||
+        ibnSheba ||
+        paySheba;
+      delete row.CenterAccount;
+      delete row.CenterIbn;
       chunk += `${rowLine(row, listFormat)}\r\n`;
     }
     yield chunk;

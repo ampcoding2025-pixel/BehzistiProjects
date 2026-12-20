@@ -169,6 +169,8 @@ export function cleanShebaRaw(raw: string | null | undefined): {
     return { cleaned: "", hadIr: false, digits: "" };
   }
   s = s.toUpperCase().replace(/[\s\-_.,]/g, "");
+  // Lowercase L is often typed where the leading I of IR was meant.
+  if (/^LR\d/.test(s)) s = `IR${s.slice(2)}`;
   // Tolerate I.R / IR: prefixes after cleanup
   const hadIr = /^IR/.test(s);
   const body = hadIr ? s.replace(/^IR\.?/, "") : s;

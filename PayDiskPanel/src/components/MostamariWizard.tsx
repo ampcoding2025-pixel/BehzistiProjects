@@ -18,7 +18,7 @@ import { MostamariPersonReportTable } from "@/components/MostamariPersonReportTa
 import { MostamariMultiSupplyReportTable } from "@/components/MostamariMultiSupplyReportTable";
 import { MohebReturnStep } from "@/components/MohebReturnStep";
 import type { MostamariMultiSupplyReport } from "@/lib/lab/mostamari-multi-supply-report";
-import { SayahMatchPanel } from "@/components/SayahMatchPanel";
+import { YaraneShebaReviewPanel } from "@/components/YaraneShebaReviewPanel";
 import { downloadRowsAsXlsx } from "@/lib/client/download-xlsx";
 import { UiSelect } from "@/components/UiSelect";
 import type { MostamariPersonReportResult } from "@/lib/lab/mostamari-person-report";
@@ -378,6 +378,7 @@ export function MostamariWizard() {
   /** CBI Sayah Sheba↔NID gate (before calculate). */
   const [sayahChecked, setSayahChecked] = useState(false);
   const [sayahGateOk, setSayahGateOk] = useState(false);
+  const [preprocessSaved, setPreprocessSaved] = useState(false);
 
   const selectedTypes = useMemo(
     () =>
@@ -970,10 +971,10 @@ export function MostamariWizard() {
     } catch {
       /* ignore */
     }
-    setStep("sayahMatch");
+    setStep("shebaPreprocess");
     const typesQ = selectedTypeIds.join(",");
     router.replace(
-      `/request/new?family=mostamari&trId=${newId}&type=${primary}&types=${encodeURIComponent(typesQ)}&step=sayahMatch`,
+      `/request/new?family=mostamari&trId=${newId}&type=${primary}&types=${encodeURIComponent(typesQ)}&step=shebaPreprocess`,
     );
   }
 
@@ -1535,6 +1536,8 @@ export function MostamariWizard() {
               case "type":
               case "define":
                 return txnCreated;
+              case "shebaPreprocess":
+                return preprocessSaved || alreadyCalculated || approved || i < idx;
               case "sayahMatch":
                 return (
                   !!skipped.sayahMatch ||
@@ -1853,6 +1856,36 @@ export function MostamariWizard() {
         </div>
       ) : null}
 
+      {step === "shebaPreprocess" && trId ? (
+        <YaraneShebaReviewPanel
+          mode="preprocess"
+          family="mostamari"
+          trId={trId}
+          isAdmin={isAdmin}
+          busy={navLocked}
+          onBusy={setPanelBusy}
+          onError={setError}
+          gateOk={sayahGateOk}
+          onGateChange={setSayahGateOk}
+          onCheckedChange={setSayahChecked}
+          onPreprocessSaved={setPreprocessSaved}
+          onPrev={goPrev}
+          onNext={() => {
+            if (!preprocessSaved) {
+              setError("ابتدا پیش‌پردازش را ذخیره کنید");
+              return;
+            }
+            setStep("sayahMatch");
+          }}
+          hint={
+            <>
+              قبل از سیاح، کد ملی و شبای همه اشخاص حقیقی این تراکنش پیش‌پردازش
+              می‌شود و فقط ایراد ورود داده در جدول ShebaPreprocess ذخیره می‌شود.
+            </>
+          }
+        />
+      ) : null}
+
       {step === "sayahMatch" ? (
         <div className="space-y-4">
           {approvedLocked ? (
@@ -1861,24 +1894,25 @@ export function MostamariWizard() {
               مرحله بعد قفل است.
             </p>
           ) : null}
-          <SayahMatchPanel
-            scope={payedRows > 0 && trId ? "mostamari-pay" : "mostamari-ibn"}
+          {trId ? (
+          <YaraneShebaReviewPanel
+            mode="sayah"
+            family="mostamari"
             trId={trId}
             isAdmin={isAdmin}
             busy={navLocked}
             onBusy={setPanelBusy}
             onError={setError}
-            gateOk={sayahGateOk}
+            gateOk={sayahGateOk || !!skipped.sayahMatch || approvedLocked}
+            preprocessSaved={preprocessSaved || payedRows > 0 || approvedLocked}
             onGateChange={setSayahGateOk}
-            checked={sayahChecked}
             onCheckedChange={setSayahChecked}
             hint={
               payedRows > 0
-                ? "پس از محاسبه می‌توانید سناریوی تطبیق را انتخاب کنید: صاحب حساب↔شبا (پیش‌فرض) یا مددجو↔شبا."
-                : "قبل از محاسبه: تطبیق از IBN_AccountNumber (NID ↔ IBN)."
+                ? "همه ردیف‌های پرداخت این تراکنش با کد ملی صاحب حساب و شبا بررسی می‌شوند. اگر تطبیق ندهد، شبای دیگر و کد ملی مددجو هم آزموده می‌شود."
+                : "همه اشخاص حقیقی واجد شرایط این تراکنش، نه نمونه، با کد ملی و شبا بررسی می‌شوند."
             }
-            onPrev={goPrev}
-            nextLabel="ادامه به محاسبه"
+            onPrev={() => setStep("shebaPreprocess")}
             nextDisabled={
               !sayahChecked ||
               (!sayahGateOk && !isAdmin && !skipped.sayahMatch && !approvedLocked)
@@ -1889,9 +1923,7 @@ export function MostamariWizard() {
               }
               goNext();
             }}
-            sayahPrimary={bankActionActive !== "missing-ibn"}
-            onSayahClick={() => setBankActionActive(null)}
-            besideSayah={
+            beside={
               <>
                 <button
                   type="button"
@@ -1926,6 +1958,9 @@ export function MostamariWizard() {
               </>
             }
           />
+          ) : (
+            <p className="text-sm">ابتدا تراکنش را ثبت کنید.</p>
+          )}
           {missingIbnQueried ? (
             <div className="panel p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">

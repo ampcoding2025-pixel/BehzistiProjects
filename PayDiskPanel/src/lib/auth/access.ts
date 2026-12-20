@@ -37,6 +37,8 @@ export type UserSupplyAccess = {
   canDownloadDraft: boolean;
   /** See all transactions (bypass type ACL for list/view) */
   canObserve: boolean;
+  /** Cancel an unapproved yarane draft */
+  canCancel: boolean;
 };
 
 type AccessFile = {
@@ -79,6 +81,7 @@ function defaultFile(): AccessFile {
         canDownloadDiskette: u.role === "operator" || u.role === "finance_viewer",
         canDownloadDraft: false,
         canObserve: false,
+        canCancel: false,
       })),
   };
 }
@@ -100,6 +103,7 @@ async function loadAccessFileFromDb(): Promise<AccessFile> {
       canDownloadDiskette: u.canDownloadDiskette !== false,
       canDownloadDraft: !!u.canDownloadDraft,
       canObserve: !!u.canObserve,
+      canCancel: !!u.canCancel,
     })),
   };
 }
@@ -138,6 +142,7 @@ export async function writeAccessFile(file: {
       canDownloadDiskette: u.canDownloadDiskette !== false,
       canDownloadDraft: !!u.canDownloadDraft,
       canObserve: !!u.canObserve,
+      canCancel: !!u.canCancel,
       actor: "settings",
       displayName: u.displayName,
       department: u.department ?? "",
@@ -145,6 +150,31 @@ export async function writeAccessFile(file: {
     });
   }
   // Never fall back to defaultFile after write — that re-checks create/approve.
+  return readAccessFile({ allowFallback: false });
+}
+
+/** Drop one supply/type grant from a user and leave their other grants and flags. */
+export async function removeUserGrant(
+  username: string,
+  family: DiskFamily,
+  typeId: string,
+) {
+  const uid = username.trim();
+  if (!uid) throw new Error("نام کاربری نامعتبر");
+  const wantFamily = family === "mostamari" ? "mostamari" : "yarane";
+  const wantId = String(typeId);
+  const panel = await findPanelUser(uid);
+  if (!panel) {
+    return readAccessFile({ allowFallback: false });
+  }
+  const current = await listUserGrants(uid);
+  const next = current.filter(
+    (r) => !(r.family === wantFamily && String(r.typeId) === wantId),
+  );
+  if (next.length === current.length) {
+    return readAccessFile({ allowFallback: false });
+  }
+  await replaceUserGrants(uid, dedupeRefs(next), { actor: "settings" });
   return readAccessFile({ allowFallback: false });
 }
 
@@ -176,6 +206,7 @@ export async function writeOneUserAccess(
       canDownloadDiskette: user.canDownloadDiskette !== false,
       canDownloadDraft: !!user.canDownloadDraft,
       canObserve: !!user.canObserve,
+      canCancel: !!user.canCancel,
       actor: "settings",
       displayName: user.displayName,
       department: user.department ?? "",
@@ -233,6 +264,7 @@ export type EffectiveAccess = {
   canDownloadDiskette: boolean;
   canDownloadDraft: boolean;
   canObserve: boolean;
+  canCancel: boolean;
 };
 
 export async function getEffectiveAccess(
@@ -250,6 +282,7 @@ export async function getEffectiveAccess(
       canDownloadDiskette: true,
       canDownloadDraft: true,
       canObserve: true,
+      canCancel: true,
     };
   }
 
@@ -264,6 +297,7 @@ export async function getEffectiveAccess(
     canDownloadDiskette: false,
     canDownloadDraft: false,
     canObserve: false,
+    canCancel: false,
   };
   /** Pre-ACL compat only when enforcement is off and user has no grant rows. */
   const unrestrictedCompat: EffectiveAccess = {
@@ -276,6 +310,7 @@ export async function getEffectiveAccess(
     canDownloadDiskette: role === "operator" || role === "finance_viewer",
     canDownloadDraft: false,
     canObserve: false,
+    canCancel: false,
   };
 
   try {
@@ -322,6 +357,7 @@ export async function getEffectiveAccess(
             : false,
           canDownloadDraft: panel ? !!panel.canDownloadDraft : false,
           canObserve: panel ? !!panel.canObserve : false,
+          canCancel: panel ? !!panel.canCancel : false,
         };
 
         // Observable users see all transaction types (null = unrestricted).

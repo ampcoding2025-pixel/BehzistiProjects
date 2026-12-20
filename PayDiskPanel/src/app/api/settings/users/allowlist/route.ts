@@ -5,7 +5,11 @@ import {
   lookupDbUsersByUsernames,
 } from "@/lib/auth/db-users";
 import { loadUsers } from "@/lib/auth/users";
-import { refreshPanelUsersCache } from "@/lib/auth/panel-store";
+import {
+  getCachedPanelUsers,
+  refreshPanelUsersCache,
+} from "@/lib/auth/panel-store";
+import { appDbEnabled } from "@/lib/db/app-db";
 
 export async function GET() {
   const user = await getSessionUser();
@@ -14,10 +18,26 @@ export async function GET() {
   try {
     // Always re-read PanelUser from App DB — sync cache often stays on DEFAULT_USERS
     // when NSSM failed App DB earlier, so granted users (e.g. farajolah) were missing.
-    await Promise.race([
+    const refreshed = await Promise.race([
       refreshPanelUsersCache().then(() => true),
       new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 6000)),
     ]);
+    const cached = getCachedPanelUsers();
+    // A failed App DB read used to fall back to the 5 seeded admins, so users
+    // who were granted access disappeared after refresh.
+    if (
+      !refreshed ||
+      (appDbEnabled() && cached.some((u) => u.source !== "app-db"))
+    ) {
+      return NextResponse.json(
+        {
+          ok: false,
+          message: "خواندن کاربران از دیتابیس پنل ناموفق بود",
+          users: [],
+        },
+        { status: 503 },
+      );
+    }
 
     const allowlist = loadUsers();
     let dbHits: Awaited<ReturnType<typeof lookupDbUsersByUsernames>> = {};

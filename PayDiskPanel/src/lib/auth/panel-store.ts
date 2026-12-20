@@ -35,6 +35,8 @@ export type PanelUserRow = AllowlistUser & {
   canDownloadDraft: boolean;
   /** See all transactions (bypass type ACL for list/view). */
   canObserve: boolean;
+  /** Cancel an unapproved yarane draft. Approved txns stay admin-only. */
+  canCancel: boolean;
   source: "app-db" | "env" | "default";
 };
 
@@ -50,6 +52,7 @@ type AccessFileShape = {
     canDownloadDiskette?: boolean;
     canDownloadDraft?: boolean;
     canObserve?: boolean;
+    canCancel?: boolean;
   }>;
 };
 
@@ -215,6 +218,35 @@ WHEN NOT MATCHED THEN
   INSERT (Id, Version, Note) VALUES (s.Id, s.Version, s.Note);
 `;
 
+/**
+ * v8: cancel an unapproved yarane draft. Approved cancel stays admin-only.
+ * ALTER must be its own batch: SQL Server compiles UPDATE against CanCancel
+ * before the ALTER runs, so one batch fails and the column is never added.
+ */
+const SCHEMA_V8_ADD = `
+IF COL_LENGTH(N'dbo.PanelUser', N'CanCancel') IS NULL
+BEGIN
+  ALTER TABLE dbo.PanelUser ADD
+    CanCancel bit NOT NULL
+      CONSTRAINT DF_PanelUser_CanCancel DEFAULT (0);
+END
+`;
+
+const SCHEMA_V8_BACKFILL = `
+UPDATE dbo.PanelUser
+SET CanCancel = 1,
+    UpdatedAt = SYSUTCDATETIME()
+WHERE Role = N'admin' AND ISNULL(CanCancel, 0) = 0;
+
+MERGE dbo.AppSchemaVersion AS t
+USING (SELECT 1 AS Id, 8 AS Version, N'v8: CanCancel' AS Note) AS s
+  ON t.Id = s.Id
+WHEN MATCHED AND t.Version < 8 THEN
+  UPDATE SET Version = s.Version, AppliedAt = SYSUTCDATETIME(), Note = s.Note
+WHEN NOT MATCHED THEN
+  INSERT (Id, Version, Note) VALUES (s.Id, s.Version, s.Note);
+`;
+
 /** v7: all panel admins get CanDownloadDraft. */
 const SCHEMA_V7 = `
 UPDATE dbo.PanelUser
@@ -231,8 +263,20 @@ WHEN NOT MATCHED THEN
   INSERT (Id, Version, Note) VALUES (s.Id, s.Version, s.Note);
 `;
 
+let panelAuthSchemaReady: Promise<void> | null = null;
+
 export async function ensurePanelAuthSchema() {
   if (!appDbEnabled()) return;
+  if (!panelAuthSchemaReady) {
+    panelAuthSchemaReady = ensurePanelAuthSchemaOnce().catch((err) => {
+      panelAuthSchemaReady = null;
+      throw err;
+    });
+  }
+  await panelAuthSchemaReady;
+}
+
+async function ensurePanelAuthSchemaOnce() {
   await ensureAppSchema();
   const pool = await getAppPool();
   await pool.request().query(SCHEMA_V2);
@@ -241,6 +285,8 @@ export async function ensurePanelAuthSchema() {
   await pool.request().query(SCHEMA_V5);
   await pool.request().query(SCHEMA_V6);
   await pool.request().query(SCHEMA_V7);
+  await pool.request().query(SCHEMA_V8_ADD);
+  await pool.request().query(SCHEMA_V8_BACKFILL);
   if (!seeded) {
     seeded = true;
     await seedPanelDataIfEmpty().catch(() => undefined);
@@ -278,6 +324,10 @@ function mapUserRow(r: Record<string, unknown>): PanelUserRow {
       Number(r.CanDownloadDraft) === 1 || r.CanDownloadDraft === true,
     // Missing column / null → deny (opt-in observe-all).
     canObserve: Number(r.CanObserve) === 1 || r.CanObserve === true,
+    canCancel:
+      String(r.Role) === "admin" ||
+      Number(r.CanCancel) === 1 ||
+      r.CanCancel === true,
     source: "app-db",
   };
 }
@@ -422,6 +472,7 @@ export async function upsertPanelUser(
     canDownloadDiskette?: boolean;
     canDownloadDraft?: boolean;
     canObserve?: boolean;
+    canCancel?: boolean;
     /** When set (including ""), write Department; omit to leave existing. */
     department?: string | null;
   },
@@ -481,6 +532,11 @@ export async function upsertPanelUser(
     opts?.canDownloadDraft === true ? 1 : 0,
   );
   req.input("canObserve", sql.Int, opts?.canObserve === true ? 1 : 0);
+  req.input(
+    "canCancel",
+    sql.Int,
+    user.role === "admin" || opts?.canCancel === true ? 1 : 0,
+  );
   req.input("department", sql.NVarChar, dept);
   req.input("writeDept", sql.Int, writeDept ? 1 : 0);
   await req.query(`
@@ -501,14 +557,15 @@ export async function upsertPanelUser(
       CanDownloadDiskette = @canDownloadDiskette,
       CanDownloadDraft = @canDownloadDraft,
       CanObserve = @canObserve,
+      CanCancel = @canCancel,
       Department = CASE WHEN @writeDept = 1 THEN @department ELSE t.Department END,
       UpdatedAt = SYSUTCDATETIME()
     WHEN NOT MATCHED THEN INSERT (
       Username, DisplayName, Role, AuthMode, PasswordHash, PasswordEnc,
-      HqUserId, LocalBypass, IsEnabled, CanCreate, CanApprove, CanDownloadDiskette, CanDownloadDraft, CanObserve, Department
+      HqUserId, LocalBypass, IsEnabled, CanCreate, CanApprove, CanDownloadDiskette, CanDownloadDraft, CanObserve, CanCancel, Department
     ) VALUES (
       @username, @displayName, @role, @authMode, @passwordHash, @passwordEnc,
-      @hqUserId, @localBypass, @isEnabled, @canCreate, @canApprove, @canDownloadDiskette, @canDownloadDraft, @canObserve, @department
+      @hqUserId, @localBypass, @isEnabled, @canCreate, @canApprove, @canDownloadDiskette, @canDownloadDraft, @canObserve, @canCancel, @department
     );
   `);
   usersCache = null;
@@ -530,6 +587,7 @@ export async function loadPanelUsersFromDb(): Promise<PanelUserRow[]> {
       canDownloadDiskette: true,
       canDownloadDraft: false,
       canObserve: false,
+      canCancel: u.role === "admin",
       source: "default" as const,
     }));
   }
@@ -550,12 +608,17 @@ export async function loadPanelUsersFromDb(): Promise<PanelUserRow[]> {
         canDownloadDiskette: true,
         canDownloadDraft: false,
         canObserve: false,
+        canCancel: u.role === "admin",
         source: "default" as const,
       }));
     }
     usersCache = rows;
     return rows;
-  } catch {
+  } catch (err) {
+    console.error(
+      "[panel-store] load PanelUser failed",
+      err instanceof Error ? err.message : err,
+    );
     return DEFAULT_USERS.map((u) => ({
       ...u,
       isEnabled: true,
@@ -564,6 +627,7 @@ export async function loadPanelUsersFromDb(): Promise<PanelUserRow[]> {
       canDownloadDiskette: true,
       canDownloadDraft: false,
       canObserve: false,
+      canCancel: u.role === "admin",
       source: "default" as const,
     }));
   }
@@ -585,6 +649,7 @@ export function getCachedPanelUsers(): PanelUserRow[] {
           canDownloadDiskette: true,
           canDownloadDraft: false,
           canObserve: false,
+          canCancel: u.role === "admin",
           source: "env" as const,
         }));
       }
@@ -600,6 +665,7 @@ export function getCachedPanelUsers(): PanelUserRow[] {
     canDownloadDiskette: true,
     canDownloadDraft: false,
     canObserve: false,
+    canCancel: u.role === "admin",
     source: "default" as const,
   }));
 }
@@ -656,6 +722,7 @@ export async function setPanelUserRole(
       UPDATE dbo.PanelUser
       SET Role = @role,
           CanDownloadDraft = CASE WHEN @role = N'admin' THEN 1 ELSE CanDownloadDraft END,
+          CanCancel = CASE WHEN @role = N'admin' THEN 1 ELSE CanCancel END,
           UpdatedAt = SYSUTCDATETIME()
       WHERE LOWER(LTRIM(RTRIM(Username))) = LOWER(LTRIM(RTRIM(@username)))
     `);
@@ -742,6 +809,51 @@ export async function setAccessEnforced(enforced: boolean, actor?: string) {
   accessEnforcedCache = !!enforced;
 }
 
+export type SharedGrantRow = {
+  username: string;
+  displayName: string;
+  family: "yarane" | "mostamari";
+  typeId: string;
+  label: string;
+};
+
+/** Other panel users who hold the same supply/type grants as this user. */
+export async function listSharedGrants(
+  username: string,
+): Promise<SharedGrantRow[]> {
+  await ensurePanelAuthSchema();
+  const pool = await getAppPool();
+  const sql = await getAppSql();
+  const req = pool.request();
+  req.input("username", sql.NVarChar, normalizeLoginId(username).toLowerCase());
+  const rs = await req.query(`
+    SELECT
+      p.Username,
+      p.DisplayName,
+      g.Family,
+      g.TypeId,
+      g.Label
+    FROM dbo.PanelUserTypeGrant AS mine WITH (NOLOCK)
+    INNER JOIN dbo.PanelUserTypeGrant AS g WITH (NOLOCK)
+      ON g.Family = mine.Family
+     AND g.TypeId = mine.TypeId
+     AND LOWER(g.Username) <> LOWER(mine.Username)
+    INNER JOIN dbo.PanelUser AS p WITH (NOLOCK)
+      ON LOWER(p.Username) = LOWER(g.Username)
+    WHERE LOWER(mine.Username) = @username
+    ORDER BY g.Family, g.TypeId, p.Username
+  `);
+  return (rs.recordset as Array<Record<string, unknown>>).map((r) => ({
+    username: String(r.Username || ""),
+    displayName: String(r.DisplayName || r.Username || ""),
+    family: (String(r.Family) === "mostamari" ? "mostamari" : "yarane") as
+      | "yarane"
+      | "mostamari",
+    typeId: String(r.TypeId || ""),
+    label: String(r.Label || r.TypeId || ""),
+  }));
+}
+
 export async function listUserGrants(username: string): Promise<AccessTypeRef[]> {
   await ensurePanelAuthSchema();
   const pool = await getAppPool();
@@ -775,6 +887,7 @@ export async function listAllAccessUsers(): Promise<
     canDownloadDiskette: boolean;
     canDownloadDraft: boolean;
     canObserve: boolean;
+    canCancel: boolean;
   }>
 > {
   const users = await loadPanelUsersFromDb();
@@ -810,6 +923,7 @@ export async function listAllAccessUsers(): Promise<
       canDownloadDiskette: u.canDownloadDiskette !== false,
       canDownloadDraft: !!u.canDownloadDraft,
       canObserve: !!u.canObserve,
+      canCancel: !!u.canCancel,
     }));
 }
 
@@ -822,6 +936,7 @@ export async function replaceUserGrants(
     canDownloadDiskette?: boolean;
     canDownloadDraft?: boolean;
     canObserve?: boolean;
+    canCancel?: boolean;
     actor?: string;
     displayName?: string;
     hqUserId?: string | null;
@@ -850,6 +965,7 @@ export async function replaceUserGrants(
         canDownloadDiskette: opts?.canDownloadDiskette !== false,
         canDownloadDraft: opts?.canDownloadDraft === true,
         canObserve: opts?.canObserve === true,
+        canCancel: opts?.canCancel === true,
         isEnabled: true,
         department: opts?.department ?? null,
       },
@@ -878,6 +994,7 @@ export async function replaceUserGrants(
     opts?.canDownloadDiskette != null ||
     opts?.canDownloadDraft != null ||
     opts?.canObserve != null ||
+    opts?.canCancel != null ||
     opts?.displayName != null ||
     opts?.department !== undefined
   ) {
@@ -917,6 +1034,11 @@ export async function replaceUserGrants(
       opts.canObserve == null ? null : opts.canObserve === true ? 1 : 0,
     );
     req.input(
+      "canCancel",
+      sql.Int,
+      opts.canCancel == null ? null : opts.canCancel === true ? 1 : 0,
+    );
+    req.input(
       "displayName",
       sql.NVarChar,
       (opts.displayName || "").trim() || null,
@@ -937,6 +1059,7 @@ export async function replaceUserGrants(
           CanDownloadDiskette = COALESCE(@canDownloadDiskette, CanDownloadDiskette),
           CanDownloadDraft = COALESCE(@canDownloadDraft, CanDownloadDraft),
           CanObserve = COALESCE(@canObserve, CanObserve),
+          CanCancel = COALESCE(@canCancel, CanCancel),
           DisplayName = CASE
             WHEN @writeName = 1 AND @displayName IS NOT NULL THEN @displayName
             ELSE DisplayName

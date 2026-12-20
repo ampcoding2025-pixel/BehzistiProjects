@@ -32,6 +32,7 @@ export async function GET() {
         canDownloadDiskette: u.canDownloadDiskette !== false,
         canDownloadDraft: !!u.canDownloadDraft,
         canObserve: !!u.canObserve,
+        canCancel: !!u.canCancel,
         hasLocalPassword: !!u.password,
         source: u.source,
       })),

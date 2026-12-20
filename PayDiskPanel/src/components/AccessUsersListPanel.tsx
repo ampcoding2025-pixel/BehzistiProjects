@@ -27,6 +27,7 @@ const COLUMN_TITLES: Record<string, string> = {
   dbStatus: "وضعیت در DB",
   dbUserId: "شناسه DB",
   canLoginFa: "اجازه ورود",
+  shared: "اشتراک",
   actions: "عملیات",
 };
 
@@ -49,6 +50,36 @@ function EditIcon() {
   );
 }
 
+function AccountIcon() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="9" cy="8" r="3.2" />
+      <path d="M3.5 19c.6-3 2.7-4.6 5.5-4.6S14 16 14.6 19" />
+      <circle cx="17" cy="9" r="2.4" />
+      <path d="M16.2 14.6c2 .3 3.6 1.6 4.3 4.4" />
+    </svg>
+  );
+}
+
+type SharedGrantRow = {
+  username: string;
+  displayName: string;
+  family: "yarane" | "mostamari";
+  familyFa: string;
+  typeId: string;
+  label: string;
+};
+
 export function AccessUsersListPanel() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -56,6 +87,12 @@ export function AccessUsersListPanel() {
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
   const pageSize = 15;
+  const [sharedFor, setSharedFor] = useState<AllowlistRow | null>(null);
+  const [sharedRows, setSharedRows] = useState<SharedGrantRow[]>([]);
+  const [sharedLoading, setSharedLoading] = useState(false);
+  const [sharedError, setSharedError] = useState<string | null>(null);
+  const [sharedPage, setSharedPage] = useState(1);
+  const sharedPageSize = 12;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -113,9 +150,42 @@ export function AccessUsersListPanel() {
             : `فعال · ${u.dbSourceFa || "DB"}`,
     dbUserId: u.dbUserId != null ? u.dbUserId : "—",
     canLoginFa: u.canLogin ? "بله" : "خیر",
+    shared: u.username,
     actions: u.username,
     _user: u,
   }));
+
+  const sharedTotalPages = Math.max(
+    1,
+    Math.ceil(sharedRows.length / sharedPageSize),
+  );
+  const sharedSlice = sharedRows.slice(
+    (sharedPage - 1) * sharedPageSize,
+    sharedPage * sharedPageSize,
+  );
+
+  async function openShared(user: AllowlistRow) {
+    setSharedFor(user);
+    setSharedRows([]);
+    setSharedError(null);
+    setSharedPage(1);
+    setSharedLoading(true);
+    try {
+      const res = await fetch(
+        `/api/settings/access/shared?username=${encodeURIComponent(user.username)}`,
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        setSharedError(data.message || "خواندن دسترسی مشترک ناموفق");
+        return;
+      }
+      setSharedRows(Array.isArray(data.rows) ? data.rows : []);
+    } catch {
+      setSharedError("خطای شبکه");
+    } finally {
+      setSharedLoading(false);
+    }
+  }
 
   if (loading) {
     return <LoadingBlock label="بارگذاری کاربران مجاز…" />;
@@ -173,6 +243,7 @@ export function AccessUsersListPanel() {
             "dbStatus",
             "dbUserId",
             "canLoginFa",
+            "shared",
             "actions",
           ]}
           columnTitles={COLUMN_TITLES}
@@ -184,6 +255,22 @@ export function AccessUsersListPanel() {
           onPageChange={setPage}
           rowKey={(row) => String(row.username)}
           renderCell={(column, row) => {
+            if (column === "shared") {
+              const user = row._user as AllowlistRow | undefined;
+              if (!user) return "—";
+              const label = user.displayName || user.username;
+              return (
+                <button
+                  type="button"
+                  className="btn btn-ghost text-xs inline-flex items-center justify-center px-2"
+                  title="کاربران با دسترسی مشترک"
+                  aria-label={`دسترسی مشترک ${label}`}
+                  onClick={() => void openShared(user)}
+                >
+                  <AccountIcon />
+                </button>
+              );
+            }
             if (column === "actions") {
               const username = String(row.username || "");
               const displayName = String(row.displayName || "").trim();
@@ -197,12 +284,11 @@ export function AccessUsersListPanel() {
               return (
                 <Link
                   href={`/settings/access?${qs.toString()}`}
-                  className="btn btn-ghost text-xs inline-flex items-center gap-1.5"
-                  title="ویرایش انواع دیسکت، ایجاد و تایید"
+                  className="btn btn-ghost text-xs inline-flex items-center justify-center px-2"
+                  title="ویرایش دسترسی"
                   aria-label={`ویرایش دسترسی ${displayName || username}`}
                 >
                   <EditIcon />
-                  ویرایش دسترسی
                 </Link>
               );
             }
@@ -245,6 +331,75 @@ export function AccessUsersListPanel() {
           }}
         />
       </div>
+
+      {sharedFor ? (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="shared-access-title"
+          onClick={() => setSharedFor(null)}
+        >
+          <div
+            className="w-full max-w-3xl max-h-[85vh] overflow-hidden rounded-2xl bg-white shadow-xl border border-[var(--line)] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-[var(--line)] flex items-start justify-between gap-3">
+              <div>
+                <h2 id="shared-access-title" className="font-semibold text-lg">
+                  دسترسی مشترک
+                </h2>
+                <p className="text-xs text-[var(--ink-soft)] mt-1">
+                  {sharedFor.displayName || sharedFor.username}
+                  {" · "}
+                  {sharedFor.username}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost text-xs"
+                onClick={() => setSharedFor(null)}
+              >
+                بستن
+              </button>
+            </div>
+            <div className="p-4 overflow-auto">
+              {sharedError ? (
+                <div className="rounded-xl bg-[#fde6e9] text-[var(--bad)] px-3 py-2 text-sm">
+                  {sharedError}
+                </div>
+              ) : (
+                <FaDataTable
+                  columns={[
+                    "displayName",
+                    "username",
+                    "familyFa",
+                    "typeId",
+                    "label",
+                  ]}
+                  columnTitles={{
+                    displayName: "نام",
+                    username: "نام کاربری",
+                    familyFa: "خانواده",
+                    typeId: "شناسه",
+                    label: "نام محل تأمین",
+                  }}
+                  rows={sharedSlice}
+                  empty="کاربر دیگری همین دسترسی را ندارد"
+                  loading={sharedLoading}
+                  page={sharedPage}
+                  totalPages={sharedTotalPages}
+                  total={sharedRows.length}
+                  onPageChange={setSharedPage}
+                  rowKey={(row, index) =>
+                    `${row.username}:${row.familyFa}:${row.typeId}:${index}`
+                  }
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

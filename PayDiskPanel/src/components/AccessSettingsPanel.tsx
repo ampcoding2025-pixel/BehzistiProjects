@@ -44,11 +44,18 @@ type AccessRow = {
   canDownloadDiskette: boolean;
   canDownloadDraft: boolean;
   canObserve: boolean;
+  canCancel: boolean;
 };
 
 function sameUser(a: string, b: string) {
   return a.toLowerCase() === b.toLowerCase();
 }
+
+function grantKey(ref: { family: string; typeId: string }) {
+  return `${ref.family}:${ref.typeId}`;
+}
+
+type GrantHolder = { username: string; displayName: string };
 
 function blankRow(hit: DbUserHit): AccessRow {
   return {
@@ -62,6 +69,7 @@ function blankRow(hit: DbUserHit): AccessRow {
     canDownloadDiskette: true,
     canDownloadDraft: false,
     canObserve: false,
+    canCancel: false,
   };
 }
 
@@ -90,6 +98,9 @@ export function AccessSettingsPanel() {
   const [typeQ, setTypeQ] = useState("");
   const [typeOptions, setTypeOptions] = useState<AccessTypeRef[]>([]);
   const [typeLoading, setTypeLoading] = useState(false);
+  const [removingKey, setRemovingKey] = useState<string | null>(null);
+  /** Last grants loaded or saved from App DB, so a local-only grant is not written on remove. */
+  const [savedRows, setSavedRows] = useState<AccessRow[]>([]);
 
   const loadAccess = useCallback(async () => {
     setLoading(true);
@@ -107,8 +118,7 @@ export function AccessSettingsPanel() {
       }
       setCanEdit(!!data.canEdit);
       setCanManageAdmins(!!data.canManageAdmins);
-      setRows(
-        (data.users || []).map((u: AccessRow) => ({
+      const loaded = (data.users || []).map((u: AccessRow) => ({
           ...u,
           typeRefs: Array.isArray(u.typeRefs) ? u.typeRefs : [],
           canCreate: !!u.canCreate,
@@ -116,8 +126,10 @@ export function AccessSettingsPanel() {
           canDownloadDiskette: u.canDownloadDiskette !== false,
           canDownloadDraft: !!u.canDownloadDraft,
           canObserve: !!u.canObserve,
-        })),
-      );
+          canCancel: !!u.canCancel,
+        }));
+      setRows(loaded);
+      setSavedRows(loaded);
       setTypeOptions(data.typeOptions || []);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
@@ -327,6 +339,7 @@ export function AccessSettingsPanel() {
           canDownloadDiskette: u.canDownloadDiskette !== false,
           canDownloadDraft: !!u.canDownloadDraft,
           canObserve: !!u.canObserve,
+          canCancel: !!u.canCancel,
         };
         if (i < 0) return [...prev, row];
         const next = [...prev];
@@ -454,7 +467,8 @@ export function AccessSettingsPanel() {
       | "canApprove"
       | "canDownloadDiskette"
       | "canDownloadDraft"
-      | "canObserve",
+      | "canObserve"
+      | "canCancel",
     value: boolean,
   ) {
     if (!selectedUser || !canEdit) return;
@@ -499,13 +513,13 @@ export function AccessSettingsPanel() {
 
   function toggleType(ref: AccessTypeRef) {
     if (!selectedUser || !canEdit || selectedUser.isAdmin) return;
-    const key = `${ref.family}:${ref.typeId}`;
+    const key = grantKey(ref);
     upsertSelected(selectedUser, (row) => {
-      const has = row.typeRefs.some((t) => `${t.family}:${t.typeId}` === key);
+      const has = row.typeRefs.some((t) => grantKey(t) === key);
       return {
         ...row,
         typeRefs: has
-          ? row.typeRefs.filter((t) => `${t.family}:${t.typeId}` !== key)
+          ? row.typeRefs.filter((t) => grantKey(t) !== key)
           : [...row.typeRefs, ref],
       };
     });
@@ -537,11 +551,150 @@ export function AccessSettingsPanel() {
     );
   }
 
+  /** Other operators who already hold each supply / type. */
+  const holdersByGrant = useMemo(() => {
+    const map = new Map<string, GrantHolder[]>();
+    const self = selectedUser?.username || "";
+    for (const row of rows) {
+      if (self && sameUser(row.username, self)) continue;
+      for (const ref of row.typeRefs || []) {
+        const key = grantKey(ref);
+        const list = map.get(key) || [];
+        if (!list.some((h) => sameUser(h.username, row.username))) {
+          list.push({
+            username: row.username,
+            displayName: (row.displayName || row.username).trim() || row.username,
+          });
+        }
+        map.set(key, list);
+      }
+    }
+    return map;
+  }, [rows, selectedUser?.username]);
+
+  function otherHolders(ref: AccessTypeRef) {
+    return holdersByGrant.get(grantKey(ref)) || [];
+  }
+
+  function dropGrantLocally(username: string, ref: AccessTypeRef) {
+    const key = grantKey(ref);
+    setRows((prev) =>
+      prev.map((row) =>
+        sameUser(row.username, username)
+          ? {
+              ...row,
+              typeRefs: row.typeRefs.filter((t) => grantKey(t) !== key),
+            }
+          : row,
+      ),
+    );
+  }
+
+  async function removeHolderGrant(holder: GrantHolder, ref: AccessTypeRef) {
+    if (!canEdit || removingKey) return;
+    const who =
+      holder.displayName &&
+      holder.displayName.toLowerCase() !== holder.username.toLowerCase()
+        ? `${holder.displayName} (${holder.username})`
+        : holder.username;
+    if (
+      !window.confirm(
+        `دسترسی «${ref.label || ref.typeId}» از «${who}» برداشته شود؟`,
+      )
+    ) {
+      return;
+    }
+    const busyKey = `${holder.username}:${grantKey(ref)}`;
+    setRemovingKey(busyKey);
+    setError(null);
+    setMsg(null);
+    const savedHolder = savedRows.find((r) => sameUser(r.username, holder.username));
+    const savedHasGrant = !!savedHolder?.typeRefs.some(
+      (t) => grantKey(t) === grantKey(ref),
+    );
+    if (!savedHasGrant) {
+      dropGrantLocally(holder.username, ref);
+      setMsg(`دسترسی «${ref.label || ref.typeId}» از «${who}» برداشته شد`);
+      setRemovingKey(null);
+      return;
+    }
+    try {
+      const res = await fetch("/api/settings/access", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          removeGrant: {
+            username: holder.username,
+            family: ref.family,
+            typeId: ref.typeId,
+          },
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        setError(data.message || "برداشتن دسترسی ناموفق");
+        return;
+      }
+      if (Array.isArray(data.users)) {
+        const mappedSaved = data.users.map((u: AccessRow) => ({
+          ...u,
+          typeRefs: Array.isArray(u.typeRefs) ? u.typeRefs : [],
+          canCreate: !!u.canCreate,
+          canApprove: !!u.canApprove,
+          canDownloadDiskette: u.canDownloadDiskette !== false,
+          canDownloadDraft: !!u.canDownloadDraft,
+          canObserve: !!u.canObserve,
+          canCancel: !!u.canCancel,
+        }));
+        setSavedRows(mappedSaved);
+        setRows((prev) => {
+          const mapped = data.users.map((u: AccessRow) => ({
+            ...u,
+            typeRefs: Array.isArray(u.typeRefs) ? u.typeRefs : [],
+            canCreate: !!u.canCreate,
+            canApprove: !!u.canApprove,
+            canDownloadDiskette: u.canDownloadDiskette !== false,
+            canDownloadDraft: !!u.canDownloadDraft,
+            canObserve: !!u.canObserve,
+            canCancel: !!u.canCancel,
+          }));
+          const selected = selectedUser
+            ? prev.find((r) => sameUser(r.username, selectedUser.username))
+            : null;
+          if (!selected) return mapped;
+          const i = mapped.findIndex((r: AccessRow) =>
+            sameUser(r.username, selected.username),
+          );
+          if (i < 0) return [...mapped, selected];
+          const next = [...mapped];
+          next[i] = { ...next[i]!, ...selected, typeRefs: selected.typeRefs };
+          return next;
+        });
+      }
+      dropGrantLocally(holder.username, ref);
+      setMsg(`دسترسی «${ref.label || ref.typeId}» از «${who}» برداشته شد`);
+    } catch {
+      setError("خطای شبکه در برداشتن دسترسی");
+    } finally {
+      setRemovingKey(null);
+    }
+  }
+
   const grantedForFamily = useMemo(() => {
     if (selectedUser?.isAdmin) return typeOptions;
     if (!current) return [];
     return current.typeRefs.filter((t) => t.family === family);
   }, [current, family, selectedUser?.isAdmin, typeOptions]);
+
+  const grantedHolderRows = useMemo(() => {
+    if (!current || selectedUser?.isAdmin) return [];
+    return current.typeRefs.map((ref) => ({
+      ref,
+      holders: holdersByGrant.get(grantKey(ref)) || [],
+    }));
+  }, [current, holdersByGrant, selectedUser?.isAdmin]);
+
+  const grantedConflicts = grantedHolderRows.filter((r) => r.holders.length > 0);
 
   const grantSummary = useMemo(() => {
     if (selectedUser?.isAdmin) return "همه انواع (ادمین)";
@@ -619,29 +772,33 @@ export function AccessSettingsPanel() {
         canDownloadDiskette: target.canDownloadDiskette !== false,
         canDownloadDraft: !!target.canDownloadDraft,
         canObserve: !!target.canObserve,
+        canCancel: !!target.canCancel,
       };
-      setRows((prev) => {
-        const server = Array.isArray(data.users) ? data.users : [];
-        const mapped = server.map((u: AccessRow) => ({
-          ...u,
-          typeRefs: Array.isArray(u.typeRefs) ? u.typeRefs : [],
-          canCreate: !!u.canCreate,
-          canApprove: !!u.canApprove,
-          canDownloadDiskette: u.canDownloadDiskette !== false,
-          canDownloadDraft: !!u.canDownloadDraft,
-          canObserve: !!u.canObserve,
-        }));
+      const server = Array.isArray(data.users) ? data.users : [];
+      const mapped = server.map((u: AccessRow) => ({
+        ...u,
+        typeRefs: Array.isArray(u.typeRefs) ? u.typeRefs : [],
+        canCreate: !!u.canCreate,
+        canApprove: !!u.canApprove,
+        canDownloadDiskette: u.canDownloadDiskette !== false,
+        canDownloadDraft: !!u.canDownloadDraft,
+        canObserve: !!u.canObserve,
+        canCancel: !!u.canCancel,
+      }));
+      const mergeSaved = (prev: AccessRow[]) => {
         const base = mapped.length ? mapped : prev;
         const i = base.findIndex((r) => sameUser(r.username, saved.username));
-        if (i < 0) return [...base, saved];
-        const next = [...base];
-        next[i] = {
-          ...next[i]!,
+        const next = i < 0 ? [...base, saved] : [...base];
+        const at = i < 0 ? next.length - 1 : i;
+        next[at] = {
+          ...next[at]!,
           ...saved,
           typeRefs: saved.typeRefs,
         };
         return next;
-      });
+      };
+      setRows(mergeSaved);
+      if (mapped.length) setSavedRows(mergeSaved([]));
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         setError(
@@ -823,6 +980,24 @@ export function AccessSettingsPanel() {
                   />
                   مشاهده
                 </label>
+                <label
+                  className="inline-flex items-center gap-2"
+                  title="لغو و حذف پیش‌نویس یارانه قبل از تایید. بعد از نوشتن در جدول اصلی فقط ادمین می‌تواند لغو کند."
+                >
+                  <input
+                    type="checkbox"
+                    checked={
+                      selectedUser.isAdmin
+                        ? true
+                        : current
+                          ? !!current.canCancel
+                          : false
+                    }
+                    disabled={!canEdit || selectedUser.isAdmin}
+                    onChange={(e) => setFlag("canCancel", e.target.checked)}
+                  />
+                  لغو پیش‌نویس
+                </label>
                 {canManageAdmins ? (
                   <label
                     className="inline-flex items-center gap-2"
@@ -1001,16 +1176,25 @@ export function AccessSettingsPanel() {
                   })
                   .map((t) => {
                   const on = isGranted(t);
+                  const holders = otherHolders(t);
+                  const shared = holders.length > 0;
                   const locked = !canEdit || selectedUser.isAdmin;
+                  const holderText = holders
+                    .map((h) => h.displayName || h.username)
+                    .join("، ");
                   return (
                     <button
                       key={`${t.family}:${t.typeId}`}
                       type="button"
                       disabled={locked}
-                      title={t.description || t.label}
+                      title={
+                        holders.length
+                          ? `${t.description || t.label} — نزد ${holderText}`
+                          : t.description || t.label
+                      }
                       onClick={() => toggleType(t)}
                       className={`flex items-start gap-2 text-xs rounded-lg px-2 py-2 text-right transition-colors ${
-                        on ? "bg-[#e8f6f4]" : "hover:bg-[var(--paper-2)]"
+                        on ? "bg-[#e8f6f4]" : shared ? "bg-[#fff1db]" : "hover:bg-[var(--paper-2)]"
                       } ${locked ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
                     >
                       <span
@@ -1021,17 +1205,105 @@ export function AccessSettingsPanel() {
                         }`}
                         aria-hidden
                       />
-                      <span
-                        className="min-w-0 truncate"
-                        title={t.description || t.label}
-                      >
-                        {t.label}
+                      <span className="min-w-0">
+                        <span
+                          className="block truncate"
+                          title={t.description || t.label}
+                        >
+                          {t.label}
+                        </span>
+                        {holders.length ? (
+                          <span className="block text-[10px] text-[#a15c00] truncate">
+                            نزد {holderText}
+                          </span>
+                        ) : null}
                       </span>
                     </button>
                   );
                 })
               )}
             </div>
+
+            {selectedUser && !selectedUser.isAdmin ? (
+              <div className="rounded-xl border border-[var(--line)] px-3 py-3 space-y-2">
+                <div className="text-sm font-semibold">
+                  کاربران دیگر با همین دسترسی
+                </div>
+                {!current?.typeRefs.length ? (
+                  <p className="text-xs text-[var(--ink-soft)] leading-6">
+                    با انتخاب هر محل تأمین، اگر کاربر دیگری همان دسترسی را داشته
+                    باشد اینجا نشان داده می‌شود. می‌توانید دسترسی را نگه دارید یا
+                    بردارید.
+                  </p>
+                ) : grantedConflicts.length === 0 ? (
+                  <p className="text-xs text-[var(--ink-soft)] leading-6">
+                    هیچ کاربر دیگری دسترسی محل‌های انتخاب‌شده را ندارد.
+                  </p>
+                ) : (
+                  <>
+                    <p className="text-xs text-[var(--ink-soft)] leading-6">
+                      این محل‌ها هم‌اکنون نزد کاربر دیگری هم هست. می‌توانید همین
+                      دسترسی را برای این کاربر هم بگذارید یا آن را بردارید.
+                    </p>
+                    <ul className="space-y-2">
+                      {grantedConflicts.map(({ ref, holders }) => (
+                        <li
+                          key={grantKey(ref)}
+                          className="rounded-lg bg-[#fff1db] px-3 py-2 text-xs leading-6"
+                        >
+                          <div className="font-semibold">
+                            {ref.family === "mostamari" ? "مستمری" : "یارانه"} ·{" "}
+                            {ref.label || ref.typeId}
+                          </div>
+                          <ul className="mt-1 space-y-1">
+                            {holders.map((h) => {
+                              const who =
+                                h.displayName &&
+                                h.displayName.toLowerCase() !==
+                                  h.username.toLowerCase()
+                                  ? `${h.displayName} (${h.username})`
+                                  : h.username;
+                              const busy =
+                                removingKey === `${h.username}:${grantKey(ref)}`;
+                              return (
+                                <li
+                                  key={h.username}
+                                  className="flex flex-wrap items-center justify-between gap-2"
+                                >
+                                  <span>نزد {who}</span>
+                                  {canEdit ? (
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost text-xs py-1 px-2 text-[var(--bad)]"
+                                      disabled={!!removingKey || saving}
+                                      onClick={() => void removeHolderGrant(h, ref)}
+                                    >
+                                      {busy ? "…" : "برداشتن دسترسی"}
+                                    </button>
+                                  ) : null}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+                {current?.typeRefs.length && grantedConflicts.length === 0 ? (
+                  <ul className="flex flex-wrap gap-1.5">
+                    {grantedHolderRows.map(({ ref }) => (
+                      <li
+                        key={grantKey(ref)}
+                        className="rounded-lg border border-[var(--line)] px-2 py-1 text-[11px]"
+                      >
+                        {ref.label || ref.typeId}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            ) : null}
 
             {canEdit ? (
               <button

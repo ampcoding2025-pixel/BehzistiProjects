@@ -18,6 +18,7 @@ const OUTCOME_FA: Record<string, string> = {
 export default function LoginAuditPage() {
   const [rows, setRows] = useState<Row[]>([]);
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [username, setUsername] = useState("");
@@ -25,13 +26,13 @@ export default function LoginAuditPage() {
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(
-    async (opts?: { page?: number; username?: string }) => {
+    async (opts?: { page?: number; username?: string; pageSize?: number }) => {
       setLoading(true);
       setError(null);
       try {
         const params = new URLSearchParams({
           page: String(opts?.page ?? page),
-          pageSize: "40",
+          pageSize: String(opts?.pageSize ?? pageSize),
         });
         const u = opts?.username ?? username;
         if (u.trim()) params.set("username", u.trim());
@@ -51,7 +52,7 @@ export default function LoginAuditPage() {
         setLoading(false);
       }
     },
-    [page, username],
+    [page, pageSize, username],
   );
 
   useEffect(() => {
@@ -98,6 +99,27 @@ export default function LoginAuditPage() {
               {loading ? <LoadingSpinner size="sm" inline /> : null}
               بارگذاری
             </button>
+            <label className="flex items-center gap-2 text-sm text-[var(--ink-soft)]">
+              <span>تعداد در صفحه</span>
+              <select
+                className="ui-select w-[5.5rem]"
+                value={pageSize}
+                disabled={loading}
+                aria-label="تعداد در صفحه"
+                onChange={(e) => {
+                  const next = Number(e.target.value) || 10;
+                  setPageSize(next);
+                  setPage(1);
+                  void load({ page: 1, pageSize: next });
+                }}
+              >
+                {[10, 20, 40, 50].map((n) => (
+                  <option key={n} value={n}>
+                    {n.toLocaleString("fa-IR")}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
 
           {error ? <p className="text-sm text-[var(--bad)]">{error}</p> : null}

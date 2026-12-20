@@ -4,6 +4,7 @@ import {
   catalogTypeOptions,
   enrichTypeRefs,
   readAccessFile,
+  removeUserGrant,
   writeAccessFile,
   writeOneUserAccess,
   type UserSupplyAccess,
@@ -52,6 +53,7 @@ export async function GET(req: Request) {
         canDownloadDiskette: panel ? panel.canDownloadDiskette !== false : true,
         canDownloadDraft: panel ? !!panel.canDownloadDraft : false,
         canObserve: panel ? !!panel.canObserve : false,
+        canCancel: panel ? !!panel.canCancel : false,
         panelRole: panel?.role || "operator",
         isPanelAdmin: panel?.role === "admin",
         isEnabled: panel ? panel.isEnabled !== false : true,
@@ -118,6 +120,8 @@ export async function PUT(req: Request) {
     users?: UserSupplyAccess[];
     /** PayDiskPanel admin role for this user (not HQ IsAdministrator). */
     panelAdmin?: boolean;
+    /** Remove one grant from another user, leaving their other access. */
+    removeGrant?: { username?: string; family?: string; typeId?: string };
   } | null;
 
   if (!body) {
@@ -137,10 +141,18 @@ export async function PUT(req: Request) {
       canDownloadDiskette: u.canDownloadDiskette !== false,
       canDownloadDraft: !!u.canDownloadDraft,
       canObserve: !!u.canObserve,
+      canCancel: !!u.canCancel,
     });
 
     let saved;
-    if (body.user && String(body.user.username || "").trim()) {
+    const remove = body.removeGrant;
+    if (remove && String(remove.username || "").trim() && String(remove.typeId || "").trim()) {
+      saved = await removeUserGrant(
+        String(remove.username).trim(),
+        remove.family === "mostamari" ? "mostamari" : "yarane",
+        String(remove.typeId).trim(),
+      );
+    } else if (body.user && String(body.user.username || "").trim()) {
       saved = await writeOneUserAccess(
         mapUser(body.user),
         body.enforced !== false,

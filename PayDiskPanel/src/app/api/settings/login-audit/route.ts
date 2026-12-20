@@ -11,7 +11,7 @@ export async function GET(req: Request) {
   try {
     const data = await listLoginEvents({
       page: Number(url.searchParams.get("page") || 1),
-      pageSize: Number(url.searchParams.get("pageSize") || 40),
+      pageSize: Number(url.searchParams.get("pageSize") || 10),
       username: url.searchParams.get("username") || undefined,
     });
     return NextResponse.json({ ok: true, ...data });

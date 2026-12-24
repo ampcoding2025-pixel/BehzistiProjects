@@ -12,7 +12,9 @@ import {
 export type YaraneExportFormat =
   | MostamariExportFormat
   | "financial-doc"
-  | "budget-form";
+  | "budget-form"
+  | "night-care-report"
+  | "kalabarg";
 export type YaraneExportIbnScope = MostamariExportIbnScope;
 export type YaraneExportNationScope = MostamariExportNationScope;
 
@@ -45,8 +47,9 @@ export const YARANE_EXPORT_FORMATS: Array<{
       if (format.id === "person-report") {
         return {
           ...format,
+          labelFa: "گزارش تجمیعی مراکز (اکسل)",
           hintFa:
-            "جدول افراد: ردیف، استان، نام، نام خانوادگی، کد ملی، شبای مرکز، مبلغ — با جمع کل و عنوان ماه",
+            "یک جدول یکپارچه برای همه محل‌های تأمین؛ با خلاصه تعداد افراد، مبلغ هر نفر، جمع مبلغ و مراکز یکتا به تفکیک محل تأمین",
         };
       }
       return format;
@@ -58,7 +61,23 @@ export const YARANE_EXPORT_FORMATS: Array<{
     ext: "xlsx",
     mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     hintFa:
-      "جدول محوری مراکز (فرم بودجه): استان، مرکز، شناسه، حساب، ماهیت مجوز و باندهای مبلغ",
+      "قالب فرم بودجه‌ای: استان، مرکز، شناسه، ماهیت مجوز، حساب و ستون‌های گروهی تعداد/مبلغ با جمع کل",
+  },
+  {
+    id: "night-care-report",
+    labelFa: "گزارش شبانه‌روزی (اکسل)",
+    ext: "xlsx",
+    mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    hintFa:
+      "قالب شبانه‌روزی محل تأمین ۲؛ تجمیع بر اساس مرکز، با شناسه ملی مرکز و تفکیک شش گروه پرداخت",
+  },
+  {
+    id: "kalabarg",
+    labelFa: "فرمت کالابرگ (Excel)",
+    ext: "xlsx",
+    mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    hintFa:
+      "قالب کالابرگ: اطلاعات فرد و مرکز به‌همراه شبا و مشخصات صاحب امتیاز از اطلاعات پرسنلی مرکز",
   },
   {
     id: "financial-doc",

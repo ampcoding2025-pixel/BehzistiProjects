@@ -41,6 +41,7 @@ export type MostamariPersonReportSection = {
   rows: MostamariPersonReportRow[];
   totalMoney: number;
   totalCount: number;
+  perPersonMoney?: number | null;
   preview?: boolean;
 };
 
@@ -120,7 +121,9 @@ async function loadSection(
   const totRs = await totReq.query(`
     SELECT
       COUNT_BIG(*) AS cnt,
-      SUM(CONVERT(bigint, ISNULL(p.Money, 0))) AS moneySum
+      SUM(CONVERT(bigint, ISNULL(p.Money, 0))) AS moneySum,
+      MIN(CONVERT(bigint, ISNULL(p.Money, 0))) AS minMoney,
+      MAX(CONVERT(bigint, ISNULL(p.Money, 0))) AS maxMoney
     FROM ${payTable} AS p WITH (NOLOCK)
     WHERE p.TransactionId = @id
       AND p.SupplyLocationId = @sid
@@ -198,6 +201,11 @@ async function loadSection(
     rows,
     totalMoney,
     totalCount,
+    perPersonMoney:
+      Number(totRs.recordset[0]?.minMoney) ===
+      Number(totRs.recordset[0]?.maxMoney)
+        ? Number(totRs.recordset[0]?.minMoney || 0)
+        : null,
     preview: previewLimit > 0 && totalCount > rows.length,
   };
 }
@@ -361,7 +369,9 @@ export async function buildMostamariPersonReport(
     SELECT
       p.SupplyLocationId AS sid,
       COUNT_BIG(*) AS cnt,
-      SUM(CONVERT(bigint, ISNULL(p.Money, 0))) AS moneySum
+      SUM(CONVERT(bigint, ISNULL(p.Money, 0))) AS moneySum,
+      MIN(CONVERT(bigint, ISNULL(p.Money, 0))) AS minMoney,
+      MAX(CONVERT(bigint, ISNULL(p.Money, 0))) AS maxMoney
     FROM ${payTable} AS p WITH (NOLOCK)
     INNER JOIN dbo.Person WITH (NOLOCK) ON p.PersonId = Person.ID
     WHERE p.TransactionId = @id
@@ -369,15 +379,24 @@ export async function buildMostamariPersonReport(
       ${payFilter}
     GROUP BY p.SupplyLocationId
   `);
-  const totals = new Map<number, { count: number; money: number }>();
+  const totals = new Map<
+    number,
+    { count: number; money: number; perPersonMoney: number | null }
+  >();
   for (const row of totalRs.recordset as Array<{
     sid: number;
     cnt: number;
     moneySum: number;
+    minMoney: number;
+    maxMoney: number;
   }>) {
     totals.set(Number(row.sid), {
       count: Number(row.cnt || 0),
       money: Number(row.moneySum || 0),
+      perPersonMoney:
+        Number(row.minMoney) === Number(row.maxMoney)
+          ? Number(row.minMoney || 0)
+          : null,
     });
   }
   const sectionBySupply = new Map(
@@ -394,6 +413,7 @@ export async function buildMostamariPersonReport(
       rows: existing?.rows || [],
       totalMoney: tot.money,
       totalCount: tot.count,
+      perPersonMoney: tot.perPersonMoney,
       preview: existing?.preview,
     });
   }
@@ -519,13 +539,25 @@ export function mostamariPersonReportMatrix(
   matrix.push(totalLine);
   matrix.push([]);
   matrix.push(["خلاصه محل تأمین"]);
-  matrix.push(["ردیف", "محل تأمین", "نوع سرپرستی", "تعداد", "جمع مبلغ"]);
+  matrix.push([
+    "ردیف",
+    "محل تأمین",
+    "نوع سرپرستی",
+    "تعداد",
+    "مبلغ هر نفر",
+    "جمع مبلغ",
+  ]);
   sections.forEach((s, i) => {
     matrix.push([
       i + 1,
       s.supplyLocationId,
       SUPPLY_SHORT_FA[s.supplyLocationId] || s.title,
       s.totalCount,
+      s.perPersonMoney === undefined
+        ? "—"
+        : s.perPersonMoney === null
+          ? "متغیر"
+          : s.perPersonMoney,
       s.totalMoney,
     ]);
   });
@@ -534,6 +566,7 @@ export function mostamariPersonReportMatrix(
     "",
     "",
     report.totalCount,
+    "",
     report.totalMoney || 0,
   ]);
   return matrix;

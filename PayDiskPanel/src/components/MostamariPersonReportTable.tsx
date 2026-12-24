@@ -15,7 +15,7 @@ function faNum(n: number) {
   return n.toLocaleString("fa-IR");
 }
 
-const PAGE_SIZE = 5;
+const PAGE_SIZE = 10;
 
 /** One person table, then supply count and amount summary. */
 export function MostamariPersonReportTable({
@@ -33,6 +33,7 @@ export function MostamariPersonReportTable({
             rows: report.rows,
             totalMoney: report.totalMoney,
             totalCount: report.totalCount,
+            perPersonMoney: undefined,
             preview: report.preview,
           },
         ];
@@ -122,6 +123,7 @@ export function MostamariPersonReportTable({
                 <th>محل تأمین</th>
                 <th>نوع سرپرستی</th>
                 <th>تعداد</th>
+                <th>مبلغ هر نفر</th>
                 <th>جمع مبلغ</th>
               </tr>
             </thead>
@@ -134,6 +136,13 @@ export function MostamariPersonReportTable({
                     {SUPPLY_SHORT_FA[s.supplyLocationId] || s.title || "—"}
                   </td>
                   <td dir="ltr">{faNum(s.totalCount)}</td>
+                  <td dir="ltr">
+                    {s.perPersonMoney === undefined
+                      ? "—"
+                      : s.perPersonMoney === null
+                        ? "متغیر"
+                        : faNum(s.perPersonMoney)}
+                  </td>
                   <td dir="ltr">{faNum(s.totalMoney)}</td>
                 </tr>
               ))}
@@ -142,6 +151,7 @@ export function MostamariPersonReportTable({
               <tr className="font-semibold border-t border-[var(--line)]">
                 <td colSpan={3}>جمع کل</td>
                 <td dir="ltr">{faNum(report.totalCount)}</td>
+                <td />
                 <td dir="ltr">{faNum(report.totalMoney)}</td>
               </tr>
             </tfoot>

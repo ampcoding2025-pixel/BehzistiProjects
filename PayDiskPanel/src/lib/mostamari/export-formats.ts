@@ -127,7 +127,7 @@ export const MOSTAMARI_EXPORT_FORMATS: Array<{
     ext: "xlsx",
     mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     hintFa:
-      "جدول افراد: ردیف، استان، نام، نام خانوادگی، کد ملی، شبای محاسبه‌شده، مبلغ — با جمع کل و عنوان ماه",
+      "جدول افراد و خلاصه محل تأمین در یک شیت؛ خلاصه شامل تعداد، مبلغ هر نفر و جمع مبلغ برای بررسی محاسبه",
   },
 ];
 

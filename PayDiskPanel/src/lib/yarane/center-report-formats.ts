@@ -52,7 +52,7 @@ export const DEFAULT_YARANE_CENTER_REPORT_FORMATS: YaraneCenterReportFormat[] = 
     titleTemplate:
       "کمک هزینه نگهداری فرزندان در شیرخوارگاه ها ، مراکز و موسسات غیردولتی {month}",
     supplyLocationIds: [104, 106, 108, 110],
-    fixedBands: [100_000_000, 120_000_000, 135_000_000, 150_000_000],
+    fixedBands: [100_000_000, 120_000_000, 125_000_000, 150_000_000],
     includeDynamicBands: true,
   },
   {

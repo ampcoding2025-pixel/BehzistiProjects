@@ -402,9 +402,69 @@ export async function buildYaraneBudgetFormXlsx(
     );
   }
   const matrix = yaraneBudgetFormMatrix(sliceBudgetReport(report, window));
+  const bandCount = report.bands.length;
+  const totalStart = 6 + bandCount * 2;
+  const dataColumnCount = totalStart + 2;
+  const templateColumnCount = Math.max(17, dataColumnCount);
+  for (const row of matrix) {
+    while (row.length < templateColumnCount) row.push("");
+  }
   const sheet = XLSX.utils.aoa_to_sheet(matrix);
+  const merges: XLSX.Range[] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: dataColumnCount - 1 } },
+    ...Array.from({ length: 6 }, (_, c) => ({
+      s: { r: 1, c },
+      e: { r: 2, c },
+    })),
+    ...Array.from({ length: bandCount }, (_, i) => ({
+      s: { r: 1, c: 6 + i * 2 },
+      e: { r: 1, c: 7 + i * 2 },
+    })),
+    {
+      s: { r: 1, c: totalStart },
+      e: { r: 1, c: totalStart + 1 },
+    },
+    {
+      s: { r: matrix.length - 1, c: 0 },
+      e: { r: matrix.length - 1, c: 4 },
+    },
+  ];
+  sheet["!merges"] = merges;
+  const templateWidths = [
+    8.5, 22, 56.75, 15.63, 34.38, 16.38,
+  ];
+  const templateBandWidths = [
+    [17.63, 17.63],
+    [17.63, 14.5],
+    [5.75, 17.63],
+    [8.38, 15.38],
+  ];
+  const widths = [...templateWidths];
+  for (let i = 0; i < bandCount; i++) {
+    widths.push(...(templateBandWidths[i] || [17.63, 17.63]));
+  }
+  widths.push(10.63, 14.25);
+  while (widths.length < templateColumnCount) widths.push(8.5);
+  sheet["!cols"] = widths.map((wch) => ({ wch }));
+  sheet["!rows"] = matrix.map((_, row) => ({
+    hpt: row === 0 ? 44.25 : 24,
+  }));
+  sheet["!autofilter"] = {
+    ref: `B2:${XLSX.utils.encode_col(dataColumnCount - 1)}${matrix.length}`,
+  };
+  const numberFormat = "#,##0";
+  for (let r = 3; r < matrix.length; r++) {
+    for (let c = 0; c < dataColumnCount; c++) {
+      const cell = sheet[XLSX.utils.encode_cell({ r, c })] as
+        | XLSX.CellObject
+        | undefined;
+      if (!cell || cell.t !== "n" || typeof cell.v !== "number") continue;
+      cell.z = numberFormat;
+      cell.w = XLSX.SSF.format(numberFormat, cell.v);
+    }
+  }
   const book = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(book, sheet, "فرم بودجه");
+  XLSX.utils.book_append_sheet(book, sheet, "نهایی");
   const out = XLSX.write(book, {
     type: "buffer",
     bookType: "xlsx",

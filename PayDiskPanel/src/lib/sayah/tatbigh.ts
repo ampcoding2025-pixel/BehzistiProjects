@@ -521,9 +521,15 @@ export async function customerHasShebaIdRest(
     if (Array.isArray(errorsRaw)) {
       for (const e of errorsRaw) {
         if (e && typeof e === "object") {
+          const row = e as {
+            ErrorCd?: unknown;
+            ErrorDsc?: unknown;
+            Error?: { ErrorCd?: unknown; ErrorDsc?: unknown };
+          };
+          const src = row.Error && typeof row.Error === "object" ? row.Error : row;
           errors.push({
-            ErrorCd: String((e as { ErrorCd?: unknown }).ErrorCd ?? ""),
-            ErrorDsc: String((e as { ErrorDsc?: unknown }).ErrorDsc ?? ""),
+            ErrorCd: String(src.ErrorCd ?? ""),
+            ErrorDsc: String(src.ErrorDsc ?? ""),
           });
         }
       }

@@ -5,7 +5,7 @@ import {
   buildPreprocessReport,
   loadYaraneReviewCenters,
 } from "@/lib/sayah/yarane-sheba-review";
-import { savePreprocessRows } from "@/lib/sayah/sheba-review-store";
+import { loadSavedShebaReview, savePreprocessRows } from "@/lib/sayah/sheba-review-store";
 import type { PreprocessReportRow } from "@/lib/sayah/yarane-sheba-review";
 
 export async function POST(req: Request) {
@@ -22,17 +22,28 @@ export async function POST(req: Request) {
   }
   const action = String(body?.action || "scan").toLowerCase();
   try {
+    if (action === "load") {
+      const saved = await loadSavedShebaReview(trId, "yarane");
+      return NextResponse.json({
+        ok: true,
+        trId,
+        saved: saved.preprocessSaved,
+        rows: saved.preprocessRows,
+        mismatchCount: saved.preprocessRows.length,
+      });
+    }
     if (action === "save") {
       const rows = Array.isArray(body?.rows) ? body.rows : [];
       const saved = await savePreprocessRows({
         trId,
+        family: "yarane",
         savedBy: user.username,
         rows,
       });
       return NextResponse.json({
         ok: true,
         saved,
-        message: `${saved.toLocaleString("fa-IR")} ردیف در جدول ShebaPreprocess ذخیره شد`,
+        message: `${saved.toLocaleString("fa-IR")} ردیف پیش‌پردازش تراکنش یارانه #${trId.toLocaleString("fa-IR")} ذخیره شد`,
       });
     }
     await ensureActiveTarget();

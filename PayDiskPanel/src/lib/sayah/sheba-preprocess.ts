@@ -32,6 +32,16 @@ export type CenterIdentityFix = {
   sayahLegalId: string;
 };
 
+/** Format is enough to ask Sayah. A remaining checksum issue must not skip the corrected call. */
+export function sendableForSayah(fix: CenterIdentityFix): boolean {
+  const nid = (
+    fix.accountOwnerType === "2" ? fix.sayahLegalId : fix.sayahNationalId
+  ).replace(/\D/g, "");
+  if (!/^IR\d{24}$/.test(fix.correctedSheba)) return false;
+  if (fix.accountOwnerType === "2") return nid.length === 11;
+  return nid.length === 10;
+}
+
 function text(value: unknown): string {
   return value == null ? "" : String(value);
 }

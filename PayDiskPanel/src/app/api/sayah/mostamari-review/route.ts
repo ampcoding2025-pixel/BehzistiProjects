@@ -7,7 +7,7 @@ import {
   reviewMostamariBatch,
   summarizeMostamariReview,
 } from "@/lib/sayah/mostamari-sheba-review";
-import { saveSayahMismatchRows } from "@/lib/sayah/sheba-review-store";
+import { loadSavedShebaReview, saveSayahMismatchRows } from "@/lib/sayah/sheba-review-store";
 import type { SayahReviewRow } from "@/lib/sayah/yarane-sheba-review";
 
 export const maxDuration = 300;
@@ -28,17 +28,30 @@ export async function POST(req: Request) {
   }
   const action = String(body?.action || "batch").toLowerCase();
   try {
+    if (action === "load") {
+      const saved = await loadSavedShebaReview(trId, "mostamari");
+      return NextResponse.json({
+        ok: true,
+        trId,
+        saved: saved.sayahSaved,
+        preprocessSaved: saved.preprocessSaved,
+        stayedCount: saved.stayedCount,
+        gateOk: saved.sayahSaved && saved.stayedCount === 0,
+        rows: saved.sayahRows,
+      });
+    }
     if (action === "save") {
       const rows = Array.isArray(body?.rows) ? body.rows : [];
       const saved = await saveSayahMismatchRows({
         trId,
+        family: "mostamari",
         savedBy: user.username,
         rows,
       });
       return NextResponse.json({
         ok: true,
         saved,
-        message: `${saved.toLocaleString("fa-IR")} یافته سیاح در جدول SayahMismatch ذخیره شد`,
+        message: `${saved.toLocaleString("fa-IR")} یافته سیاح تراکنش مستمری #${trId.toLocaleString("fa-IR")} ذخیره شد`,
       });
     }
     if (!isSayahTatbighConfigured()) {

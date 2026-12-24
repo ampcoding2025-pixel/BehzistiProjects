@@ -84,6 +84,18 @@ const NAV_GROUPS: NavGroup[] = [
         icon: "moheb",
       },
       {
+        href: "/reports/sheba-preprocess",
+        label: "پیش‌پردازش شبا",
+        hint: "ایراد ورود داده، تراکنش و رفع",
+        icon: "search",
+      },
+      {
+        href: "/reports/sayah-mismatch",
+        label: "مغایرت سیاح",
+        hint: "یافته‌های سیاح، تراکنش و رفع",
+        icon: "search",
+      },
+      {
         href: "/reports/excluded-multi-supply",
         label: "حذف‌شدگان محل تأمین ۲",
         hint: "افراد ۳۷، ۴۰ و ۴۳ کنارگذاشته‌شده",

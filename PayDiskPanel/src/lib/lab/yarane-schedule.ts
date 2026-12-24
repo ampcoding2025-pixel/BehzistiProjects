@@ -3,7 +3,7 @@
  * then a next-start date (default +28 days) that admin can change.
  */
 import { ensureAppSchema, getAppPool, getAppSql } from "@/lib/db/app-db";
-import { ensureActiveTarget, getReadPool, sql } from "@/lib/db/pool";
+import { ensureActiveTarget, getDbTarget, getReadPool, sql } from "@/lib/db/pool";
 import {
   bestPersonName,
   resolveDbUserDisplayNames,
@@ -93,8 +93,22 @@ type LastMain = {
   title: string;
 };
 
+let lastMainCache: {
+  at: number;
+  target: string;
+  map: Map<number, LastMain>;
+} | null = null;
+
 async function loadLastMainBySupply(): Promise<Map<number, LastMain>> {
   await ensureActiveTarget();
+  const target = getDbTarget();
+  if (
+    lastMainCache &&
+    lastMainCache.target === target &&
+    Date.now() - lastMainCache.at < 60_000
+  ) {
+    return lastMainCache.map;
+  }
   const pool = await getReadPool();
   const req = pool.request();
   req.timeout = 120_000;
@@ -143,6 +157,7 @@ async function loadLastMainBySupply(): Promise<Map<number, LastMain>> {
       title: String(row.Title || ""),
     });
   }
+  lastMainCache = { at: Date.now(), target, map };
   return map;
 }
 
@@ -467,7 +482,7 @@ export async function listCurrentMonthYaraneTxns(range?: {
     from,
     to,
     page: 1,
-    pageSize: rows.length || 15,
+    pageSize: rows.length || 10,
     total: rows.length,
     totalPages: 1,
     rows,

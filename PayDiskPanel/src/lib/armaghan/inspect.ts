@@ -203,7 +203,7 @@ function bindListParams(
 }
 
 export async function listArmaghanTransactions(opts: TxnListFilters) {
-  const pageSize = Math.min(50, Math.max(1, opts.pageSize || 15));
+  const pageSize = Math.min(50, Math.max(1, opts.pageSize || 10));
   const page = Math.max(1, opts.page || 1);
   const q = (opts.q || "").trim();
   const exactId = /^\d{1,9}$/.test(q) ? Number(q) : null;
@@ -647,15 +647,35 @@ function definitionTypeMatchSql(caps: DbSchemaCaps) {
   return caps.hasMakeOverDefinitions && caps.hasTxnDefinitionId;
 }
 
-/**
- * Fast wizard open: header + cheap EXISTS (no write pool, no sample joins).
- * Exact PayedMakeOvers COUNT / sample stay on the «بررسی» step.
- */
-export async function loadYaraneWizardTxn(id: number) {
+/** In fast mode, defer exact payment totals; the review summary loads them later. */
+export async function loadYaraneWizardTxn(
+  id: number,
+  opts?: { fast?: boolean },
+) {
   const pool = await getReadPool();
   const caps = await getSchemaCaps();
   const req = pool.request();
   req.input("id", sql.BigInt, id);
+
+  const payedProbe = opts?.fast
+    ? `
+      OUTER APPLY (
+        SELECT TOP (1)
+          p.TransactionId AS ExistingTransactionId,
+          p.MakeOverSupplyLocationId AS FirstSupplyId
+        FROM dbo.PayedMakeOvers AS p WITH (NOLOCK)
+        WHERE p.TransactionId = t.Id
+      ) AS payProbe`
+    : "";
+  const hasPayedExpr = opts?.fast
+    ? "CASE WHEN payProbe.ExistingTransactionId IS NULL THEN 0 ELSE 1 END"
+    : `CASE WHEN EXISTS (
+        SELECT 1 FROM dbo.PayedMakeOvers p WITH (NOLOCK)
+        WHERE p.TransactionId = t.Id
+      ) THEN 1 ELSE 0 END`;
+  const payedSupplySelect = opts?.fast
+    ? ", payProbe.FirstSupplyId AS FirstPayedSupply"
+    : "";
 
   const defSelect = definitionTypeMatchSql(caps)
     ? `
@@ -673,12 +693,11 @@ export async function loadYaraneWizardTxn(id: number) {
       t.Id, t.Title, t.Date, t.Description, t.Registrar,
       t.Key1, t.Key2, t.Key3,
       ${defSelect},
-      CASE WHEN EXISTS (
-        SELECT 1 FROM dbo.PayedMakeOvers p WITH (NOLOCK)
-        WHERE p.TransactionId = t.Id
-      ) THEN 1 ELSE 0 END AS hasPayed
+      ${hasPayedExpr} AS hasPayed
+      ${payedSupplySelect}
     FROM dbo.MakeOverTransactions t WITH (NOLOCK)
     ${defJoin}
+    ${payedProbe}
     WHERE t.Id = @id
   `);
   const h = hdr.recordset[0];
@@ -688,9 +707,12 @@ export async function loadYaraneWizardTxn(id: number) {
   let payedRows = 0;
   let supplyCount = 0;
   let subsidySum = 0;
-  let supplyFromCalc: number | null = null;
+  let supplyFromCalc: number | null =
+    opts?.fast && h.FirstPayedSupply != null
+      ? Number(h.FirstPayedSupply)
+      : null;
 
-  if (hasPayed) {
+  if (hasPayed && !opts?.fast) {
     const aggReq = pool.request();
     aggReq.input("id", sql.Int, id);
     const agg = await aggReq.query(`
@@ -712,7 +734,7 @@ export async function loadYaraneWizardTxn(id: number) {
 
   // Draft calc (PAYDISK_CALC_DRAFT): treat draft pay rows as calculated so
   // wizard reopen lands on report and steps 4/5 show done.
-  if (payedRows === 0) {
+  if (payedRows === 0 && !opts?.fast) {
     try {
       const dReq = pool.request();
       dReq.input("id", sql.Int, id);
@@ -737,6 +759,7 @@ export async function loadYaraneWizardTxn(id: number) {
       /* draft table may be absent on some hosts */
     }
   }
+  if (opts?.fast && hasPayed) payedRows = 1;
 
   // Key1 is often a GUID in Armaghan — only treat pure numeric supply codes.
   const key1Raw = String(h.Key1 || "").trim();

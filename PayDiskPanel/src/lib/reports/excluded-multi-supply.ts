@@ -6,7 +6,7 @@ import { ensureActiveTarget, getReadPool, getSqlTypes } from "@/lib/db/pool";
 import { MOSTAMARI_TYPES } from "@/lib/mostamari/types";
 import { PERSONS_WITH_MULTIPLE_SUPPLY_TABLE } from "@/lib/lab/persons-with-multiple-supply-id";
 
-export const EXCLUDED_MULTI_SUPPLY_PAGE_SIZE = 20;
+export const EXCLUDED_MULTI_SUPPLY_PAGE_SIZE = 10;
 
 export type ExcludedMultiSupplyFilters = {
   q?: string;

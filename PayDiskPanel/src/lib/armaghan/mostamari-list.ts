@@ -64,7 +64,7 @@ function withQueryTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<
 }
 
 export async function listMostamariTransactions(opts: MostamariListFilters) {
-  const pageSize = Math.min(50, Math.max(1, opts.pageSize || 15));
+  const pageSize = Math.min(50, Math.max(1, opts.pageSize || 10));
   const page = Math.max(1, opts.page || 1);
   const q = (opts.q || "").trim();
   const dateFrom = (opts.dateFrom || "").trim() || null;

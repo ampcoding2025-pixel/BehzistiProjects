@@ -86,7 +86,7 @@ export function AccessUsersListPanel() {
   const [users, setUsers] = useState<AllowlistRow[]>([]);
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
-  const pageSize = 15;
+  const pageSize = 10;
   const [sharedFor, setSharedFor] = useState<AllowlistRow | null>(null);
   const [sharedRows, setSharedRows] = useState<SharedGrantRow[]>([]);
   const [sharedLoading, setSharedLoading] = useState(false);

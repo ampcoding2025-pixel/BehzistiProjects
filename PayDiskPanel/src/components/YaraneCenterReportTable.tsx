@@ -15,7 +15,7 @@ function bandTitle(report: YaraneCenterReportResult, amount: number) {
   return amount.toLocaleString("fa-IR");
 }
 
-const PAGE_SIZE = 5;
+const PAGE_SIZE = 10;
 
 /** فرم بودجه — preview table with 5-row pagination. */
 export function YaraneCenterReportTable({

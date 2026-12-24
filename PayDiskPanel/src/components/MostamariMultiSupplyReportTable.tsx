@@ -9,7 +9,7 @@ function faNum(n: number) {
   return n.toLocaleString("fa-IR");
 }
 
-const PAGE_SIZE = 5;
+const PAGE_SIZE = 10;
 
 /** Paid people with more than one open supply — 5-row preview pagination. */
 export function MostamariMultiSupplyReportTable({

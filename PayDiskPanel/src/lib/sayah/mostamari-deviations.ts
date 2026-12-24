@@ -173,7 +173,7 @@ export async function labMostamariShebaDeviations(
 ) {
   const started = Date.now();
   const page = Math.max(1, Math.floor(opts?.page || 1));
-  const pageSize = Math.min(100, Math.max(1, Math.floor(opts?.pageSize || 15)));
+  const pageSize = Math.min(100, Math.max(1, Math.floor(opts?.pageSize || 10)));
   const sayahLimit = Math.min(
     500,
     Math.max(1, Math.floor(opts?.sayahLimit || 80)),

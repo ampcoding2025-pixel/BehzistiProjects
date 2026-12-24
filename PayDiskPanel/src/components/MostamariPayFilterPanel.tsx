@@ -48,7 +48,7 @@ export function MostamariPayFilterPanel({
     EMPTY_MOSTAMARI_PAY_FILTERS,
   );
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [rows, setRows] = useState<ListRow[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -378,7 +378,7 @@ export function MostamariPayFilterPanel({
                   value={pageSize}
                   disabled={loading}
                   onChange={(e) => {
-                    const n = Number(e.target.value) || 20;
+                    const n = Number(e.target.value) || 10;
                     setPageSize(n);
                     setPage(1);
                     if (hasLoaded) void load({ page: 1, pageSize: n });

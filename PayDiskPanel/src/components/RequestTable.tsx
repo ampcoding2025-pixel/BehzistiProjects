@@ -8,7 +8,7 @@ import { TablePager } from "@/components/TablePager";
 import { StatusBadge } from "./StatusBadge";
 import { ARMAGHAN } from "@/lib/armaghan";
 
-const PAGE_SIZE = 8;
+const PAGE_SIZE = 10;
 
 interface PagePayload {
   items: DiskRequest[];

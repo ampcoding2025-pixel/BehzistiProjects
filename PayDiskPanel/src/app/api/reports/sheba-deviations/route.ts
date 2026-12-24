@@ -32,7 +32,7 @@ export async function GET(req: Request) {
   const hasTrId = Number.isFinite(trId) && trId > 0;
 
   const page = Math.max(1, Number(sp.get("page") || 1) || 1);
-  const pageSize = Math.min(100, Math.max(1, Number(sp.get("pageSize") || 15) || 15));
+  const pageSize = Math.min(100, Math.max(1, Number(sp.get("pageSize") || 10) || 10));
   const refreshSayah =
     sp.get("refreshSayah") === "1" || sp.get("refreshSayah") === "true";
   const sayahLimit = sp.get("sayahLimit") ? Number(sp.get("sayahLimit")) : 80;

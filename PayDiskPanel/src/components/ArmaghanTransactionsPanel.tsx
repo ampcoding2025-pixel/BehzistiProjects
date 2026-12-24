@@ -316,8 +316,8 @@ export function ArmaghanTransactionsPanel() {
     try {
       const params = new URLSearchParams({
         page: String(nextPage),
-        pageSize: "25",
-        limit: "25",
+        pageSize: "10",
+        limit: "10",
       });
       const res = await fetch(
         `/api/armaghan/transactions/${selectedId}/scripts/${selectedScriptId}?${params}`,

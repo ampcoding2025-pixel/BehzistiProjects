@@ -40,7 +40,7 @@ const COLUMNS: Array<{ key: ColumnKey; title: string }> = [
   { key: "creator", title: "ایجادکننده" },
 ];
 
-const PAGE_SIZE = 15;
+const PAGE_SIZE = 10;
 
 function currentMonthRange() {
   const now = new Date();

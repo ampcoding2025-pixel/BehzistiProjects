@@ -63,7 +63,7 @@ export function ExcludedMultiSupplyPanel({
       try {
         const params = new URLSearchParams({
           page: String(opts?.page ?? page),
-          pageSize: "20",
+          pageSize: "10",
         });
         if (q.trim()) params.set("q", q.trim());
         if (transactionId.trim()) params.set("transactionId", transactionId.trim());

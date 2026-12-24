@@ -164,7 +164,7 @@ export async function GET(req: Request) {
           | "released"
           | "all") || "pending",
         page: Number(url.searchParams.get("page") || 1),
-        pageSize: Number(url.searchParams.get("pageSize") || 20),
+        pageSize: Number(url.searchParams.get("pageSize") || 10),
         q: url.searchParams.get("q") || undefined,
       });
       return NextResponse.json({ ...data, ...(await meta()), ok: true });

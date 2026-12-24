@@ -3,7 +3,7 @@
  */
 import { getReadPool, getSqlTypes } from "@/lib/db/pool";
 
-export const BANK_RETURN_PAGE_SIZE = 20;
+export const BANK_RETURN_PAGE_SIZE = 10;
 
 export type BankReturnFilters = {
   q?: string;

@@ -30,7 +30,7 @@ export type ShebaReportFilters = {
 
 export const EMPTY_SHEBA_REPORT_FILTERS: ShebaReportFilters = {
   trId: "",
-  pageSize: 15,
+  pageSize: 10,
   FirstName: "",
   LastName: "",
   NID: "",

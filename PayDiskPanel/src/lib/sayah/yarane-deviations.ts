@@ -165,7 +165,7 @@ const SAYAH_CONCURRENCY = 8;
 function clampPage(page: number) {
   return Math.max(1, Number(page) || 1);
 }
-function clampPageSize(pageSize: number, fallback = 5) {
+function clampPageSize(pageSize: number, fallback = 10) {
   return Math.min(100, Math.max(1, Number(pageSize) || fallback));
 }
 
@@ -261,7 +261,7 @@ export async function labYaraneShebaDeviations(
   }
   const pool = await getReadPool();
   const page = clampPage(opts?.page ?? 1);
-  const pageSize = clampPageSize(opts?.pageSize ?? 5);
+  const pageSize = clampPageSize(opts?.pageSize ?? 10);
   const sayahLimit = Math.min(200, Math.max(0, Number(opts?.sayahLimit) || 40));
   const refreshSayah = opts?.refreshSayah ?? page === 1;
   const filters = opts?.filters;
@@ -858,7 +858,7 @@ export async function labYaraneShebaDeviationsCrossTxn(opts: {
 
   const pool = await getReadPool();
   const page = clampPage(opts.page ?? 1);
-  const pageSize = clampPageSize(opts.pageSize ?? 15);
+  const pageSize = clampPageSize(opts.pageSize ?? 10);
   const sayahLimit = Math.min(80, Math.max(0, Number(opts.sayahLimit) || 40));
   const onlySayahMismatch = !!opts.onlySayahMismatch;
   const started = Date.now();

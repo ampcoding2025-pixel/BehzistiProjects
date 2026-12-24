@@ -93,7 +93,7 @@ export async function listMostamariPayHolds(opts: {
   totalPages: number;
 }> {
   const page = Math.max(1, Math.floor(opts.page || 1));
-  const pageSize = Math.min(200, Math.max(1, Math.floor(opts.pageSize || 20)));
+  const pageSize = Math.min(200, Math.max(1, Math.floor(opts.pageSize || 10)));
   const status = opts.status || "pending";
   const q = (opts.q || "").trim();
 

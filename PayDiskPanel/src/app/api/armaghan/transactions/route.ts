@@ -42,7 +42,7 @@ export async function GET(req: Request) {
     const common = {
       q: url.searchParams.get("q") || "",
       page: Number(url.searchParams.get("page") || 1),
-      pageSize: Number(url.searchParams.get("pageSize") || 15),
+      pageSize: Number(url.searchParams.get("pageSize") || 10),
       approvedOnly,
       draftOnly,
       dateFrom: url.searchParams.get("dateFrom") || null,

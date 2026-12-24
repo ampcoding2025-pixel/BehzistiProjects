@@ -48,7 +48,7 @@ export function YaraneThresholdsPanel() {
           action: "thresholds",
           supplyLocationId: id,
           page: pageNum,
-          pageSize: 25,
+          pageSize: 10,
         }),
       });
       const data = await res.json();

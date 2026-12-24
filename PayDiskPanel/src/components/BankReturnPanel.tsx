@@ -92,7 +92,7 @@ export function BankReturnPanel() {
         const params = new URLSearchParams({
           action: "list",
           page: String(opts?.page ?? page),
-          pageSize: "20",
+          pageSize: "10",
         });
         if (q.trim()) params.set("q", q.trim());
         if (accountNumber.trim())

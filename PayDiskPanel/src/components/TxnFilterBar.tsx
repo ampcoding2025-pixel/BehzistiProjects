@@ -37,7 +37,7 @@ export type TxnFilterValues = {
 
 export const EMPTY_TXN_FILTERS: TxnFilterValues = {
   q: "",
-  pageSize: 15,
+  pageSize: 10,
   family: "yarane",
   supplyLocationIds: [],
   mostamariTypeIds: [],

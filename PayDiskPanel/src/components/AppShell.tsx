@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Breadcrumb, type Crumb } from "./Breadcrumb";
+import { HeaderNotifications, useUnreadNoteCount } from "./HeaderNotifications";
 import { LoadingSpinner } from "./LoadingSpinner";
 import { UserBar } from "./UserBar";
 
@@ -23,7 +24,8 @@ type NavIconName =
   | "database"
   | "rates"
   | "thresholds"
-  | "calendar";
+  | "calendar"
+  | "bell";
 
 type NavChild = {
   href: string;
@@ -56,6 +58,12 @@ const NAV_GROUPS: NavGroup[] = [
         hint: "ویزارد یارانه",
         icon: "plus",
         wizardReset: true,
+      },
+      {
+        href: "/notifications",
+        label: "اعلان‌ها",
+        hint: "تغییر مرحله تراکنش‌های واگذارشده",
+        icon: "bell",
       },
     ],
   },
@@ -301,6 +309,13 @@ function NavIcon({ name }: { name: NavIconName }) {
           <path d="M8 3v4M16 3v4M4 10h16" />
         </svg>
       );
+    case "bell":
+      return (
+        <svg {...common}>
+          <path d="M6 9a6 6 0 1 1 12 0c0 4 1.5 5.5 1.5 5.5H4.5S6 13 6 9" />
+          <path d="M10 18a2 2 0 0 0 4 0" />
+        </svg>
+      );
   }
 }
 
@@ -439,6 +454,7 @@ function SideNav({
     () => navAccessCache?.canSeeSettings ?? false,
   );
   const [openIds, setOpenIds] = useState<Record<string, boolean>>(defaultOpenIds);
+  const unreadNotes = useUnreadNoteCount();
 
   useEffect(() => {
     let cancelled = false;
@@ -602,6 +618,9 @@ function SideNav({
                       <span className="min-w-0">
                         <span className={`block text-xs ${active ? "font-semibold" : "font-medium"}`}>
                           {child.label}
+                          {child.href === "/notifications" && unreadNotes > 0
+                            ? ` · ${unreadNotes.toLocaleString("fa-IR")}`
+                            : ""}
                         </span>
                         <span className="block text-[10px] text-[var(--ink-soft)] leading-4">
                           {child.hint}
@@ -723,7 +742,10 @@ export function AppShell({
         <header className="border-b border-[var(--line)] bg-white/70 backdrop-blur sticky top-0 z-10">
           <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <Breadcrumb items={trail} />
-            <UserBar />
+            <div className="flex items-center gap-2 flex-wrap justify-end">
+              <HeaderNotifications />
+              <UserBar />
+            </div>
           </div>
         </header>
 

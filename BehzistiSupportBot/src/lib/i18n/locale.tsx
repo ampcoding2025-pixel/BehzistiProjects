@@ -47,12 +47,15 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
     const initial = readStoredLocale();
     setLocaleState(initial);
     applyDocumentLocale(initial);
+    document.cookie = `${LOCALE_STORAGE_KEY}=${initial};path=/;max-age=31536000;SameSite=Lax`;
     setReady(true);
   }, []);
 
   const setLocale = useCallback((next: Locale) => {
     setLocaleState(next);
     window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
+    // Cookie so server RAG/FAQ can prefer FA/EN packs (default fa).
+    document.cookie = `${LOCALE_STORAGE_KEY}=${next};path=/;max-age=31536000;SameSite=Lax`;
     applyDocumentLocale(next);
   }, []);
 

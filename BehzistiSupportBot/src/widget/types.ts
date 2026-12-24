@@ -7,6 +7,8 @@ export type WidgetMessage = {
   createdAt: string;
   confidence?: number;
   sources?: Array<{ id: string; title: string; source: string; score: number }>;
+  workflow?: import("@/lib/workflows").WorkflowChart | null;
+  requestProgress?: import("@/lib/didban/cookie-workflow").RequestProgress | null;
 };
 
 export type WidgetSessionStatus = "bot" | "waiting_agent" | "with_agent" | "closed";
@@ -39,6 +41,8 @@ export type SupportChatConfig = {
 
 export type ChatSendResponse = {
   sessionId: string;
+  /** Required for subsequent getSession / sendMessage on public embeds */
+  accessKey?: string;
   message: WidgetMessage;
   status: WidgetSessionStatus;
   handoffSuggested: boolean;

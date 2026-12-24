@@ -2,6 +2,8 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import type { Messages } from "@/lib/i18n/messages";
+import { GovPagination } from "./GovPagination";
+import "./governance.css";
 import "./database-sources.css";
 
 type DatabaseSourceMessages = Messages["knowledge"]["databaseSources"];
@@ -11,56 +13,97 @@ type DatabaseConnection = {
   name: string;
   endpoint: string;
   host: string;
+  serverIp?: string;
+  databaseName?: string;
+  accessMode?: "read";
+  sourceKey?: "didban" | "armaghan";
+  catalogOnly?: boolean;
   enabled: boolean;
   connected: boolean;
+  live?: boolean;
+  cached?: boolean;
   error: string | null;
   syncedAt: string | null;
   syncedCases: number;
 };
 
+const PAGE_SIZE = 8;
 const DEFAULT_ENDPOINT = "http://localhost:5088";
 
 type FormState = {
   id: string | null;
   name: string;
   endpoint: string;
+  serverIp: string;
+  databaseName: string;
 };
+
+function displayName(name: string) {
+  return (
+    name
+      .replace(/\s*\(?\s*AiTicket\s*\)?/gi, "")
+      .replace(/\s*\/\s*AiTicket/gi, "")
+      .trim() || name
+  );
+}
+
+function isCatalogLocked(connection: DatabaseConnection): boolean {
+  return (
+    connection.sourceKey === "didban" ||
+    connection.sourceKey === "armaghan" ||
+    Boolean(connection.catalogOnly)
+  );
+}
 
 export function DatabaseSources({
   dir,
   messages,
   onConnectionsCount,
+  openAddToken,
 }: {
   dir: "ltr" | "rtl";
   messages: DatabaseSourceMessages;
   onConnectionsCount: (count: number) => void;
+  openAddToken?: number;
 }) {
+  const rtl = dir === "rtl";
   const [connections, setConnections] = useState<DatabaseConnection[]>([]);
-  const [configuredEndpoint, setConfiguredEndpoint] = useState(DEFAULT_ENDPOINT);
+  const [configuredEndpoint, setConfiguredEndpoint] =
+    useState(DEFAULT_ENDPOINT);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
   const [form, setForm] = useState<FormState | null>(null);
   const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   async function refreshConnections() {
     setLoading(true);
     try {
-      const response = await fetch("/api/database-connections", { cache: "no-store" });
+      const response = await fetch("/api/database-connections", {
+        cache: "no-store",
+      });
       const data = (await response.json()) as {
         connections?: DatabaseConnection[];
         configuredEndpoint?: string;
         error?: string;
       };
-      if (!response.ok) throw new Error(data.error || "Could not load connections.");
+      if (!response.ok) {
+        throw new Error(data.error || "Could not load connections.");
+      }
       const next = data.connections ?? [];
       setConnections(next);
       if (data.configuredEndpoint) setConfiguredEndpoint(data.configuredEndpoint);
       onConnectionsCount(next.length);
       setError(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load database connections.");
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not load database connections.",
+      );
     } finally {
       setLoading(false);
     }
@@ -70,6 +113,35 @@ export function DatabaseSources({
     void refreshConnections();
   }, []);
 
+  useEffect(() => {
+    setPage(1);
+  }, [connections.length]);
+
+  useEffect(() => {
+    if (!openAddToken) return;
+    setForm({
+      id: null,
+      name: "",
+      endpoint: configuredEndpoint,
+      serverIp: "",
+      databaseName: "",
+    });
+    setError(null);
+    setNotice(null);
+  }, [openAddToken, configuredEndpoint]);
+
+  function openAddForm() {
+    setForm({
+      id: null,
+      name: "",
+      endpoint: configuredEndpoint,
+      serverIp: "",
+      databaseName: "",
+    });
+    setError(null);
+    setNotice(null);
+  }
+
   async function sendAction(payload: Record<string, unknown>): Promise<boolean> {
     try {
       const response = await fetch("/api/database-connections", {
@@ -78,12 +150,18 @@ export function DatabaseSources({
         body: JSON.stringify(payload),
       });
       const data = (await response.json()) as { error?: string };
-      if (!response.ok) throw new Error(data.error || "Database connection action failed.");
+      if (!response.ok) {
+        throw new Error(data.error || "Database connection action failed.");
+      }
       setError(null);
       await refreshConnections();
       return true;
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Database connection action failed.");
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Database connection action failed.",
+      );
       return false;
     }
   }
@@ -102,7 +180,9 @@ export function DatabaseSources({
       setError(null);
       setNotice(messages.testSuccess);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Connection test failed.");
+      setError(
+        cause instanceof Error ? cause.message : "Connection test failed.",
+      );
     } finally {
       setTesting(false);
     }
@@ -111,18 +191,29 @@ export function DatabaseSources({
   async function submitForm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!form) return;
+    setSaving(true);
+    setNotice(null);
     const saved = await sendAction({
       action: form.id ? "update" : "add",
       ...(form.id ? { id: form.id } : {}),
       name: form.name,
       endpoint: form.endpoint,
+      serverIp: form.serverIp.trim() || undefined,
+      databaseName: form.databaseName.trim() || undefined,
     });
+    setSaving(false);
     if (saved) {
       setForm(null);
+      setNotice(
+        rtl ? "اتصال پایگاه داده ذخیره شد." : "Database connection saved.",
+      );
     }
   }
 
-  async function toggleConnection(connection: DatabaseConnection, enabled: boolean) {
+  async function toggleConnection(
+    connection: DatabaseConnection,
+    enabled: boolean,
+  ) {
     setBusyId(connection.id);
     setNotice(null);
     await sendAction({
@@ -133,139 +224,192 @@ export function DatabaseSources({
     setBusyId(null);
   }
 
-  async function syncConnection(connection: DatabaseConnection) {
-    setBusyId(connection.id);
-    setNotice(null);
-    await sendAction({ action: "sync", id: connection.id });
-    setBusyId(null);
-  }
-
   async function removeConnection(connection: DatabaseConnection) {
     if (!window.confirm(messages.removeConfirm)) return;
     setBusyId(connection.id);
-    await sendAction({ action: "delete", id: connection.id });
-    setForm(null);
+    const removed = await sendAction({
+      action: "delete",
+      id: connection.id,
+    });
+    if (removed) setForm(null);
     setBusyId(null);
   }
 
-  const formatDate = (value: string | null) =>
-    value
-      ? new Date(value).toLocaleString(dir === "rtl" ? "fa-IR" : "en-US")
-      : messages.neverSynced;
+  const totalPages = Math.max(1, Math.ceil(connections.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageRows = connections.slice(
+    (safePage - 1) * PAGE_SIZE,
+    safePage * PAGE_SIZE,
+  );
 
   return (
-    <section className="kn-db-sources" dir={dir} aria-labelledby="kn-db-sources-title">
+    <section
+      className="kn-db-sources"
+      dir={dir}
+      aria-labelledby="kn-db-sources-title"
+    >
       <header className="kn-db-sources__header">
         <div>
           <h2 id="kn-db-sources-title">{messages.title}</h2>
           <p>{messages.description}</p>
         </div>
-        {connections.length === 0 ? (
-          <button
-            type="button"
-            className="kn-btn kn-btn--primary kn-btn--sm"
-            onClick={() =>
-              setForm({ id: null, name: "Dideban (AiTicket API)", endpoint: configuredEndpoint })
-            }
-          >
-            {messages.addConnection}
-          </button>
-        ) : null}
+        <button
+          type="button"
+          className="kn-btn kn-btn--primary kn-btn--sm"
+          onClick={openAddForm}
+        >
+          {messages.addConnection}
+        </button>
       </header>
 
-      <p className="kn-db-sources__warning" role="note">{messages.historicalWarning}</p>
-      {error ? <p className="kn-db-sources__alert" role="alert">{error}</p> : null}
-      {notice ? <p className="kn-db-sources__notice" role="status">{notice}</p> : null}
+      {error && !form ? (
+        <p className="kn-db-sources__alert" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {notice && !form ? (
+        <p className="kn-db-sources__notice" role="status">
+          {notice}
+        </p>
+      ) : null}
 
       {loading ? (
-        <p className="kn-db-sources__empty" aria-live="polite">{messages.loading}</p>
-      ) : connections.length === 0 ? (
-        <div className="kn-db-sources__empty">
-          <p>{messages.empty}</p>
-        </div>
+        <p className="kn-db-sources__empty" aria-live="polite">
+          {messages.loading}
+        </p>
       ) : (
-        <div className="kn-db-sources__list">
-          {connections.map((connection) => (
-            <article
-              className="kn-db-connection"
-              key={connection.id}
-              aria-busy={busyId === connection.id}
-            >
-              <div className="kn-db-connection__main">
-                <div className="kn-db-connection__title">
-                  <h3>{connection.name}</h3>
-                  <span
-                    className={`kn-db-connection__status${
-                      connection.connected ? " is-connected" : ""
-                    }`}
-                  >
-                    {connection.connected ? messages.connected : messages.disconnected}
-                  </span>
-                  <span
-                    className={`kn-db-connection__enabled${
-                      connection.enabled ? " is-enabled" : ""
-                    }`}
-                  >
-                    {connection.enabled ? messages.enabled : messages.disabled}
-                  </span>
-                </div>
-                <dl className="kn-db-connection__details">
-                  <div>
-                    <dt>{messages.host}</dt>
-                    <dd>{connection.host}</dd>
-                  </div>
-                  <div>
-                    <dt>{messages.syncedCases}</dt>
-                    <dd>{connection.syncedCases.toLocaleString(dir === "rtl" ? "fa-IR" : "en-US")}</dd>
-                  </div>
-                  <div>
-                    <dt>{messages.lastSync}</dt>
-                    <dd>{formatDate(connection.syncedAt)}</dd>
-                  </div>
-                </dl>
-                {!connection.connected && connection.error ? (
-                  <p className="kn-db-connection__error">{connection.error}</p>
-                ) : null}
-              </div>
-
-              <div className="kn-db-connection__actions">
-                <label className="kn-db-switch">
-                  <input
-                    type="checkbox"
-                    checked={connection.enabled}
-                    disabled={busyId === connection.id}
-                    aria-label={messages.enable}
-                    onChange={(event) => void toggleConnection(connection, event.target.checked)}
-                  />
-                  <span>{connection.enabled ? messages.enabled : messages.disabled}</span>
-                </label>
-                <button
-                  type="button"
-                  className="kn-btn kn-btn--secondary kn-btn--sm"
-                  disabled={busyId === connection.id}
-                  onClick={() => void syncConnection(connection)}
-                >
-                  {busyId === connection.id ? messages.syncing : messages.sync}
-                </button>
-                <button
-                  type="button"
-                  className="kn-db-connection__settings"
-                  aria-label={messages.settings}
-                  title={messages.settings}
-                  disabled={busyId === connection.id}
-                  onClick={() =>
-                    setForm({
-                      id: connection.id,
-                      name: connection.name,
-                      endpoint: connection.endpoint,
+        <div className="kn-gov kn-gov--embedded">
+          <div className="kn-gov__panel kn-gov__panel--step kn-gov__detail kn-gov__acl kn-gov__acl--in-sources">
+            <div className="kn-gov__table-wrap kn-gov__table-wrap--paged">
+              <table className="kn-gov__table kn-gov__table--access kn-db-table">
+                <thead>
+                  <tr>
+                    <th scope="col">{messages.name}</th>
+                    <th scope="col">{messages.host}</th>
+                    <th scope="col">{rtl ? "دسترسی" : "Access"}</th>
+                    <th scope="col">{messages.enable}</th>
+                    <th scope="col">{messages.settings}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {!connections.length ? (
+                    <tr>
+                      <td
+                        colSpan={5}
+                        style={{
+                          textAlign: "center",
+                          color: "#94a3b8",
+                          padding: "1.5rem",
+                        }}
+                      >
+                        {messages.empty}
+                      </td>
+                    </tr>
+                  ) : (
+                    pageRows.map((connection) => {
+                      const name = displayName(connection.name);
+                      const dbName = connection.databaseName?.trim() || name;
+                      const serverIp =
+                        connection.serverIp?.trim() ||
+                        connection.host?.trim() ||
+                        "—";
+                      const on = connection.enabled;
+                      const locked = isCatalogLocked(connection);
+                      return (
+                        <tr
+                          key={connection.id}
+                          aria-busy={busyId === connection.id}
+                        >
+                          <td>
+                            <div className="kn-db-table__name-cell">
+                              <strong className="kn-gov__table-title" dir="ltr">
+                                {dbName}
+                              </strong>
+                              {dbName !== name ? (
+                                <span className="kn-db-table__alias">
+                                  {name}
+                                </span>
+                              ) : null}
+                              {on ? (
+                                <span className="ua-status ua-status--approved">
+                                  {rtl ? "متصل" : "Connected"}
+                                </span>
+                              ) : null}
+                            </div>
+                          </td>
+                          <td className="kn-db-table__host-cell">
+                            <span className="kn-db-table__host" dir="ltr">
+                              {serverIp}
+                            </span>
+                          </td>
+                          <td>
+                            <span className="kn-db-table__access">
+                              {rtl ? "فقط خواندنی" : "Read only"}
+                            </span>
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className={`kn-db-toggle${on ? " is-on" : ""}`}
+                              role="switch"
+                              aria-checked={on}
+                              aria-label={messages.enable}
+                              disabled={busyId === connection.id}
+                              onClick={() =>
+                                void toggleConnection(connection, !on)
+                              }
+                            >
+                              <span
+                                className="kn-db-toggle__track"
+                                aria-hidden="true"
+                              >
+                                <span className="kn-db-toggle__thumb" />
+                              </span>
+                              <span className="kn-db-toggle__label">
+                                {on ? messages.enabled : messages.disabled}
+                              </span>
+                            </button>
+                          </td>
+                          <td>
+                            {locked ? (
+                              <span className="kn-db-table__locked">
+                                {rtl ? "کاتالوگ" : "Catalog"}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="kn-btn kn-btn--secondary kn-btn--sm"
+                                disabled={busyId === connection.id}
+                                onClick={() =>
+                                  setForm({
+                                    id: connection.id,
+                                    name: connection.name,
+                                    endpoint: connection.endpoint,
+                                    serverIp: connection.serverIp || "",
+                                    databaseName: connection.databaseName || "",
+                                  })
+                                }
+                              >
+                                {messages.settings}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
                     })
-                  }
-                >
-                  <SettingsIcon />
-                </button>
-              </div>
-            </article>
-          ))}
+                  )}
+                </tbody>
+              </table>
+            </div>
+            {connections.length > 0 ? (
+              <GovPagination
+                page={safePage}
+                totalPages={totalPages}
+                rtl={rtl}
+                onChange={setPage}
+              />
+            ) : null}
+          </div>
         </div>
       )}
 
@@ -277,7 +421,9 @@ export function DatabaseSources({
             aria-labelledby="kn-db-dialog-title"
             onSubmit={(event) => void submitForm(event)}
           >
-            <h2 id="kn-db-dialog-title">{form.id ? messages.settings : messages.addConnection}</h2>
+            <h2 id="kn-db-dialog-title">
+              {form.id ? messages.settings : messages.addConnection}
+            </h2>
             <label>
               <span>{messages.name}</span>
               <input
@@ -285,7 +431,30 @@ export function DatabaseSources({
                 required
                 maxLength={80}
                 value={form.name}
-                onChange={(event) => setForm({ ...form, name: event.target.value })}
+                onChange={(event) =>
+                  setForm({ ...form, name: event.target.value })
+                }
+              />
+            </label>
+            <label>
+              <span>{rtl ? "نام پایگاه (اختیاری)" : "Database name (optional)"}</span>
+              <input
+                maxLength={128}
+                value={form.databaseName}
+                onChange={(event) =>
+                  setForm({ ...form, databaseName: event.target.value })
+                }
+              />
+            </label>
+            <label>
+              <span>{rtl ? "IP سرور (اختیاری)" : "Server IP (optional)"}</span>
+              <input
+                dir="ltr"
+                placeholder="10.x.x.x"
+                value={form.serverIp}
+                onChange={(event) =>
+                  setForm({ ...form, serverIp: event.target.value })
+                }
               />
             </label>
             <label>
@@ -293,10 +462,12 @@ export function DatabaseSources({
               <input
                 required
                 type="url"
-                readOnly
+                dir="ltr"
                 placeholder={messages.endpointHint}
                 value={form.endpoint}
-                onChange={(event) => setForm({ ...form, endpoint: event.target.value })}
+                onChange={(event) =>
+                  setForm({ ...form, endpoint: event.target.value })
+                }
               />
               <small>{messages.endpointHint}</small>
             </label>
@@ -304,16 +475,26 @@ export function DatabaseSources({
               <strong>{messages.credentials}</strong>
               <span>{messages.credentialsHint}</span>
             </div>
-            {error ? <p className="kn-db-sources__alert" role="alert">{error}</p> : null}
-            {notice ? <p className="kn-db-sources__notice" role="status">{notice}</p> : null}
+            {error ? (
+              <p className="kn-db-sources__alert" role="alert">
+                {error}
+              </p>
+            ) : null}
+            {notice ? (
+              <p className="kn-db-sources__notice" role="status">
+                {notice}
+              </p>
+            ) : null}
             <div className="kn-db-dialog__actions">
               {form.id ? (
                 <button
                   type="button"
                   className="kn-btn kn-btn--secondary kn-btn--sm"
-                  disabled={busyId === form.id}
+                  disabled={busyId === form.id || saving}
                   onClick={() => {
-                    const connection = connections.find((item) => item.id === form.id);
+                    const connection = connections.find(
+                      (item) => item.id === form.id,
+                    );
                     if (connection) void removeConnection(connection);
                   }}
                 >
@@ -323,7 +504,7 @@ export function DatabaseSources({
               <button
                 type="button"
                 className="kn-btn kn-btn--secondary kn-btn--sm"
-                disabled={testing}
+                disabled={testing || saving}
                 onClick={() => void testEndpoint(form.endpoint)}
               >
                 {testing ? messages.testing : messages.test}
@@ -331,6 +512,7 @@ export function DatabaseSources({
               <button
                 type="button"
                 className="kn-btn kn-btn--secondary kn-btn--sm"
+                disabled={saving}
                 onClick={() => {
                   setForm(null);
                   setError(null);
@@ -339,7 +521,11 @@ export function DatabaseSources({
               >
                 {messages.cancel}
               </button>
-              <button type="submit" className="kn-btn kn-btn--primary kn-btn--sm">
+              <button
+                type="submit"
+                className="kn-btn kn-btn--primary kn-btn--sm"
+                disabled={saving}
+              >
                 {messages.save}
               </button>
             </div>
@@ -347,16 +533,5 @@ export function DatabaseSources({
         </div>
       ) : null}
     </section>
-  );
-}
-
-function SettingsIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" width="18" height="18" aria-hidden="true">
-      <path
-        d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm7.3 3.5a7.7 7.7 0 0 0-.1-1.2l1.5-1.2-1.5-2.6-1.8.7a7.3 7.3 0 0 0-2.1-1.2L15 3.6h-3l-.3 1.9a7.3 7.3 0 0 0-2.1 1.2l-1.8-.7-1.5 2.6 1.5 1.2a7.7 7.7 0 0 0 0 2.4l-1.5 1.2 1.5 2.6 1.8-.7a7.3 7.3 0 0 0 2.1 1.2l.3 1.9h3l.3-1.9a7.3 7.3 0 0 0 2.1-1.2l1.8.7 1.5-2.6-1.5-1.2c.1-.4.1-.8.1-1.2Z"
-        fill="currentColor"
-      />
-    </svg>
   );
 }

@@ -1,5 +1,8 @@
 import { KnowledgeSources } from "@/app/knowledge/KnowledgeSources";
 import { SupportChatWidget } from "@/widget";
+import "@/app/knowledge/knowledge.css";
+import "@/app/knowledge/launch-guide.css";
+import "@/app/knowledge/playground.css";
 
 export default function AgentLayout({
   children,
@@ -13,11 +16,9 @@ export default function AgentLayout({
       <SupportChatWidget
         apiBaseUrl=""
         appId="behzisti-portal"
-        logoSrc="/behzisti-logo.png"
-        title="سامانه هوشمند پاسخگویی و پشتیبانی سازمانی"
-        subtitle="دانش سازمانی · بخشنامه · قانون · FAQ دیده‌بان"
         position="bottom-right"
         primaryColor="#00BAD1"
+        showFaqs={false}
       />
     </>
   );

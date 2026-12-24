@@ -1,0 +1,178 @@
+.org-tree {
+  margin-top: 1rem;
+  border: 1px solid var(--border-basic-tertiary, #e2e8f0);
+  border-radius: var(--radius-4, 14px);
+  background: var(--surface-primary-default, #fff);
+  padding: 1rem;
+}
+
+.org-tree__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.9rem;
+}
+
+.org-tree__head h3 {
+  margin: 0 0 0.25rem;
+  font-size: 0.98rem;
+}
+
+.org-tree__head p {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--content-basic-secondary, #64748b);
+  line-height: 1.5;
+  max-width: 42rem;
+}
+
+.org-tree__head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.org-tree__layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.95fr) minmax(260px, 1.05fr);
+  gap: 0.85rem;
+}
+
+.org-tree__panel,
+.org-tree__editor {
+  border: 1px solid var(--border-basic-tertiary, #e2e8f0);
+  border-radius: 12px;
+  background: #f8fafc;
+  padding: 0.75rem;
+  min-height: 280px;
+}
+
+.org-tree__list,
+.org-tree__list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.org-tree__node {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  border: 0;
+  background: transparent;
+  text-align: inherit;
+  font: inherit;
+  padding: 0.45rem 0.55rem;
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--content-basic-primary, #0f172a);
+}
+
+.org-tree__node:hover {
+  background: #ecfeff;
+}
+
+.org-tree__node.is-active {
+  background: color-mix(in srgb, var(--brand, #0b6e7a) 12%, #fff);
+  box-shadow: inset 3px 0 0 var(--brand, #0b6e7a);
+}
+
+.org-tree__node-name {
+  font-weight: 650;
+  font-size: 0.88rem;
+}
+
+.org-tree__node-title {
+  font-size: 0.72rem;
+  color: #64748b;
+}
+
+.org-tree__node-count {
+  margin-inline-start: auto;
+  min-width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: #e2e8f0;
+  color: #334155;
+}
+
+.org-tree__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-bottom: 0.7rem;
+}
+
+.org-tree__field span {
+  font-size: 0.78rem;
+  color: #475569;
+  font-weight: 600;
+}
+
+.org-tree__field input,
+.org-tree__field select {
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 0.5rem 0.65rem;
+  font: inherit;
+  background: #fff;
+}
+
+.org-tree__editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.35rem;
+}
+
+.org-tree__btn {
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  border-radius: 10px;
+  padding: 0.4rem 0.75rem;
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.org-tree__btn--primary {
+  background: var(--brand, #0b6e7a);
+  border-color: var(--brand, #0b6e7a);
+  color: #fff;
+}
+
+.org-tree__btn--danger {
+  color: #b91c1c;
+  border-color: #fecaca;
+  background: #fff5f5;
+}
+
+.org-tree__btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.org-tree__empty {
+  margin: 0.5rem 0;
+  color: #64748b;
+  font-size: 0.85rem;
+}
+
+.org-tree__msg {
+  margin: 0.75rem 0 0;
+  font-size: 0.82rem;
+  color: #0f766e;
+}
+
+@media (max-width: 900px) {
+  .org-tree__layout {
+    grid-template-columns: 1fr;
+  }
+}

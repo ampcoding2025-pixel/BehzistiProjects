@@ -15,6 +15,9 @@ export type Messages = {
     copilot: string;
     settings: string;
     aiAgent: string;
+    login: string;
+    logout: string;
+    signedInAs: string;
   };
   howItWorks: {
     title: string;
@@ -175,6 +178,7 @@ export type Messages = {
       endpointHint: string;
       host: string;
       connected: string;
+      cachedOffline: string;
       disconnected: string;
       enabled: string;
       disabled: string;
@@ -205,10 +209,13 @@ export type Messages = {
     chooseScenarioDesc: string;
     suggested: string;
     knowledgeGaps: string;
+    icfFaq: string;
     noSuggestedTitle: string;
     noSuggestedDesc: string;
     noGapsTitle: string;
     noGapsDesc: string;
+    noIcfTitle: string;
+    noIcfDesc: string;
     loadingSuggestions: string;
     welcome: string;
     agentName: string;
@@ -216,6 +223,8 @@ export type Messages = {
     send: string;
     resetChat: string;
     typing: string;
+    searching: string;
+    thinking: string;
     details: string;
     collapseDetails: string;
     noResponseTitle: string;
@@ -227,6 +236,23 @@ export type Messages = {
     howItWorks: string;
     totalDuration: string;
     openFullTrace: string;
+    expectedAnswer: string;
+    modelAnswer: string;
+    qualityGap: string;
+    overlapScore: string;
+    missingTerms: string;
+    gapStrong: string;
+    gapPartial: string;
+    gapWeak: string;
+    askIcfHint: string;
+    chatHistory: string;
+    historyTab: string;
+    detailsTab: string;
+    historyYou: string;
+    historyAssistant: string;
+    selectedMessage: string;
+    noHistoryTitle: string;
+    noHistoryDesc: string;
   };
   profile: {
     name: string;
@@ -281,6 +307,16 @@ export type Messages = {
     defaultSkills: string;
     setupRequired: string;
     enableSkill: string;
+    deleteSkill: string;
+    saveSkill: string;
+    cancel: string;
+    loading: string;
+    emptyCustom: string;
+    createModalTitle: string;
+    titleLabel: string;
+    descLabel: string;
+    triggersLabel: string;
+    replyLabel: string;
     welcomeTitle: string;
     welcomeDesc: string;
     collectTitle: string;
@@ -291,6 +327,8 @@ export type Messages = {
     transferDesc: string;
     recommendTitle: string;
     recommendDesc: string;
+    workflowTitle: string;
+    workflowDesc: string;
   };
   settingsPage: {
     title: string;
@@ -354,16 +392,19 @@ export const messages: Record<Locale, Messages> = {
   en: {
     nav: {
       launchGuide: "Launch guide",
-      overview: "Overview",
+      overview: "My workspace",
       profile: "Profile",
       skills: "Skills",
       knowledge: "Knowledge",
-      departments: "Team",
-      playground: "Playground",
-      howItWorks: "How it works",
+      departments: "Experts & domains",
+      playground: "Start chat",
+      howItWorks: "User guide",
       copilot: "Copilot",
       settings: "Settings",
-      aiAgent: "Behzisti Smart Assistant",
+      aiAgent: "Organizational AI assistant",
+      login: "Log in",
+      logout: "Log out",
+      signedInAs: "Signed in as",
     },
     howItWorks: {
       title: "How the agentic AI works",
@@ -511,7 +552,7 @@ export const messages: Record<Locale, Messages> = {
       websiteSoon: "Coming soon — public or internal docs page",
       circularHint: "data/knowledge/circulars/*.json",
       lawHint: "data/knowledge/laws/*.json",
-      faqHint: "data/knowledge/faq/*.json",
+      faqHint: "FAQ/*.json",
       refreshSources: "Refresh sources",
       refreshHint: "Reload folder after adding JSON files",
       close: "Close",
@@ -536,23 +577,25 @@ export const messages: Record<Locale, Messages> = {
       databaseSources: {
         title: "Database connections",
         description:
-          "Connect a read-only AiTicket API. When enabled, all available redacted Dideban answer cases are synced locally for chat retrieval.",
+          "Organizational catalog (Didban, Armaghan) stays locked. Add other private knowledge API connections and use the switch to include them for the assistant.",
         addConnection: "Add database connection",
         empty: "No database connections have been added.",
         loading: "Loading database connections…",
-        name: "Connection name",
-        endpoint: "AiTicket API address",
-        endpointHint: "Set by DIDBAN_KNOWLEDGE_API on the app server (example: http://localhost:5088).",
-        host: "Host / IP",
+        name: "Database name",
+        endpoint: "Knowledge API address",
+        endpointHint:
+          "Private HTTP(S) address of the knowledge database API (localhost or private IP).",
+        host: "Server IP",
         connected: "Connected",
+        cachedOffline: "Ready (local cache)",
         disconnected: "Disconnected",
-        enabled: "Using in chat",
-        disabled: "Not used in chat",
-        enable: "Use this connection in chat",
+        enabled: "On as knowledge source",
+        disabled: "Off",
+        enable: "Use as knowledge source",
         settings: "Connection settings",
-        sync: "Sync all cases",
-        syncing: "Syncing cases…",
-        syncedCases: "Cases synced",
+        sync: "Sync",
+        syncing: "Syncing…",
+        syncedCases: "Records synced",
         lastSync: "Last sync",
         neverSynced: "Not synced yet",
         test: "Test connection",
@@ -563,10 +606,10 @@ export const messages: Record<Locale, Messages> = {
         removeConfirm: "Remove this connection and its local synced index?",
         credentials: "Database credentials",
         credentialsHint:
-          "SQL credentials remain on the AiTicket API server. This app does not store or reveal them.",
+          "SQL credentials stay on the database API server. This app does not store or show them.",
         historicalWarning:
-          "Historical answers are unvalidated and may contain sensitive content. This app has no sign-in; anyone who can reach it can manage this source. Review access before enabling it or using a cloud AI provider.",
-        testSuccess: "AiTicket API is reachable.",
+          "Review access before enabling a database source for answers.",
+        testSuccess: "Knowledge API is reachable.",
       },
     },
     playground: {
@@ -577,13 +620,17 @@ export const messages: Record<Locale, Messages> = {
       chooseScenarioDesc:
         "Start with a suggested question, view and improve knowledge gaps, or write your own message.",
       suggested: "Suggested",
-      knowledgeGaps: "Knowledge gaps",
+      knowledgeGaps: "Quality gaps",
+      icfFaq: "FAQ",
       noSuggestedTitle: "No suggested questions",
       noSuggestedDesc:
         "We couldn't suggest questions based on your assistant's knowledge. Write your own message to test it.",
-      noGapsTitle: "No knowledge gaps yet",
+      noGapsTitle: "No quality gaps yet",
       noGapsDesc:
-        "When the assistant can't answer confidently, gaps will show up here so you can improve your sources.",
+        "Ask a FAQ from FAQ/ (or uploads). After each answer we compare the expected answer with what the model said.",
+      noIcfTitle: "No FAQ found (FAQ/ or uploads)",
+      noIcfDesc:
+        "Publish PDF/Excel/text uploads in Knowledge (with extracted text), then refresh Playground.",
       loadingSuggestions: "Loading suggestions…",
       welcome:
         "Good evening! Welcome to our preview chat—we're glad you're here. How can I help you today?",
@@ -591,7 +638,9 @@ export const messages: Record<Locale, Messages> = {
       writeMessage: "Write a message…",
       send: "Send message",
       resetChat: "Reset chat",
-      typing: "Behzisti Smart Assistant is typing…",
+      typing: "Typing…",
+      searching: "Searching knowledge…",
+      thinking: "Thinking…",
       details: "Details",
       collapseDetails: "Collapse details panel",
       noResponseTitle: "No response to analyze yet",
@@ -603,6 +652,24 @@ export const messages: Record<Locale, Messages> = {
       howItWorks: "How it worked",
       totalDuration: "Total",
       openFullTrace: "Open full How it works",
+      expectedAnswer: "Expected answer",
+      modelAnswer: "Model answer",
+      qualityGap: "Quality gap",
+      overlapScore: "Overlap",
+      missingTerms: "Missing expected terms",
+      gapStrong: "Strong match",
+      gapPartial: "Partial match",
+      gapWeak: "Weak match",
+      askIcfHint:
+        "Click a FAQ from FAQ/*.json (or mined uploads) to ask the chat and assess answer quality.",
+      chatHistory: "Chat history",
+      historyTab: "History",
+      detailsTab: "Analysis",
+      historyYou: "You",
+      historyAssistant: "Assistant",
+      selectedMessage: "Selected message",
+      noHistoryTitle: "No chat history yet",
+      noHistoryDesc: "Send a message in the playground chat to build history here.",
     },
     profile: {
       name: "Name",
@@ -658,16 +725,30 @@ export const messages: Record<Locale, Messages> = {
       defaultSkills: "Default skills",
       setupRequired: "Setup required",
       enableSkill: "Enable skill",
+      deleteSkill: "Remove skill",
+      saveSkill: "Save",
+      cancel: "Cancel",
+      loading: "Loading skills…",
+      emptyCustom: "No custom skills yet.",
+      createModalTitle: "New custom skill",
+      titleLabel: "Title",
+      descLabel: "Description",
+      triggersLabel: "Trigger keywords (comma-separated)",
+      replyLabel: "Reply when triggered",
       welcomeTitle: "Send welcome message",
       welcomeDesc: "Send a predefined or context-based welcome message when a chat starts.",
-      collectTitle: "Collect client details",
-      collectDesc: "Ask for the client's name and contact info at the start of a chat.",
+      collectTitle: "Visitor contact details",
+      collectDesc:
+        "Show the visitor contact form at chat start. Toggle from Skills or the chat + menu.",
       ticketsTitle: "Handle tickets",
       ticketsDesc: "Read, create, and update tickets when a chat needs follow-up.",
       transferTitle: "Transfer to human",
       transferDesc: "Transfer chats to a teammate on request or if the assistant can't help.",
-      recommendTitle: "Recommend products",
-      recommendDesc: "Suggest products from your catalog based on client needs.",
+      recommendTitle: "Suggest services",
+      recommendDesc: "Suggest related services based on client needs.",
+      workflowTitle: "Workflow & process chart",
+      workflowDesc:
+        "Show workflow charts and Start forms for process questions (e.g. ICF commissions).",
     },
     settingsPage: {
       title: "Settings",
@@ -696,7 +777,7 @@ export const messages: Record<Locale, Messages> = {
       createTitle: "Create Behzisti Smart Assistant",
       createDone: "Create Behzisti Smart Assistant — done",
       skillsCount: "4 skills",
-      skillCollectDetails: "Collect customer details",
+      skillCollectDetails: "Visitor contact details",
       skillTransfer: "Transfer chats to humans",
       skillTickets: "Handle tickets",
       skillGreeting: "Send personalized greeting",
@@ -733,16 +814,19 @@ export const messages: Record<Locale, Messages> = {
   fa: {
     nav: {
       launchGuide: "راهنمای راه‌اندازی",
-      overview: "نمای کلی",
+      overview: "فضای کاری من",
       profile: "پروفایل",
       skills: "مهارت‌ها",
       knowledge: "منابع دانش",
-      departments: "تیم",
-      playground: "آزمون کیفیت پاسخ ها",
-      howItWorks: "چگونه کار می‌کند",
+      departments: "مدیریت کارشناسان و حوزه‌ها",
+      playground: "شروع گفتگو",
+      howItWorks: "راهنمای استفاده",
       copilot: "دستیار کارشناس",
       settings: "تنظیمات",
-      aiAgent: "دستیار هوشمند بهزیستی",
+      aiAgent: "دستیار هوش سازمانی",
+      login: "ورود",
+      logout: "خروج",
+      signedInAs: "وارد شده به عنوان",
     },
     howItWorks: {
       title: "چگونه هوش مصنوعی عامل‌محور کار می‌کند",
@@ -891,7 +975,7 @@ export const messages: Record<Locale, Messages> = {
       websiteSoon: "به‌زودی — صفحه مستندات عمومی یا داخلی",
       circularHint: "data/knowledge/circulars/*.json",
       lawHint: "data/knowledge/laws/*.json",
-      faqHint: "data/knowledge/faq/*.json",
+      faqHint: "FAQ/*.json",
       refreshSources: "بازخوانی منابع",
       refreshHint: "پس از افزودن فایل JSON پوشه را دوباره بارگذاری کنید",
       close: "بستن",
@@ -916,23 +1000,25 @@ export const messages: Record<Locale, Messages> = {
       databaseSources: {
         title: "اتصال‌های پایگاه داده",
         description:
-          "اتصال فقط‌خواندنی به API سامانه AiTicket. با فعال‌سازی، همه پاسخ‌های تاریخیِ پالایش‌شده دیده‌بان برای بازیابی گفتگو به‌صورت محلی همگام می‌شوند.",
+          "کاتالوگ سازمانی (دیده‌بان، ارمغان) قفل است. می‌توانید اتصال API دانش خصوصی دیگر اضافه کنید و با سوییچ آن را برای دستیار روشن یا خاموش کنید.",
         addConnection: "افزودن اتصال پایگاه داده",
         empty: "هنوز اتصالی به پایگاه داده اضافه نشده است.",
         loading: "در حال بارگذاری اتصال‌های پایگاه داده…",
-        name: "نام اتصال",
-        endpoint: "نشانی API سامانه AiTicket",
-        endpointHint: "از متغیر DIDBAN_KNOWLEDGE_API روی سرور برنامه تنظیم می‌شود (نمونه: http://localhost:5088).",
-        host: "میزبان / IP",
+        name: "نام پایگاه داده",
+        endpoint: "نشانی API دانش",
+        endpointHint:
+          "نشانی HTTP(S) خصوصی API پایگاه دانش (localhost یا IP داخلی).",
+        host: "IP سرور",
         connected: "متصل",
+        cachedOffline: "آماده (کش محلی)",
         disconnected: "قطع",
-        enabled: "استفاده در گفتگو",
-        disabled: "عدم استفاده در گفتگو",
-        enable: "استفاده از این اتصال در گفتگو",
+        enabled: "فعال به‌عنوان منبع دانش",
+        disabled: "غیرفعال",
+        enable: "استفاده به‌عنوان منبع دانش",
         settings: "تنظیمات اتصال",
-        sync: "همگام‌سازی همه پرونده‌ها",
+        sync: "همگام‌سازی",
         syncing: "در حال همگام‌سازی…",
-        syncedCases: "پرونده همگام‌شده",
+        syncedCases: "رکورد همگام‌شده",
         lastSync: "آخرین همگام‌سازی",
         neverSynced: "هنوز همگام‌سازی نشده",
         test: "آزمایش اتصال",
@@ -943,10 +1029,10 @@ export const messages: Record<Locale, Messages> = {
         removeConfirm: "این اتصال و نمایه همگام‌شده محلی آن حذف شود؟",
         credentials: "اعتبارنامه پایگاه داده",
         credentialsHint:
-          "اعتبارنامه‌های SQL فقط روی سرور API سامانه AiTicket نگهداری می‌شوند؛ این برنامه آن‌ها را ذخیره یا نمایش نمی‌دهد.",
+          "اعتبارنامه‌های SQL فقط روی سرور API پایگاه داده می‌مانند؛ این برنامه آن‌ها را ذخیره یا نمایش نمی‌دهد.",
         historicalWarning:
-          "پاسخ‌های تاریخی اعتبارسنجی نشده‌اند و ممکن است محتوای حساس داشته باشند. این برنامه ورود کاربری ندارد و هر فرد دارای دسترسی به آن می‌تواند این منبع را مدیریت کند. پیش از فعال‌سازی یا استفاده با مدل ابری، دسترسی را بررسی کنید.",
-        testSuccess: "اتصال به API سامانه AiTicket برقرار است.",
+          "پیش از فعال‌سازی منبع پایگاه داده برای پاسخ‌ها، دسترسی را بررسی کنید.",
+        testSuccess: "اتصال به API دانش برقرار است.",
       },
     },
     playground: {
@@ -957,13 +1043,17 @@ export const messages: Record<Locale, Messages> = {
       chooseScenarioDesc:
         "با یک سؤال پیشنهادی شروع کنید، شکاف‌های دانش را ببینید، یا پیام خودتان را بنویسید.",
       suggested: "پیشنهادی",
-      knowledgeGaps: "شکاف‌های دانش",
+      knowledgeGaps: "شکاف کیفیت",
+      icfFaq: "پرسش‌متداول",
       noSuggestedTitle: "سؤال پیشنهادی نیست",
       noSuggestedDesc:
         "بر اساس دانش فعلی دستیار، سؤالی پیشنهاد نشد. برای آزمایش، پیام خودتان را بنویسید.",
-      noGapsTitle: "هنوز شکاف دانشی ثبت نشده",
+      noGapsTitle: "هنوز شکاف کیفیتی ثبت نشده",
       noGapsDesc:
-        "وقتی دستیار با اطمینان پاسخ ندهد، شکاف‌ها اینجا نمایش داده می‌شوند تا منابع را بهبود دهید.",
+        "یک پرسش از پوشه FAQ (یا فایل‌های بارگذاری‌شده) بپرسید. بعد از پاسخ، پاسخ موردانتظار با پاسخ مدل مقایسه می‌شود.",
+      noIcfTitle: "پرسش‌متداولی یافت نشد (پوشه FAQ یا فایل‌ها)",
+      noIcfDesc:
+        "فایل‌های PDF/Excel/متن را در دانش منتشر کنید (با متن استخراج‌شده)، سپس پیش‌نمایش را تازه‌سازی کنید.",
       loadingSuggestions: "در حال بارگذاری پیشنهادها…",
       welcome:
         "عصر بخیر! خوش آمدید به چت پیش‌نمایش ما، خیلی خوشحالیم که اینجا هستید. چطور می‌توانم امروز به شما کمک کنم؟",
@@ -971,7 +1061,9 @@ export const messages: Record<Locale, Messages> = {
       writeMessage: "پیام بنویسید…",
       send: "ارسال پیام",
       resetChat: "بازنشانی گفتگو",
-      typing: "دستیار هوشمند بهزیستی در حال نوشتن است…",
+      typing: "در حال نوشتن…",
+      searching: "در حال جستجو در دانش…",
+      thinking: "در حال فکر کردن…",
       details: "جزئیات",
       collapseDetails: "بستن پنل جزئیات",
       noResponseTitle: "هنوز پاسخی برای تحلیل نیست",
@@ -984,6 +1076,25 @@ export const messages: Record<Locale, Messages> = {
       howItWorks: "چگونه کار کرد",
       totalDuration: "مجموع",
       openFullTrace: "مشاهده کامل «چگونه کار می‌کند»",
+      expectedAnswer: "پاسخ مورد انتظار",
+      modelAnswer: "پاسخ مدل",
+      qualityGap: "شکاف کیفیت",
+      overlapScore: "هم‌پوشانی",
+      missingTerms: "عبارات مورد انتظارِ غایب",
+      gapStrong: "تطبیق قوی",
+      gapPartial: "تطبیق ناقص",
+      gapWeak: "تطبیق ضعیف",
+      chatHistory: "تاریخچه گفتگو",
+      historyTab: "تاریخچه",
+      detailsTab: "تحلیل",
+      historyYou: "شما",
+      historyAssistant: "دستیار",
+      selectedMessage: "پیام انتخاب‌شده",
+      noHistoryTitle: "هنوز تاریخچه‌ای نیست",
+      noHistoryDesc:
+        "در چت آزمون کیفیت پیام بفرستید تا تاریخچه اینجا ساخته شود.",
+      askIcfHint:
+        "یک پرسش از FAQ/*.json (یا فایل‌های بارگذاری‌شده) را بزنید تا در چت پرسیده شود و کیفیت پاسخ سنجیده شود.",
     },
     profile: {
       name: "نام",
@@ -1039,16 +1150,30 @@ export const messages: Record<Locale, Messages> = {
       defaultSkills: "مهارت‌های پیش‌فرض",
       setupRequired: "نیاز به راه‌اندازی",
       enableSkill: "فعال‌سازی مهارت",
+      deleteSkill: "حذف مهارت",
+      saveSkill: "ذخیره",
+      cancel: "انصراف",
+      loading: "در حال بارگذاری مهارت‌ها…",
+      emptyCustom: "هنوز مهارت سفارشی ندارید.",
+      createModalTitle: "مهارت سفارشی جدید",
+      titleLabel: "عنوان",
+      descLabel: "توضیح",
+      triggersLabel: "کلیدواژه‌های فعال‌سازی (با ویرگول)",
+      replyLabel: "پاسخ هنگام فعال شدن",
       welcomeTitle: "ارسال پیام خوش‌آمدگویی",
       welcomeDesc: "در شروع گفتگو یک پیام خوش‌آمدگویی از پیش‌تعریف‌شده یا بر اساس زمینه ارسال کند.",
-      collectTitle: "جمع‌آوری اطلاعات مراجعین",
-      collectDesc: "در شروع گفتگو نام و اطلاعات تماس مراجعین را بپرسد.",
+      collectTitle: "اطلاعات تماس مراجع",
+      collectDesc:
+        "فرم اطلاعات تماس مراجع را در شروع گفتگو نمایش دهد. از صفحه مهارت‌ها یا دکمه + در چت فعال/غیرفعال کنید.",
       ticketsTitle: "مدیریت درخواست‌ها",
       ticketsDesc: "در صورت نیاز به پیگیری، درخواست‌ها را بخواند، ایجاد یا به‌روزرسانی کند.",
       transferTitle: "انتقال به کارشناس",
       transferDesc: "درخواست مراجعین یا ناتوانی دستیار در پاسخ، گفتگو را به کارشناس منتقل کند.",
       recommendTitle: "پیشنهاد خدمات",
       recommendDesc: "بر اساس نیاز مراجعین، خدمات یا موارد مرتبط را پیشنهاد دهد.",
+      workflowTitle: "گردش‌کار و نمودار فرآیند",
+      workflowDesc:
+        "در پرسش‌های مربوط به فرآیند (مثل کمیسیون ICF) نمودار گردش‌کار و فرم شروع را نمایش دهد.",
     },
     settingsPage: {
       title: "تنظیمات",
@@ -1077,7 +1202,7 @@ export const messages: Record<Locale, Messages> = {
       createTitle: "ایجاد دستیار هوشمند بهزیستی",
       createDone: "ایجاد دستیار هوشمند بهزیستی — انجام شد",
       skillsCount: "۴ مهارت",
-      skillCollectDetails: "جمع‌آوری اطلاعات مراجعین",
+      skillCollectDetails: "اطلاعات تماس مراجع",
       skillTransfer: "انتقال گفتگو به کارشناس",
       skillTickets: "مدیریت درخواست‌ها",
       skillGreeting: "ارسال پیام خوش‌آمدگویی",

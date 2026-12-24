@@ -139,6 +139,58 @@ export function bestPersonName(
   return "";
 }
 
+function usableContact(value: unknown): string {
+  const text = String(value || "").trim();
+  if (!text || text === "0" || text === "-") return "";
+  const digits = text.replace(/\D/g, "");
+  if (digits.length >= 6 && /^(\d)\1+$/.test(digits)) return "";
+  return text;
+}
+
+/** Cell phone and telephone of panel users, from Personnel. */
+export async function resolveDbUserContacts(
+  usernames: string[],
+): Promise<Record<string, string>> {
+  const ids = [
+    ...new Set(
+      usernames
+        .map((u) => u.trim())
+        .filter(Boolean)
+        .map((u) => u.toLowerCase()),
+    ),
+  ];
+  const out: Record<string, string> = {};
+  if (!ids.length) return out;
+  const pool = await getReadPool();
+  const req = pool.request();
+  const params = ids.map((_, i) => `@u${i}`);
+  ids.forEach((id, i) => req.input(`u${i}`, sql.NVarChar, id));
+  const rs = await req.query(`
+    SELECT
+      u.UserID AS username,
+      LTRIM(RTRIM(ISNULL(p.CellPhone, N''))) AS cellPhone,
+      LTRIM(RTRIM(ISNULL(p.Telephone, N''))) AS telephone
+    FROM dbo.[User] u
+    OUTER APPLY (
+      SELECT TOP 1 p0.CellPhone, p0.Telephone
+      FROM dbo.MappedPersonnel mp WITH (NOLOCK)
+      INNER JOIN dbo.Personnel p0 WITH (NOLOCK) ON p0.Id = mp.PersonnelId
+      WHERE mp.UserId = u.ID
+    ) p
+    WHERE LOWER(LTRIM(RTRIM(u.UserID))) IN (${params.join(",")})
+      AND u.IsSystem = 0
+  `);
+  for (const row of rs.recordset || []) {
+    const key = String(row.username || "").trim().toLowerCase();
+    if (!key) continue;
+    const parts = [usableContact(row.cellPhone), usableContact(row.telephone)].filter(
+      (part, index, list) => part && list.indexOf(part) === index,
+    );
+    out[key] = parts.join(" · ");
+  }
+  return out;
+}
+
 /** Resolve First+Last names for a set of UserIDs. */
 export async function resolveDbUserDisplayNames(
   usernames: string[],

@@ -12,11 +12,17 @@ import {
   getAccessEnforced,
   listAllAccessUsers,
   listUserGrants,
+  loadPanelUsersFromDb,
   replaceUserGrants,
   setAccessEnforced,
   setPanelUserRole,
   findPanelUser,
 } from "@/lib/auth/panel-store";
+import {
+  bestPersonName,
+  resolveDbUserContacts,
+  resolveDbUserDisplayNames,
+} from "@/lib/auth/db-users";
 
 export type { AccessTypeRef };
 
@@ -415,6 +421,64 @@ export function canSeeTransactions(access: EffectiveAccess) {
   const mostamari = access.allowedMostamariIds;
   if (yarane === null || mostamari === null) return false;
   return yarane.length > 0 || mostamari.length > 0;
+}
+
+export type YaraneCreateOwner = { name: string; contact: string };
+
+/** Users granted create access on these yarane supply ids. Admins are not included. */
+export async function listYaraneCreateOwners(supplyIds: number[]): Promise<YaraneCreateOwner[]> {
+  const wanted = new Set(
+    supplyIds.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0).map(String),
+  );
+  if (!wanted.size) return [];
+  const [users, grants] = await Promise.all([
+    loadPanelUsersFromDb(),
+    listAllAccessUsers(),
+  ]);
+  const enabled = new Set(
+    users.filter((u) => u.isEnabled && u.role !== "admin" && u.canCreate).map((u) => u.username.toLowerCase()),
+  );
+  const matched = grants.filter((user) => {
+    const key = user.username.toLowerCase();
+    if (!enabled.has(key) || !user.canCreate) return false;
+    return user.typeRefs.some(
+      (ref) => ref.family === "yarane" && wanted.has(String(ref.typeId)),
+    );
+  });
+  let personnel: Record<string, string> = {};
+  let contacts: Record<string, string> = {};
+  try {
+    personnel = await resolveDbUserDisplayNames(matched.map((user) => user.username));
+  } catch {
+    personnel = {};
+  }
+  try {
+    contacts = await resolveDbUserContacts(matched.map((user) => user.username));
+  } catch {
+    contacts = {};
+  }
+  const owners: YaraneCreateOwner[] = [];
+  const byName = new Map<string, YaraneCreateOwner>();
+  for (const user of matched) {
+    const key = user.username.toLowerCase();
+    const label =
+      bestPersonName(user.username, personnel[key], user.displayName) || user.username;
+    const fold = label.trim();
+    if (!fold) continue;
+    const contact = (contacts[key] || "").trim();
+    const existing = byName.get(fold);
+    if (existing) {
+      const parts = [...existing.contact.split(" · "), ...contact.split(" · ")]
+        .map((part) => part.trim())
+        .filter(Boolean);
+      existing.contact = [...new Set(parts)].join(" · ");
+      continue;
+    }
+    const owner = { name: fold, contact };
+    byName.set(fold, owner);
+    owners.push(owner);
+  }
+  return owners;
 }
 
 export function canUseSupply(

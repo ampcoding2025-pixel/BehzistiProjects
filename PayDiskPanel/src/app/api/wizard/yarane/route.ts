@@ -3,6 +3,7 @@ import {
   canUseSupply,
   filterTypesByAccess,
   getEffectiveAccess,
+  listYaraneCreateOwners,
 } from "@/lib/auth/access";
 import { canRunWorker } from "@/lib/auth/users";
 import { forbidden, getSessionUser, unauthorized } from "@/lib/auth/http";
@@ -25,6 +26,13 @@ import {
   listYaraneSchedule,
   yaraneTransactionWrittenToMain,
 } from "@/lib/lab/yarane-schedule";
+import { loadSavedShebaReview } from "@/lib/sayah/sheba-review-store";
+import {
+  approveZihesab,
+  isZihesabApproved,
+  markZihesabPending,
+} from "@/lib/lab/zihesab-approval";
+import { countUndeterminedMohebReturns } from "@/lib/lab/moheb-return";
 import {
   clearYaraneDeviationCache,
   labYaraneShebaDeviations,
@@ -38,7 +46,6 @@ import {
 } from "@/lib/wizard/yarane-types";
 import {
   yaraneDraftHasRows,
-  yaraneLiveHasRows,
 } from "@/lib/lab/calc-draft";
 
 export async function GET(req: Request) {
@@ -112,11 +119,47 @@ export async function GET(req: Request) {
     }
   }
 
+  if (trId > 0 && action === "zihesab-owners") {
+    try {
+      const t = await loadYaraneWizardTxn(trId, { fast: true });
+      if (!t) {
+        return NextResponse.json(
+          { ...base, ok: false, message: "تراکنش یافت نشد" },
+          { status: 404 },
+        );
+      }
+      const supplyIds = Array.isArray(t.supplyLocationIds) && t.supplyLocationIds.length
+        ? t.supplyLocationIds.map(Number)
+        : t.supplyLocationId
+          ? [Number(t.supplyLocationId)]
+          : [];
+      const owners = await listYaraneCreateOwners(supplyIds);
+      return NextResponse.json({
+        ...base,
+        ok: true,
+        owners: owners.map((owner) => owner.name),
+        contacts: owners.map((owner) => owner.contact),
+      });
+    } catch (err) {
+      return NextResponse.json(
+        {
+          ...base,
+          ok: false,
+          message: err instanceof Error ? err.message : String(err),
+        },
+        { status: 500 },
+      );
+    }
+  }
+
   if (!trId) return NextResponse.json(base);
 
   try {
     // Always light read-pool load (never write-pool review / sample joins on open).
-    const t = await loadYaraneWizardTxn(trId);
+    const [t, hasDraft] = await Promise.all([
+      loadYaraneWizardTxn(trId, { fast: true }),
+      yaraneDraftHasRows(trId),
+    ]);
     if (!t) {
       return NextResponse.json(
         { ...base, ok: false, message: "تراکنش یافت نشد" },
@@ -124,16 +167,19 @@ export async function GET(req: Request) {
       );
     }
 
-    const hasDraft = await yaraneDraftHasRows(t.trId);
-    const hasLive = await yaraneLiveHasRows(t.trId);
+    const hasLive = t.payedRows > 0;
     const paySource = hasLive ? "live" : hasDraft ? "draft" : "none";
-    // Draft calc rows already counted in loadYaraneWizardTxn; fallback if flag/table race.
+    // The fast transaction probe uses a one-row sentinel until review totals load.
     const effectivePayed =
       t.payedRows > 0 ? t.payedRows : hasDraft || hasLive ? 1 : 0;
+    const zihesabApproved = t.approved || (t.key2 != null && String(t.key2).trim() !== "")
+      ? await isZihesabApproved("yarane", trId).catch(() => true)
+      : false;
     const step = inferWizardStep({
       payedRows: effectivePayed,
       key2: t.key2,
       approved: t.approved,
+      zihesabApproved,
     });
 
     return NextResponse.json({
@@ -160,6 +206,7 @@ export async function GET(req: Request) {
         supplies: [],
         approved: t.approved,
         writtenToMain: hasLive,
+        zihesabApproved,
         paySource,
         step: normalizeWizardStep(step),
       },
@@ -338,7 +385,7 @@ export async function POST(req: Request) {
       case "review": {
         const result = await labReviewYarane(Number(body.trId), {
           page: body.page,
-          pageSize: body.pageSize ?? 15,
+          pageSize: body.pageSize ?? 10,
           includeSample: body.includeSample !== false,
         });
         return NextResponse.json({
@@ -352,7 +399,7 @@ export async function POST(req: Request) {
         const page = body.page ?? 1;
         const result = await labYaraneShebaDeviations(Number(body.trId), {
           page,
-          pageSize: body.pageSize ?? 5,
+          pageSize: body.pageSize ?? 10,
           sayahLimit: body.sayahLimit,
           // Page changes reuse cache; explicit button can force refresh.
           refreshSayah:
@@ -399,7 +446,7 @@ export async function POST(req: Request) {
       case "person_list": {
         const result = await labYaranePersonList(Number(body.trId), {
           page: body.page,
-          pageSize: body.pageSize ?? 25,
+          pageSize: body.pageSize ?? 10,
           ibnScope:
             body.ibnScope === "with-ibn" || body.ibnScope === "without-ibn"
               ? body.ibnScope
@@ -426,7 +473,7 @@ export async function POST(req: Request) {
         }
         const result = await labYaraneThresholds(supply, {
           page: body.page,
-          pageSize: body.pageSize ?? 25,
+          pageSize: body.pageSize ?? 10,
         });
         return NextResponse.json({
           ok: true,
@@ -439,25 +486,56 @@ export async function POST(req: Request) {
         if (!access.canApprove) {
           return forbidden("تایید برای این کاربر مجاز نیست");
         }
-        const sayahGateOk = body.sayahGateOk === true;
-        const sayahAdminSkip = body.sayahAdminSkip === true && access.role === "admin";
-        if (!sayahGateOk && !sayahAdminSkip) {
+        const trId = Number(body.trId);
+        const sayah = await loadSavedShebaReview(trId, "yarane");
+        if (!sayah.sayahSaved) {
           return NextResponse.json(
             {
               ok: false,
-              message:
-                "قبل از تایید باید تطبیق شبا (سیاح) برای مراکز این تراکنش انجام و بدون مغایرت باشد",
+              message: "قبل از تایید باید تطبیق شبا (سیاح) ذخیره شده باشد",
             },
             { status: 400 },
           );
         }
-        const result = await labApproveYarane(Number(body.trId));
+        const undetermined = await countUndeterminedMohebReturns("yarane", trId);
+        if (undetermined > 0) {
+          return NextResponse.json(
+            {
+              ok: false,
+              message: `${undetermined.toLocaleString("fa-IR")} خطای محب هنوز تعیین نشده است. ابتدا همه را تایید یا حذف کنید`,
+            },
+            { status: 400 },
+          );
+        }
+        const result = await labApproveYarane(trId);
+        await markZihesabPending("yarane", trId, user.username);
         return NextResponse.json({
           ok: true,
           db: getDbTarget(),
           labWrites: await labWritesEnabled(),
           by: user.username,
           result,
+        });
+      }
+      case "zihesab-approve": {
+        if (!access.canApprove) {
+          return forbidden("تایید ذی‌حساب برای این کاربر مجاز نیست");
+        }
+        const trId = Number(body.trId);
+        const written = await yaraneTransactionWrittenToMain(trId);
+        if (!written) {
+          return NextResponse.json(
+            { ok: false, message: "ابتدا در سامانه محب ردیف‌ها را در جدول اصلی بنویسید" },
+            { status: 400 },
+          );
+        }
+        await approveZihesab("yarane", trId, user.username);
+        return NextResponse.json({
+          ok: true,
+          db: getDbTarget(),
+          labWrites: await labWritesEnabled(),
+          by: user.username,
+          message: "تایید ذی‌حساب ثبت شد",
         });
       }
       case "cancel": {

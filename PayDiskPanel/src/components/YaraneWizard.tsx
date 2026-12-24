@@ -233,6 +233,31 @@ export function YaraneWizard() {
   const [exportBusy, setExportBusy] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [approved, setApproved] = useState(false);
+  const [zihesabApproved, setZihesabApproved] = useState(false);
+  const [zihesabRows, setZihesabRows] = useState<Array<{
+    returnId?: number | null;
+    supplyOrCenter?: string;
+    centerId?: string;
+    sheba?: string;
+    money?: number | null;
+    errorText?: string;
+    resolveNote?: string;
+    decisionStatus?: string;
+  }>>([]);
+  const [zihesabSummary, setZihesabSummary] = useState<{
+    excludedRows: number;
+    excludedMoney: number;
+    payableRows: number;
+    payableMoney: number;
+    sayahFixedPayableMoney?: number;
+    sayahFixedCenters?: number;
+    sayahPrevented?: number;
+    sayahPotential?: number;
+    sayahReduction?: number;
+  } | null>(null);
+  const [zihesabPage, setZihesabPage] = useState(1);
+  const [zihesabOwners, setZihesabOwners] = useState("");
+  const [zihesabOwnerContacts, setZihesabOwnerContacts] = useState("");
   const [writtenToMain, setWrittenToMain] = useState(false);
   const [key2, setKey2] = useState<string | null>(null);
   const [key3, setKey3] = useState<string | null>(null);
@@ -250,7 +275,7 @@ export function YaraneWizard() {
   /** Same nationality filter as mostamari diskette dialog */
   const [exportNationScope, setExportNationScope] =
     useState<MostamariExportNationScope>("all");
-  const [exportPartSize, setExportPartSize] = useState(20000);
+  const [exportPartSize, setExportPartSize] = useState(19500);
   const [exportPartitionOpen, setExportPartitionOpen] = useState(false);
   const [exportRows, setExportRows] = useState(0);
   const [pendingExport, setPendingExport] = useState<{
@@ -273,7 +298,6 @@ export function YaraneWizard() {
   const [sayahChecked, setSayahChecked] = useState(false);
   const [sayahGateOk, setSayahGateOk] = useState(false);
   const [preprocessSaved, setPreprocessSaved] = useState(false);
-  const [sayahAdminSkip, setSayahAdminSkip] = useState(false);
   const [sayahBusy, setSayahBusy] = useState(false);
   /** Exclusive highlight on list toolbar (only one primary at a time). */
   const [listActionActive, setListActionActive] = useState<
@@ -367,7 +391,7 @@ export function YaraneWizard() {
     (isAdmin || (!(approved || writtenToMain) && canCancelAccess));
 
   useEffect(() => {
-    if (trId || selectedSupplyIds.length === 0) {
+    if (urlTrId || trId || selectedSupplyIds.length === 0) {
       setScheduleBlock(null);
       return;
     }
@@ -409,7 +433,34 @@ export function YaraneWizard() {
     return () => {
       cancelled = true;
     };
-  }, [trId, selectedSupplyIds]);
+  }, [urlTrId, trId, selectedSupplyIds]);
+
+  async function restoreShebaReview(id: number) {
+    try {
+      const [preRes, sayahRes] = await Promise.all([
+        fetch("/api/sayah/preprocess", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "load", trId: id }),
+        }),
+        fetch("/api/sayah/review", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "load", trId: id }),
+        }),
+      ]);
+      const pre = await preRes.json().catch(() => null);
+      const sayah = await sayahRes.json().catch(() => null);
+      if (pre?.ok && pre.saved) setPreprocessSaved(true);
+      if (sayah?.ok && sayah.preprocessSaved) setPreprocessSaved(true);
+      if (sayah?.ok && sayah.saved) {
+        setSayahChecked(true);
+        setSayahGateOk(!!sayah.gateOk);
+      }
+    } catch {
+      /* saved review flags stay unset until the step reloads them */
+    }
+  }
 
   const loadTxn = useCallback(async (id: number) => {
     setLoadingTxn(true);
@@ -508,6 +559,10 @@ export function YaraneWizard() {
         }
       }
       setPayedRows(Number(t.payedRows || 0));
+      setPreprocessSaved(false);
+      setSayahChecked(false);
+      setSayahGateOk(false);
+      void restoreShebaReview(Number(t.trId));
       setSupplyCount(Number(t.supplyCount || 0));
       setSubsidySum(Number(t.subsidySum || 0));
       setDeadCount(Number(t.deadCount || 0));
@@ -521,6 +576,7 @@ export function YaraneWizard() {
       setKey2(t.key2 != null ? String(t.key2) : null);
       setKey3(t.key3 != null ? String(t.key3) : null);
       setApproved(!!t.approved);
+      setZihesabApproved(!!t.zihesabApproved);
       setWrittenToMain(!!t.writtenToMain || String(t.paySource || "") === "live");
       setCompareResult(null);
       setCompareOpen(false);
@@ -591,6 +647,7 @@ export function YaraneWizard() {
     setExportFromDraft(false);
     setExportNationScope("all");
     setApproved(false);
+    setZihesabApproved(false);
     setWrittenToMain(false);
     setKey2(null);
     setKey3(null);
@@ -600,7 +657,6 @@ export function YaraneWizard() {
     setPaySource("none");
     setSayahChecked(false);
     setSayahGateOk(false);
-    setSayahAdminSkip(false);
     setMsg(null);
     setError(null);
   }
@@ -669,12 +725,12 @@ export function YaraneWizard() {
   }, [urlTrId, loadTxn, refreshDbMeta]);
 
   useEffect(() => {
-    if ((step !== "moheb" && step !== "letterSend" && step !== "readyPay") || !trId) return;
+    if (step !== "finalApprove" || !trId) return;
     void loadPersonList(1, true);
     void (async () => {
       try {
         const res = await fetch(
-          `/api/wizard/moheb-return?family=yarane&trId=${trId}`,
+          `/api/wizard/moheb-return?family=yarane&trId=${trId}&summary=0`,
         );
         const data = await res.json().catch(() => ({}));
         setMohebMismatchCount(
@@ -684,7 +740,45 @@ export function YaraneWizard() {
         setMohebMismatchCount(0);
       }
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- load when entering step 9
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load the post-Moheb pay list only on that step
+  }, [step, trId]);
+
+  useEffect(() => {
+    if (step !== "zihesab" || !trId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [res, ownerRes] = await Promise.all([
+          fetch(`/api/wizard/moheb-return?family=yarane&trId=${trId}`),
+          fetch(`/api/wizard/yarane?trId=${trId}&action=zihesab-owners`),
+        ]);
+        const data = await res.json().catch(() => ({}));
+        const ownerData = await ownerRes.json().catch(() => ({}));
+        if (cancelled) return;
+        if (ownerRes.ok && ownerData.ok && Array.isArray(ownerData.owners)) {
+          setZihesabOwners(ownerData.owners.filter(Boolean).join("، "));
+          const contacts = Array.isArray(ownerData.contacts)
+            ? ownerData.contacts.map((item: unknown) => String(item || "").trim()).filter(Boolean)
+            : [];
+          setZihesabOwnerContacts(contacts.join("، "));
+        } else {
+          setZihesabOwners("");
+          setZihesabOwnerContacts("");
+        }
+        if (!res.ok || !data.ok) return;
+        const rows = Array.isArray(data.rows) ? data.rows : [];
+        setZihesabRows(rows.filter((row: { decisionStatus?: string }) => row.decisionStatus !== "approved"));
+        setZihesabPage(1);
+        if (data.paySummary && typeof data.paySummary === "object") {
+          setZihesabSummary(data.paySummary);
+        }
+      } catch {
+        if (!cancelled) setError("خواندن خلاصه ذی‌حساب ناموفق بود");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [step, trId]);
 
   async function post(action: string, body: Record<string, unknown> = {}) {
@@ -704,7 +798,7 @@ export function YaraneWizard() {
         setError(data.message || "خطا");
         return null;
       }
-      setMsg(data.result?.message || "OK");
+      setMsg(data.result?.message || data.message || "OK");
       return data;
     } catch {
       setError("خطای شبکه");
@@ -979,7 +1073,7 @@ export function YaraneWizard() {
     const data = await post("review", {
       trId: id,
       page: 1,
-      pageSize: 15,
+      pageSize: 10,
       includeSample: false,
     });
     if (!data) return;
@@ -1052,8 +1146,7 @@ export function YaraneWizard() {
     opts?: { refreshSayah?: boolean },
   ) {
     if (!trId) return;
-    /** Report step: 5 rows/page. Pay list keeps 25. */
-    const pageSize = target === "report" ? 5 : 25;
+    const pageSize = 10;
     /** First click may hit Sayah; pagination + re-open reuse server cache. */
     const refreshSayah = opts?.refreshSayah ?? false;
     const data = await post("sheba_deviations", {
@@ -1091,7 +1184,7 @@ export function YaraneWizard() {
     const data = await post("person_list", {
       trId,
       page,
-      pageSize: 25,
+      pageSize: 10,
       ibnScope: "all",
       excludeMoheb,
     });
@@ -1173,12 +1266,16 @@ export function YaraneWizard() {
       draft: fromDraft,
       nationScope: opts?.nationScope ?? exportNationScope,
     });
-    setExportRows(listTotal || payedRows || 0);
+    setExportRows(
+      format === "budget-form" || format === "night-care-report"
+        ? 0
+        : listTotal || payedRows || 0,
+    );
     setExportPartitionOpen(true);
     setError(null);
     const nation = opts?.nationScope ?? exportNationScope;
     void fetch(
-      `/api/wizard/yarane/export?trId=${trId}&format=${encodeURIComponent(format)}&ibn=${encodeURIComponent(format === "budget-form" ? "all" : ibnScope)}&nation=${encodeURIComponent(nation)}&estimate=1`,
+      `/api/wizard/yarane/export?trId=${trId}&format=${encodeURIComponent(format)}&ibn=${encodeURIComponent(format === "budget-form" || format === "night-care-report" ? "all" : ibnScope)}&nation=${encodeURIComponent(nation)}&estimate=1`,
     )
       .then((res) => res.json().catch(() => ({})))
       .then((data) => {
@@ -1219,11 +1316,14 @@ export function YaraneWizard() {
       return;
     }
     const isBudget = format === "budget-form";
-    const scopeLabel = isBudget
-      ? "فرم بودجه"
+    const isNightCare = format === "night-care-report";
+    const isAggregateReport = isBudget || isNightCare;
+    const aggregateLabel = isNightCare ? "گزارش شبانه‌روزی" : "فرم بودجه";
+    const scopeLabel = isAggregateReport
+      ? aggregateLabel
       : MOSTAMARI_EXPORT_IBN_SCOPES.find((s) => s.id === ibnScope)?.labelFa ||
         ibnScope;
-    const nationLabel = isBudget
+    const nationLabel = isAggregateReport
       ? "—"
       : MOSTAMARI_EXPORT_NATION_SCOPES.find((s) => s.id === nationScope)
           ?.labelFa || nationScope;
@@ -1233,22 +1333,24 @@ export function YaraneWizard() {
     setExportModalOpen(false);
     setExportPartitionOpen(false);
     setError(null);
-    const kindLabel = isBudget
-      ? "فرم بودجه"
+    const kindLabel = isAggregateReport
+      ? aggregateLabel
       : fromDraft
         ? "پیش‌نویس"
         : "دیسکت";
     setMsg(
-      isBudget
-        ? `دانلود فرم بودجه شروع شد…`
+      isAggregateReport
+        ? `دانلود ${aggregateLabel} شروع شد…`
         : `دانلود ${kindLabel} (${scopeLabel} · ${nationLabel}) شروع شد…`,
     );
     const sourceQ = fromDraft ? "&source=draft" : "";
-    const nationQ = isBudget
+    const nationQ = isAggregateReport
       ? ""
       : `&nation=${encodeURIComponent(nationScope)}`;
-    const ibnQ = isBudget ? "all" : ibnScope;
-    const totalRows = Math.max(0, exportRows || listTotal || payedRows || 0);
+    const ibnQ = isAggregateReport ? "all" : ibnScope;
+    const totalRows = isAggregateReport
+      ? Math.max(0, exportRows)
+      : Math.max(0, exportRows || listTotal || payedRows || 0);
     const split = !totalRows || totalRows > size;
     const parts = split
       ? Math.max(1, Math.ceil(Math.max(totalRows, 1) / size))
@@ -1258,14 +1360,18 @@ export function YaraneWizard() {
       : `&partSize=${size}&part=1&parts=1`;
     const url = `/api/wizard/yarane/export?trId=${trId}&format=${encodeURIComponent(format)}&ibn=${encodeURIComponent(ibnQ)}${nationQ}${sourceQ}${partQ}`;
     const nationSuffix =
-      !isBudget && nationScope !== "all" ? `-${nationScope}` : "";
+      !isAggregateReport && nationScope !== "all" ? `-${nationScope}` : "";
     const fallback = split
       ? `yarane-${format}-${trId}-parts.zip`
       : isBudget
         ? `yarane-budget-form-${trId}.${ext}`
-        : fromDraft
-          ? `yarane-draft-${trId}${nationSuffix}.${ext}`
-          : `yarane-diskette-${trId}${nationSuffix}.${ext}`;
+        : isNightCare
+          ? `yarane-night-care-${trId}.${ext}`
+          : format === "kalabarg"
+            ? `yarane-kalabarg-${trId}.${ext}`
+          : fromDraft
+            ? `yarane-draft-${trId}${nationSuffix}.${ext}`
+            : `yarane-diskette-${trId}${nationSuffix}.${ext}`;
     try {
       const { downloadUrlAsFile } = await import("@/lib/browser-download");
       await downloadUrlAsFile(url, fallback);
@@ -1280,22 +1386,20 @@ export function YaraneWizard() {
 
   async function approve() {
     if (!trId) return;
-    if (!sayahGateOk && !sayahAdminSkip) {
-      setError(
-        "قبل از تایید باید تطبیق شبا (سیاح) برای مراکز این تراکنش بدون مغایرت باشد",
-      );
+    if (!sayahChecked) {
+      setError("قبل از تایید باید تطبیق شبا (سیاح) ذخیره شده باشد");
       setStep("sayahMatch");
       return;
     }
     const data = await post("approve", {
       trId,
-      sayahGateOk: sayahGateOk || sayahAdminSkip,
-      sayahAdminSkip,
+      sayahGateOk: true,
     });
     if (!data) return;
     const k2 = data.result?.key2 != null ? String(data.result.key2) : null;
     if (k2) setKey2(k2);
     setApproved(true);
+    setZihesabApproved(false);
     setWrittenToMain(true);
     setPaySource("live");
     const pending = Number(data.result?.mohebLivePending || 0);
@@ -1304,7 +1408,48 @@ export function YaraneWizard() {
         ? `${data.result?.message || "تایید شد"} — ${pending.toLocaleString("fa-IR")} ردیف به‌خاطر تطبیق غیریکتا در جدول اصلی ماند`
         : data.result?.message || data.message || `تراکنش #${trId} تایید شد`,
     );
+    setStep("zihesab");
+  }
+
+  async function approveZihesab() {
+    if (!trId) return;
+    const data = await post("zihesab-approve", { trId });
+    if (!data) return;
+    setZihesabApproved(true);
+    setMsg(data.message || "تایید ذی‌حساب ثبت شد");
     setStep("letterSend");
+  }
+
+  async function refreshPaymentRowsFromServer() {
+    if (!trId) return;
+    try {
+      const res = await fetch(`/api/wizard/yarane?trId=${trId}`, {
+        cache: "no-store",
+      });
+      const data = await res.json().catch(() => ({}));
+      const transaction = data.transaction;
+      if (!res.ok || !data.ok || !transaction) {
+        throw new Error(data.message || "خواندن وضعیت ردیف‌های پرداخت ناموفق بود");
+      }
+
+      setPayedRows(Number(transaction.payedRows || 0));
+      setWrittenToMain(
+        !!transaction.writtenToMain || transaction.paySource === "live",
+      );
+      if (
+        transaction.paySource === "live" ||
+        transaction.paySource === "draft" ||
+        transaction.paySource === "none"
+      ) {
+        setPaySource(transaction.paySource);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "خواندن وضعیت ردیف‌های پرداخت ناموفق بود",
+      );
+    }
   }
 
   async function cancelTxn() {
@@ -1356,7 +1501,6 @@ export function YaraneWizard() {
     if (
       normalized === "sayahMatch" &&
       !preprocessSaved &&
-      !sayahAdminSkip &&
       !approved &&
       !alreadyCalculated
     ) {
@@ -1368,22 +1512,26 @@ export function YaraneWizard() {
       normalized !== "sayahMatch" &&
       normalized !== "shebaPreprocess" &&
       stepIndex(normalized) > stepIndex("sayahMatch") &&
-      !sayahGateOk &&
-      !sayahAdminSkip &&
+      !sayahChecked &&
       !approved &&
       !alreadyCalculated
     ) {
-      setError("ابتدا تطبیق شبا را کامل کنید یا (ادمین) رد شوید");
+      setError("ابتدا تطبیق شبا را ذخیره کنید");
       setStep("sayahMatch");
       return;
     }
     setStep(normalized);
     if (
-      (normalized === "letterSend" || normalized === "readyPay") &&
+      (normalized === "zihesab" || normalized === "letterSend" || normalized === "readyPay") &&
       !approved
     ) {
-      setError("ابتدا تایید نهایی را در سامانه محب انجام دهید");
+      setError("ابتدا پس از تعیین خطاهای محب، ردیف‌ها را در جدول اصلی بنویسید");
       setStep(payedRows > 0 ? "moheb" : "report");
+      return;
+    }
+    if ((normalized === "letterSend" || normalized === "readyPay") && !zihesabApproved) {
+      setError("ابتدا تایید ذی‌حساب را انجام دهید");
+      setStep("zihesab");
       return;
     }
     if (normalized === "payList" && trId) {
@@ -1455,9 +1603,11 @@ export function YaraneWizard() {
               case "report":
               case "moheb":
                 return alreadyCalculated || approved || i < idx;
+              case "zihesab":
+                return approved && zihesabApproved;
               case "letterSend":
               case "readyPay":
-                return approved;
+                return zihesabApproved;
               default:
                 return false;
             }
@@ -1739,12 +1889,13 @@ export function YaraneWizard() {
       {step === "shebaPreprocess" && trId ? (
         <YaraneShebaReviewPanel
           mode="preprocess"
+          family="yarane"
           trId={trId}
           isAdmin={isAdmin}
           busy={busy}
           onBusy={setSayahBusy}
           onError={setError}
-          gateOk={sayahGateOk || sayahAdminSkip}
+          gateOk={sayahGateOk}
           onGateChange={setSayahGateOk}
           onCheckedChange={setSayahChecked}
           onPreprocessSaved={setPreprocessSaved}
@@ -1782,24 +1933,25 @@ export function YaraneWizard() {
       {step === "sayahMatch" && trId ? (
         <YaraneShebaReviewPanel
           mode="sayah"
+          family="yarane"
           trId={trId}
           isAdmin={isAdmin}
           busy={busy}
           onBusy={setSayahBusy}
           onError={setError}
-          gateOk={sayahGateOk || sayahAdminSkip}
-          preprocessSaved={preprocessSaved || sayahAdminSkip || payedRows > 0}
+          gateOk={sayahGateOk}
+          preprocessSaved={preprocessSaved || payedRows > 0}
           onGateChange={setSayahGateOk}
           onCheckedChange={setSayahChecked}
           onPrev={() => setStep("shebaPreprocess")}
           onNext={() => {
-            if (!sayahGateOk && !sayahAdminSkip) {
-              setError("تطبیق شبا هنوز تایید نشده است");
+            if (!sayahChecked) {
+              setError("ابتدا تطبیق شبا را ذخیره کنید");
               return;
             }
             goToStep("calculate");
           }}
-          nextDisabled={!sayahGateOk && !sayahAdminSkip}
+          nextDisabled={!sayahChecked}
           hint={
             <>
               همه مراکز با شبای دانلود و شناسه مرکز در سیاح تطبیق داده می‌شوند.
@@ -1807,36 +1959,18 @@ export function YaraneWizard() {
             </>
           }
           beside={
-            <>
-              {isAdmin && !sayahGateOk ? (
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  disabled={busy || sayahBusy}
-                  onClick={() => {
-                    setSayahAdminSkip(true);
-                    setSayahChecked(true);
-                    setSayahGateOk(true);
-                    setPreprocessSaved(true);
-                    setError(null);
-                  }}
-                >
-                  رد ادمین
-                </button>
-              ) : null}
-              {canShowCancel ? (
-                <button
-                  type="button"
-                  className="btn btn-danger btn-step-end"
-                  disabled={busy || sayahBusy || cancelBusy}
-                  title="لغو ایمن — حذف محاسبه و هدر"
-                  onClick={() => void cancelTxn()}
-                >
-                  {cancelBusy ? <LoadingSpinner size="sm" inline /> : null}
-                  لغو و حذف تراکنش
-                </button>
-              ) : null}
-            </>
+            canShowCancel ? (
+              <button
+                type="button"
+                className="btn btn-danger btn-step-end"
+                disabled={busy || sayahBusy || cancelBusy}
+                title="لغو ایمن — حذف محاسبه و هدر"
+                onClick={() => void cancelTxn()}
+              >
+                {cancelBusy ? <LoadingSpinner size="sm" inline /> : null}
+                لغو و حذف تراکنش
+              </button>
+            ) : null
           }
         />
       ) : null}
@@ -1934,15 +2068,15 @@ export function YaraneWizard() {
                 !labOk ||
                 !trId ||
                 calcSupplyIds.length === 0 ||
-                (!sayahGateOk && !sayahAdminSkip)
+                !sayahChecked
               }
               title={
                 approved
                   ? "پس از تایید محاسبه مجدد ممکن نیست"
                   : calcSupplyIds.length === 0
                     ? "ابتدا محل تأمین اعتبار را انتخاب کنید"
-                    : !sayahGateOk && !sayahAdminSkip
-                      ? "ابتدا تطبیق شبا را کامل کنید"
+                    : !sayahChecked
+                      ? "ابتدا تطبیق شبا را ذخیره کنید"
                       : !labOk
                         ? "هدف فعلی فقط خواندنی است — lab یا تولید (155) با دسترسی نوشتن را انتخاب کنید"
                         : calcSupplyIds.length > 1
@@ -2665,7 +2799,10 @@ export function YaraneWizard() {
                 onChange={(e) => setExportFormat(e.target.value as YaraneExportFormat)}
               >
                 {YARANE_EXPORT_FORMATS.filter(
-                  (f) => !(exportFromDraft && f.id === "financial-doc"),
+                  (f) =>
+                    !(exportFromDraft && f.id === "financial-doc") &&
+                    (f.id !== "night-care-report" ||
+                      calcSupplyIds.includes(2)),
                 ).map((f) => (
                   <option key={f.id} value={f.id}>
                     {f.labelFa}
@@ -2699,13 +2836,20 @@ export function YaraneWizard() {
         open={exportPartitionOpen && !!pendingExport}
         titleId="yarane-wizard-partition-title"
         subtitle={
-          pendingExport?.format === "budget-form"
-            ? "فرم بودجه"
+          pendingExport?.format === "budget-form" ||
+          pendingExport?.format === "night-care-report"
+            ? YARANE_EXPORT_FORMATS.find(
+                (format) => format.id === pendingExport?.format,
+              )?.labelFa
             : MOSTAMARI_EXPORT_IBN_SCOPES.find(
                 (s) => s.id === pendingExport?.ibnScope,
               )?.labelFa
         }
-        rows={exportRows || listTotal || payedRows}
+        rows={
+          pendingExport?.format === "night-care-report"
+            ? exportRows
+            : exportRows || listTotal || payedRows
+        }
         partSize={exportPartSize}
         busy={exportBusy}
         error={error}
@@ -2943,11 +3087,14 @@ export function YaraneWizard() {
           <MohebReturnStep
             family="yarane"
             trId={trId}
-            confirmLabel="تایید نهایی"
-            confirmBlocked={busy || !trId || payedRows <= 0 || !canApproveAccess}
+            confirmLabel={approved ? "ادامه به تایید ذی‌حساب" : "نوشتن در جدول اصلی"}
+            confirmBlocked={busy || !trId || (!approved && !canApproveAccess)}
+            confirmWritesToMain={!approved}
+            requirePartitionRecheck={!approved}
             deferLiveExclude
             onPrev={() => goToStep("report")}
-            onNext={() => void approve()}
+            onNext={() => (approved ? goToStep("zihesab") : void approve())}
+            onPaymentRowsChanged={refreshPaymentRowsFromServer}
             downloadButton={
               showDraftDownloadBtn || canDownloadDiskette ? (
                 <button
@@ -2961,7 +3108,7 @@ export function YaraneWizard() {
                   }
                 >
                   {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
-                  {approved || paySource === "live" ? "دانلود" : "دانلود پیش‌نویس"}
+                  دانلود پیش‌نویس
                 </button>
               ) : null
             }
@@ -2982,15 +3129,137 @@ export function YaraneWizard() {
         </div>
       ) : null}
 
+      {step === "zihesab" ? (
+        <div className="panel p-5 space-y-4">
+          <h2 className="font-[family-name:var(--font-display)] text-2xl">تایید ذی‌حساب</h2>
+          <p className="text-sm text-[var(--ink-soft)] leading-7">
+            ردیف‌هایی که در سامانه محب کنار گذاشته شده‌اند و علت آن‌ها را ببینید.
+            مانده محاسبه پس از این کنارگذاری، مبلغ قابل پرداخت است.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="btn btn-ghost" onClick={() => goToStep("moheb")}>
+              قبلی
+            </button>
+            {zihesabApproved ? (
+              <button type="button" className="btn btn-ghost btn-step-continue" onClick={() => goToStep("letterSend")}>
+                ادامه به ارسال نامه
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy || !trId || !canApproveAccess}
+                onClick={() => void approveZihesab()}
+              >
+                تایید ذی‌حساب
+              </button>
+            )}
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="rounded-xl border border-[var(--line)] p-3">
+              <div className="text-xs text-[var(--ink-soft)]">مراکز برگشتی محب</div>
+              <div className="font-semibold mt-1">
+                {new Set(
+                  zihesabRows
+                    .map((row) => String(row.centerId || row.supplyOrCenter || "").trim())
+                    .filter(Boolean),
+                ).size.toLocaleString("fa-IR")}
+              </div>
+            </div>
+            <div className="rounded-xl border border-[var(--line)] p-3">
+              <div className="text-xs text-[var(--ink-soft)]">ردیف‌های حذف شده</div>
+              <div className="font-semibold mt-1">{(zihesabSummary?.excludedRows ?? zihesabRows.length).toLocaleString("fa-IR")}</div>
+            </div>
+            <div className="rounded-xl border border-[var(--line)] p-3">
+              <div className="text-xs text-[var(--ink-soft)]">مبلغ برگشتی از محب</div>
+              <div className="font-semibold mt-1">{(zihesabSummary?.excludedMoney ?? 0).toLocaleString("fa-IR")}</div>
+            </div>
+            <div className="rounded-xl border border-[var(--line)] p-3">
+              <div className="text-xs text-[var(--ink-soft)]">ردیف دیسکت بانکی</div>
+              <div className="font-semibold mt-1">{(zihesabSummary?.payableRows ?? 0).toLocaleString("fa-IR")}</div>
+            </div>
+            <div className="rounded-xl border border-[var(--line)] p-3">
+              <div className="text-xs text-[var(--ink-soft)]">مبلغ کل دیسکت</div>
+              <div className="font-semibold mt-1">{(zihesabSummary?.payableMoney ?? 0).toLocaleString("fa-IR")}</div>
+            </div>
+          </div>
+          <div className="rounded-xl border border-[var(--line)] p-3">
+            <div className="text-xs text-[var(--ink-soft)]">کاهش خطا با کمک سیاح</div>
+            <div className="font-semibold mt-1">
+              {zihesabSummary ? `${(zihesabSummary.sayahReduction ?? 0).toLocaleString("fa-IR")}٪` : "…"}
+            </div>
+            <div className="text-xs text-[var(--ink-soft)] mt-1">
+              مراکز متمایز: {zihesabSummary ? (zihesabSummary.sayahFixedCenters ?? 0).toLocaleString("fa-IR") : "…"}
+            </div>
+            <div className="text-xs text-[var(--ink-soft)] mt-1 leading-6">
+              {zihesabSummary
+                ? `${(zihesabSummary.sayahPrevented ?? 0).toLocaleString("fa-IR")} مغایرت سیاح رفع‌شده در برگشتی محب نیامد. اگر رفع نمی‌شد، ${(zihesabSummary.sayahPotential ?? 0).toLocaleString("fa-IR")} مورد ممکن بود برگردد.`
+                : "در حال خواندن…"}
+            </div>
+            <div className="text-xs text-[var(--ink-soft)] mt-1 leading-6">
+              اگر سیاح اضافه نمی‌شد، این مبلغ قابل پرداخت نبود: {zihesabSummary ? (zihesabSummary.sayahFixedPayableMoney ?? 0).toLocaleString("fa-IR") : "…"}
+            </div>
+            <div className="text-xs text-[var(--ink-soft)] mt-1 leading-6">
+              با رفع خطای سیاح، این مبلغ قابل پرداخت شد: {zihesabSummary ? (zihesabSummary.sayahFixedPayableMoney ?? 0).toLocaleString("fa-IR") : "…"}
+            </div>
+          </div>
+          <div className="space-y-2">
+            <h3 className="text-sm font-semibold">ردیف‌های کنارگذاشته‌شده</h3>
+            <div className="requests-table moheb-grid w-full border border-[var(--line)] rounded-xl overflow-x-auto">
+              <table className="data text-xs">
+                <thead>
+                  <tr>
+                    <th>مرکز</th>
+                    <th>شبا</th>
+                    <th>مبلغ</th>
+                    <th>وضعیت</th>
+                    <th>مسئول اقدام</th>
+                    <th>تماس مسئول اقدام</th>
+                    <th>علت</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {zihesabRows.slice((zihesabPage - 1) * 10, zihesabPage * 10).map((row, index) => (
+                    <tr key={`${row.returnId || index}`}>
+                      <td>{row.supplyOrCenter || "—"}</td>
+                      <td dir="ltr">{row.sheba || "—"}</td>
+                      <td>{row.money == null ? "—" : Number(row.money).toLocaleString("fa-IR")}</td>
+                      <td>حذف از دیسکت بانکی تا علت دقیق مشخص شود</td>
+                      <td>{zihesabOwners || "—"}</td>
+                      <td dir="ltr">{zihesabOwnerContacts || "—"}</td>
+                      <td>{[row.errorText, row.resolveNote].filter(Boolean).join(" · ") || "—"}</td>
+                    </tr>
+                  ))}
+                  {!zihesabRows.length ? (
+                    <tr>
+                      <td colSpan={7}>ردیفی کنار گذاشته نشده است</td>
+                    </tr>
+                  ) : null}
+                </tbody>
+              </table>
+            </div>
+            {zihesabRows.length ? (
+              <TablePager
+                page={Math.min(zihesabPage, Math.max(1, Math.ceil(zihesabRows.length / 10)))}
+                totalPages={Math.max(1, Math.ceil(zihesabRows.length / 10))}
+                total={zihesabRows.length}
+                pageSize={10}
+                onPageChange={setZihesabPage}
+              />
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
       {step === "letterSend" ? (
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">ارسال نامه</h2>
           <p className="text-sm text-[var(--ink-soft)] leading-7">
-            پس از تایید نهایی، نامه پرداخت با خلاصه محل تأمین و مبلغ قابل دانلود است.
+            پس از تایید ذی‌حساب، نامه پرداخت با خلاصه محل تأمین و مبلغ قابل دانلود است.
             دیسکت همین مرحله با اصلاحات پیش‌پردازش و سیاح قابل دانلود است.
           </p>
           <div className="flex flex-wrap gap-2 items-center">
-            <button type="button" className="btn btn-ghost" onClick={() => goToStep("moheb")}>
+            <button type="button" className="btn btn-ghost" onClick={() => goToStep("zihesab")}>
               قبلی
             </button>
             <button

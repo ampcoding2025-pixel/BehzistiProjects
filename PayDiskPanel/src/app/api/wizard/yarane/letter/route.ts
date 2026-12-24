@@ -2,6 +2,8 @@ import { getEffectiveAccess } from "@/lib/auth/access";
 import { forbidden, getSessionUser, unauthorized } from "@/lib/auth/http";
 import { ensureActiveTarget } from "@/lib/db/pool";
 import { buildYaraneLetterDocx } from "@/lib/lab/yarane-letter-docx";
+import { isZihesabApproved } from "@/lib/lab/zihesab-approval";
+import { yaraneTransactionWrittenToMain } from "@/lib/lab/yarane-schedule";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -19,6 +21,20 @@ export async function GET(req: Request) {
     return Response.json({ ok: false, message: "trId نامعتبر" }, { status: 400 });
   }
   try {
+    const written = await yaraneTransactionWrittenToMain(trId);
+    if (!written) {
+      return Response.json(
+        { ok: false, message: "نامه پس از نوشتن در جدول اصلی و تایید ذی‌حساب ساخته می‌شود" },
+        { status: 400 },
+      );
+    }
+    const zihesabApproved = await isZihesabApproved("yarane", trId);
+    if (!zihesabApproved) {
+      return Response.json(
+        { ok: false, message: "ابتدا تایید ذی‌حساب را انجام دهید" },
+        { status: 400 },
+      );
+    }
     const buf = await buildYaraneLetterDocx(trId);
     const filename = `yarane-letter-${trId}.docx`;
     return new Response(new Uint8Array(buf), {

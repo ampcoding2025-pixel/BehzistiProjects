@@ -49,7 +49,7 @@ export function isKnownYaraneSupply(supplyLocationId: number) {
 
 /**
  * Yarane pipeline:
- * preprocess → Sayah → draft calc → report → سامانه محب → ارسال نامه → آماده پرداخت
+ * preprocess → Sayah → draft calc → report → سامانه محب → تایید ذی‌حساب → ارسال نامه → آماده پرداخت
  * Diskette download stays available on every step after calculation.
  */
 export const WIZARD_STEPS = [
@@ -59,7 +59,8 @@ export const WIZARD_STEPS = [
   { id: "sayahMatch", label: "تطبیق شبا", optional: false },
   { id: "calculate", label: "محاسبه پیش‌نویس", optional: false },
   { id: "report", label: "گزارش پیش‌نویس", optional: false },
-  { id: "moheb", label: "سامانه محب", optional: true },
+  { id: "moheb", label: "سامانه محب", optional: false },
+  { id: "zihesab", label: "تایید ذی‌حساب", optional: false },
   { id: "letterSend", label: "ارسال نامه", optional: false },
   { id: "readyPay", label: "آماده پرداخت", optional: false },
 ] as const;
@@ -82,8 +83,10 @@ export function inferWizardStep(opts: {
   payedRows: number;
   key2?: string | null;
   approved?: boolean;
+  zihesabApproved?: boolean;
 }): WizardStepId {
   const hasList = opts.key2 != null && String(opts.key2).trim() !== "";
+  if ((opts.approved || hasList) && opts.zihesabApproved === false) return "zihesab";
   if (opts.approved || hasList) return "readyPay";
   if (Number(opts.payedRows) > 0) return "moheb";
   return "shebaPreprocess";

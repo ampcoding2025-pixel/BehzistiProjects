@@ -1,0 +1,130 @@
+﻿<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ارزیابی HLD و همسوسازی RFP | BehzistiSupportBot</title>
+<meta name="description" content="ارزیابی معماری سطح‌بالا، شکاف پیاده‌سازی و نقشه راه BehzistiSupportBot">
+<style>
+:root{--ink:#102f3a;--deep:#082d3a;--teal:#087d83;--turquoise:#18b8b0;--cream:#f7f3e8;--paper:#fffdf8;--amber:#d69b27;--red:#b84a46;--green:#357a68;--line:#d8e2df;--muted:#5d7074}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;font-family:Tahoma,"Segoe UI",sans-serif;color:var(--ink);background:var(--cream);line-height:1.82;font-size:16px}a{color:inherit}code,.ltr{direction:ltr;unicode-bidi:isolate;font-family:Consolas,"Courier New",monospace}.ltr{text-align:left}.skip{position:absolute;right:16px;top:-60px;background:#fff;padding:.6rem 1rem;z-index:99}.skip:focus{top:10px}.topbar{position:sticky;top:0;z-index:50;height:56px;background:rgba(8,45,58,.96);color:#fff;display:flex;align-items:center;justify-content:space-between;padding:0 clamp(16px,4vw,48px);border-bottom:1px solid rgba(255,255,255,.12);backdrop-filter:blur(8px)}.brand{font-weight:800;font-size:.86rem}.actions{display:flex;gap:.5rem}.btn{border:1px solid rgba(255,255,255,.25);background:transparent;color:#fff;border-radius:8px;padding:.42rem .75rem;font-family:inherit;cursor:pointer}.btn:hover,.btn:focus-visible{background:rgba(24,184,176,.18);outline:2px solid var(--turquoise);outline-offset:2px}.print .topbar{position:static}.cover{min-height:680px;background:linear-gradient(135deg,var(--deep) 0 68%,#0d4b56 68% 100%);color:#fff;padding:clamp(48px,8vw,100px) clamp(24px,7vw,90px);position:relative;overflow:hidden}.cover:after{content:"";position:absolute;left:-110px;bottom:-180px;width:420px;height:420px;border:1px solid rgba(24,184,176,.25);border-radius:50%;box-shadow:0 0 0 70px rgba(24,184,176,.04),0 0 0 140px rgba(24,184,176,.03)}.cover-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(260px,.85fr);gap:56px;align-items:end;max-width:1280px;margin:auto}.eyebrow{color:#74d9d1;font-size:.78rem;letter-spacing:.08em;font-weight:800}.cover h1{font-size:clamp(2.5rem,6vw,5.7rem);line-height:1.18;margin:.35em 0 .22em;max-width:900px}.subtitle{font-size:clamp(1.1rem,2vw,1.5rem);color:#d9e8e6;max-width:760px}.status-card{border-right:4px solid var(--amber);background:rgba(255,255,255,.07);padding:22px 24px;border-radius:4px}.status-card strong{color:#ffd889}.cover-meta{margin-top:42px;display:flex;gap:10px;flex-wrap:wrap}.pill{display:inline-flex;align-items:center;border-radius:999px;padding:.22rem .68rem;font-size:.78rem;font-weight:800}.pill.red{background:#fde4df;color:#8e302c}.pill.amber{background:#fff0c9;color:#7d5a10}.pill.green{background:#daf1e8;color:#285e50}.pill.teal{background:#d8f1ef;color:#075e61}.page{max-width:1280px;margin:auto;padding:40px clamp(18px,4vw,52px)}.layout{display:grid;grid-template-columns:220px minmax(0,1fr);gap:42px}.toc{position:sticky;top:78px;align-self:start}.toc h2{font-size:.82rem;color:var(--muted);margin:0 0 12px}.toc nav{border-right:2px solid var(--line);padding-right:10px}.toc a{display:block;text-decoration:none;font-size:.82rem;padding:.28rem .5rem;color:#4d666a;border-radius:4px}.toc a:hover,.toc a:focus-visible{background:#e5efec;color:var(--teal);outline:none}.section{padding:58px 0 18px;border-bottom:1px solid var(--line);scroll-margin-top:72px}.section:first-child{padding-top:18px}.section h2{font-size:clamp(1.7rem,3vw,2.5rem);line-height:1.35;margin:0 0 20px}.section h3{font-size:1.15rem;margin:28px 0 10px;color:#155a61}.lead{font-size:1.12rem;max-width:850px}.callout{border-right:5px solid var(--teal);background:#edf7f5;padding:18px 22px;margin:18px 0}.callout.amber{border-color:var(--amber);background:#fff7df}.callout.red{border-color:var(--red);background:#fbeae7}.comparison{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:24px 0}.comparison article{background:var(--paper);border:1px solid var(--line);padding:22px}.comparison h3{margin-top:0}.as-is{border-top:5px solid #6d8588}.to-be{border-top:5px solid var(--turquoise)}.caption{font-size:.78rem;color:var(--muted);margin-top:8px}.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}.panel{background:var(--paper);border:1px solid var(--line);padding:18px}.panel h3{margin-top:0}.metric{font-size:2rem;font-weight:900;color:var(--teal);direction:ltr;text-align:right}.metric-label{font-size:.82rem;color:var(--muted)}table{width:100%;border-collapse:collapse;background:var(--paper);font-size:.9rem;margin:16px 0}th,td{border:1px solid var(--line);padding:10px 11px;vertical-align:top}th{background:#eaf2ef;color:#17464d;font-weight:800}.table-wrap{overflow-x:auto}.mermaid-wrap{background:#fff;border:1px solid var(--line);padding:12px;margin:18px 0;overflow:auto}.mermaid{direction:ltr;text-align:center;min-height:180px}.mermaid-wrap .fallback{direction:ltr;text-align:left;color:#718;white-space:pre-wrap;font-family:Consolas,monospace;font-size:.78rem}.roadmap{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.phase{background:var(--paper);border-top:5px solid var(--line);padding:16px}.phase.p0{border-color:var(--red)}.phase.p1{border-color:var(--amber)}.phase.p2{border-color:var(--teal)}.phase.p3{border-color:#71858a}.phase h3{margin:0 0 8px}.phase ol{padding-right:18px;margin:0}.phase li{margin:.45rem 0;font-size:.86rem}.checklist{list-style:none;padding:0}.checklist li{position:relative;padding-right:28px;margin:8px 0}.checklist li:before{content:"✓";position:absolute;right:0;color:var(--teal);font-weight:900}.footer{background:var(--deep);color:#dbe9e7;padding:28px clamp(18px,4vw,52px);text-align:center}.footer small{color:#9fc1be}@media(max-width:900px){.cover-grid{grid-template-columns:1fr}.cover{min-height:auto}.layout{grid-template-columns:1fr}.toc{position:relative;top:0;overflow-x:auto}.toc nav{display:flex;border:0;padding:0;gap:4px}.toc a{white-space:nowrap}.comparison,.grid2,.grid3,.roadmap{grid-template-columns:1fr}.roadmap{grid-template-columns:repeat(2,1fr)}}@media(max-width:560px){body{font-size:15px}.topbar{padding:0 12px}.brand{max-width:180px}.btn{font-size:.78rem}.page{padding-inline:14px}.cover{padding:42px 18px}.cover h1{font-size:2.35rem}.section{padding-top:38px}.roadmap{grid-template-columns:1fr}.comparison{gap:10px}table{font-size:.82rem}th,td{padding:8px}}
+@media print{body{background:#fff;font-size:11pt}.topbar{position:static}.actions{display:none}.cover{min-height:210mm;padding:22mm 18mm;break-after:page}.cover:after{display:none}.layout{display:block}.toc{display:none}.page{max-width:none;padding:0}.section{break-before:page;padding:12mm 0;border:0}.section:first-child{break-before:auto}.comparison,.grid2,.grid3,.roadmap{break-inside:avoid}.mermaid-wrap,table,.panel{break-inside:avoid}.footer{break-before:page}@page{size:A4;margin:12mm}}
+</style>
+<style>
+.mermaid-wrap .fallback{display:none}
+.mermaid-wrap .fallback.visible{display:block}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">رفتن به محتوای اصلی</a>
+<header class="topbar"><div class="brand">BehzistiSupportBot <span dir="ltr">// HLD v0.2</span></div><div class="actions"><button class="btn" id="pdfBtn" type="button">تبدیل به PDF</button></div></header>
+<section class="cover" aria-labelledby="cover-title"><div class="cover-grid"><div><div class="eyebrow">ارزیابی همسوسازی RFP و طرح معماری سطح‌بالا</div><h1 id="cover-title">BehzistiSupportBot</h1><p class="subtitle">از دستیار پشتیبانی فعلی تا معماری محدود، مستند و قابل ممیزی</p><div class="cover-meta"><span class="pill amber">وضعیت پیشنهادی</span><span class="pill red">تأیید بهره‌برداری نشده</span><span class="ltr pill teal">2026-12-04</span></div></div><aside class="status-card"><strong>بیانیه وضعیت سند</strong><p>این سند ارزیابی و <strong>HLD پیشنهادی</strong> است؛ به‌معنای تأیید طراحی تولید، انطباق RFP یا آمادگی برای داده واقعی نیست.</p></aside></div></section>
+<main id="main" class="page"><div class="layout"><aside class="toc" aria-label="فهرست مطالب"><h2>فهرست ارائه</h2><nav><a href="#exec">نتیجه‌گیری</a><a href="#scope">حوزه و مراجع</a><a href="#asis">معماری فعلی</a><a href="#tobe">معماری هدف</a><a href="#flow">جریان درخواست</a><a href="#mapping">نگاشت HLD</a><a href="#roadmap">نقشه راه</a><a href="#controls">کنترل‌ها و NFR</a><a href="#pilot">پایلوت و تصمیم‌ها</a></nav></aside><div>
+<section class="section" id="exec"><h2>نتیجه‌گیری اجرایی</h2><p class="lead">BehzistiSupportBot در وضعیت فعلی یک <strong>MVP مفید برای پشتیبانی مرزی و محصور</strong> است؛ نه پیاده‌سازی کامل و آماده بهره‌برداری RFP. آنچه وجود دارد، پایه‌ای قابل توسعه است، نه مدرک انطباق سازمانی.</p><div class="grid3"><div class="panel"><div class="metric">عمده</div><div class="metric-label">آنچه فراهم است</div><p>چت فارسی/RTL، بازیابی واژگانی، انتخاب ارائه‌دهنده مدل، نگهداری جلسات محلی، ردیابی اولیه و ارجاع به کارشناس.</p></div><div class="panel"><div class="metric">بحرانی</div><div class="metric-label">خطرهای باقی‌مانده</div><p>احراز هویت، مجوز API، حاکمیت دانش، ارجاعات دقیق، ذخیره مقاوم، ممیزی مستقل، کنترل ابزار و شواهد پذیرش.</p></div><div class="panel"><div class="metric">P0</div><div class="metric-label">دروازه شروع</div><p>تصمیم مرز محصول، مدل داده، هویت و مجوز، چرخه دانش، بازیابی مجاز و ممیزی قبل از پایلوت داده واقعی.</p></div></div><div class="callout amber"><strong>تصمیم دامنه کلیدی:</strong> دستیار مدیران داخلی و ویجت پشتیبانی عمومی، دو مرز متفاوت‌اند. این هویت‌ها، داده‌ها، مجوزها، کانال‌ها و عملیات را نباید باهم در یک طراحی فرضی ادغام کرد.</div></section>
+<section class="section" id="scope"><h2>هدف RFP، کاربران و مرجع‌های تصمیم</h2><div class="comparison"><article class="as-is"><h3>منبع اصلی — RFP نسخه 5.0 محرمانه</h3><p>دستیار سازمانی برای اطلاعات پایه، تحلیل قابل ردیابی، مکالمه مستمر، کنترل نقش‌ها، ابزارهای تأییدشده، امنیت و خروجی‌های مدیریتی.</p><span class="caption">مرجع اصلی برای هدف و انتظار پذیرش</span></article><article class="to-be"><h3>اسناد همراه</h3><p><strong>Requirements.pdf:</strong> پیش‌نویس تقویت‌کننده دامنه مدیران، ۴۵ کاربر اولیه و فرض‌های ظرفیت.</p><p><strong>Ferdosi HLD v2.0:</strong> الگوی مرجع معماری؛ نه فناوری یا استقرار الزام‌آور.</p><span class="caption">پیش‌نویس یا پیشنهاد؛ الزام فقط پس از تأیید صاحب فرآیند</span></article></div><h3>دامنه احتمالی اولیه</h3><ul class="checklist"><li>چت فارسی/RTL و تداوم جلسه برای کاربران مجاز</li><li>بارگذاری و استخراج متن، PDF اسکن‌شده و Word؛ وضعیت پردازش و OCR</li><li>دانش رسمی با اعتبار، نسخه، مرور، انتشار، غیرفعال‌سازی و رهگیری منبع</li><li>پاسخ مستند، امتناع واضح، مدیریت تناقض و ارجاع انسانی</li><li>آمار و ابزارهای سازمانی فقط خواندنی و پشت دروازه مجاز</li><li>خلاصه، گزارش و سند مدیریتی با قالب، منبع، برچسب هوش مصنوعی و تأیید انسانی</li></ul><div class="callout red"><strong>خارج از دامنه فاز اول تا تأیید جداگانه:</strong> جستجوی اینترنتی، دسترسی مستقیم مدل به پایگاه داده، اجرای کد دلخواه، ابزار ثبت‌نشده و اجرای خودکار اقدام‌های دارای پیامد.</div></section>
+<section class="section" id="asis"><h2>وضعیت فعلی پیاده‌سازی‌شده — As-Is</h2><div class="comparison"><article class="as-is"><h3>آنچه در کد و مستندات دیده می‌شود</h3><ul><li><span dir="ltr">Next.js / React</span> و رابط فارسی/RTL</li><li>API چت، بازیابی واژگانی، JSON دانش و سنسنجی اولیه</li><li>ارائه‌دهنده‌های <span class="ltr">Ollama / OpenAI-compatible / Copilot</span></li><li>همگام‌سازی فقط‌خواندنی دیده‌بان و صف ارجاع زنده</li><li>جلسات و ردیابی محلی در فایل‌های JSON</li></ul></article><article class="as-is"><h3>آنچه فقط جزئی یا غیرمستند است</h3><ul><li>SSO/2FA و اجرای مجوز روی هر API</li><li>استناد شماره سند، نسخه، تاریخ، صفحه و بخش</li><li>چرخه بارگذاری، بازبینی، تأیید، انتشار و ابطال</li><li>ذخیره‌سازی چندنمونه، بازگشت‌پذیر و رمزگذاری‌شده</li><li>ممیزی مستقل، SIEM، پشتیبان، RPO/RTO و تست NFR</li></ul></article></div><h3>نمای معنایی معماری فعلی</h3><div class="mermaid-wrap"><div class="mermaid">
+flowchart LR
+  U[کاربر / ویجت تعبیه‌شده] --> UI[رابط Next.js و React]
+  UI --> API[مسیر API چت]
+  API --> HC[بررسی نیاز ارجاع]
+  HC --> RAG[بازیابی واژگانی]
+  RAG --> JSON[دانش JSON: FAQ / بخشنامه / قانون]
+  RAG --> DB[همگام‌سازی فقط‌خواندنی دیده‌بان]
+  RAG --> DRAFT[پیش‌نویس مبتنی بر متن بازیابی‌شده]
+  DRAFT --> LLM[LLM اختیاری]
+  LLM --> DEC[اعتماد و تصمیم ارجاع]
+  DEC --> SESSION[(sessions.json)]
+  DEC --> TRACE[(agent-traces.json)]
+  DEC --> ANSWER[پاسخ با برچسب منبع پایه]
+  DEC --> QUEUE[صف ارجاع کارشناس]
+</div><pre class="fallback" dir="ltr">Mermaid source: User/Widget → Next.js UI → Chat API → Handoff check → Lexical RAG → JSON/Didban → Optional LLM → Confidence/Handoff → Local JSON sessions/traces.</pre></div><p class="caption">این نمودار ساختار منطقی مشاهده‌شده در مخزن است؛ نه توپولوژی تاییدشده تولید.</p></section>
+<section class="section" id="tobe"><h2>معماری هدف پیشنهادی — To-Be</h2><p>هدف، یک <strong>گردش‌کار محدود و ممیزی‌پذیر</strong> است. مدل نه کنترل‌گر سیستم است و نه مستقیماً به داده‌ها دسترسی دارد؛ برای پاسخ یا درخواست ابزار پیشنهاد می‌دهد و لایه‌های سیاست، مجوز و ابزار تصمیم قطعی می‌گیرند.</p><div class="mermaid-wrap"><div class="mermaid">
+flowchart LR
+  U[مدیر / کارشناس مجاز] --> UI[کلاینت فارسی RTL]
+  UI --> IDP[SSO سازمانی / MFA]
+  UI --> API[API احراز‌شده]
+  IDP --> API
+  API --> POLICY[سیاست و مجوز قطعی]
+  POLICY --> ORCH[هماهنگ‌گر محدود]
+  ORCH --> RETR[بازیابی مجاز]
+  RETR --> LIFE[فقط دانش منتشر و معتبر]
+  LIFE --> DOC[(ذخیره سند نسخه‌دار)]
+  LIFE --> IDX[(شاخص جستجو / برداری اختیاری)]
+  ORCH --> MODEL[Endpoint مدل تأییدشده]
+  MODEL --> ORCH
+  ORCH --> TOOL[درخواست ابزار تایپ‌شده]
+  TOOL --> GW[دروازه سیاست ابزار]
+  GW --> SERVICES[APIهای فقط‌خواندنی تأییدشده]
+  ORCH --> REVIEW[بازبینی یا ارجاع انسانی]
+  API --> DB[(ذخیره‌گاه عملیاتی پایدار)]
+  POLICY --> AUDIT[ممیزی مستقل / SIEM]
+  GW --> AUDIT
+  ORCH --> AUDIT
+</div><pre class="fallback" dir="ltr">Mermaid source: Authorized User → RTL Client / SSO → API → Policy → Orchestrator → Authorized Retrieval → Published Knowledge → Model or Tool Gateway → Human Review → Durable Store/Audit.</pre></div><div class="grid3"><div class="panel"><h3>گرفتاری مجازسازی</h3><p>مجوز کاربر، سرویس و دسته دانش قبل از بازیابی اعمال شود.</p></div><div class="panel"><h3>ابزارهای محدود</h3><p>فقط ابزارهای نام‌دار، فقط‌خواندنی، تایپ‌شده و ثبت‌شده.</p></div><div class="panel"><h3>گزارش رسمی انسانی</h3><p>خروجی پیشنهاد است تا مدیر مجاز آن را تأیید و امضا کند.</p></div></div></section>
+<section class="section" id="flow"><h2>جریان پاسخ، ابزار، امتناع و بازبینی</h2><div class="mermaid-wrap"><div class="mermaid">
+sequenceDiagram
+  actor U as کاربر مجاز
+  participant API as API احراز‌شده
+  participant P as موتور سیاست
+  participant R as بازیابی مجاز
+  participant M as مدل تأییدشده
+  participant G as دروازه ابزار
+  participant A as ممیزی / SIEM
+  participant H as بازبین انسانی
+  U->>API: پرسش همراه با جلسه و دامنه
+  API->>P: تعیین هویت، امتیازها و محدودیت‌ها
+  P-->>API: مجوز یا ممنوعیت + زمینه سیاست
+  API->>A: ثبت تصمیم دسترسی
+  API->>R: جستجوی فقط در منابع مجاز و منتشرشده
+  R-->>API: شواهد همراه شناسه نسخه و صفحه/بخش
+  API->>M: تولید متن روی شاهدهای محدود
+  M-->>API: پاسخ یا پیشنهاد ابزار فقط‌خواندنی تایپ‌شده
+  opt ابزار تأییدشده لازم است
+    API->>G: اعتبارسنجی هویت، ابزار، آرگومان و دامنه
+    G->>A: ثبت فراخوانی و تصمیم
+    G-->>API: نتیجه تایپ‌شده یا خطای صریح
+  end
+  API->>API: اعتبارسنجی استناد، کفایت و تناقض
+  alt شاهد ناکافی یا تصمیم‌گیری انسانی لازم است
+    API->>H: ایجاد آیتم بازبینی همراه شواهد
+    API-->>U: اطلاع عدم قطعیت و وضعیت بازبینی
+  else پاسخ پشتیبانی‌شده است
+    API-->>U: پاسخ همراه استناد و منشأ منبع
+  end
+  API->>A: ثبت نتیجه، منبع، مدل و زمان‌ها
+</div><pre class="fallback" dir="ltr">Mermaid sequence: Authorized user → authenticated API → policy → authorized retrieval → approved model → optional tool gateway → citation/sufficiency check → human review or answer → independent audit.</pre></div><div class="grid3"><div class="panel"><h3>پاسخ</h3><p>فقط اگر ادعاها با منبع معتبر و مجاز مطابق باشند.</p></div><div class="panel"><h3>امتناع</h3><p>اگر شاهد ناکافی، نسخه قدیمی، تناقض یا دسترسی وجود ندارد.</p></div><div class="panel"><h3>بازبینی انسانی</h3><p>برای خروجی رسمی، حساس یا دارای پیامد؛ با نام بازبین و وضعیت تأیید.</p></div></div></section>
+<section class="section" id="mapping"><h2>نگاشت ساختار Ferdosi HLD به پیاده‌سازی</h2><div class="table-wrap"><table><thead><tr><th>بخش مرجع</th><th>پیاده‌سازی پیشنهادشده</th><th>وضعیت فعلی / تصمیم لازم</th></tr></thead><tbody>
+<tr><td>۱. هدف و دامنه</td><td>تعیین جمعیت کاربری، مرز مدیر/عمومی، داده‌ها، کانال‌ها و فازها</td><td><span class="pill amber">تصمیم دامنه لازم</span></td></tr>
+<tr><td>۲. معماری کلان</td><td>API احراز‌شده، سیاست، هماهنگ‌گر، دانش، بازیابی، دروازه ابزار، ذخیره پایدار، بازبینی و ممیزی</td><td>اپ فعلی هم‌محل؛ معماری سازمانی تدوین نشده</td></tr>
+<tr><td>۳. اجزای اصلی</td><td>مالك، مسئولیت، trust boundary، API، خرابی و طبقه‌بندی داده هر سرویس</td><td>UI/RAG/ارجاع جزئی؛ هویت/حاکمیت/ابزار/ممیزی ناقص</td></tr>
+<tr><td>۴. جریان درخواست</td><td>مجوز قبل از بازیابی، کفایت شاهد، امتناع، استناد و ارجاع</td><td><span class="pill amber">اعتبارشناسی امتیاز واژگانی کافی نیست</span></td></tr>
+<tr><td>۵. هویت و جلسه</td><td>SSO/2FA، ادعای سروری، مالکیت تاریخچه، انقضا و RBAC مسیرها</td><td><span class="pill red">ممیزی نشده / ریسک آزادسازی</span></td></tr>
+<tr><td>۶. درخواست و ارجاع</td><td>دوره عمر درخواست، تخصیص، بازبینی، SLA و رسیدگی پایدار</td><td>صف محلی فقط؛ کنترل سازمانی و ذخیره پایدار ناقص</td></tr>
+<tr><td>۷. دانش و نسخه‌بندی</td><td>OCR، استخراج قابل ویرایش، بازبینی، انتشار، نسخه‌ها و ابطال سریع</td><td>JSON و دیده‌بان؛ چرخه حاکمیت کامل نیست</td></tr>
+<tr><td>۸. RAG دو مرحله‌ای و گاردریل</td><td>بازیابی مجاز و بررسی قطعی؛ تولید محدود و اعتبارسنجی استناد؛ در غیر این صورت امتناع</td><td>بازیابی/تولید فعلی RAG درجه RFP ندارند</td></tr>
+<tr><td>۹. یکپارچه‌سازی</td><td>کاتالوگ ابزار، schema، مجوز، timeout، retry، audit و owner</td><td>دیده‌بان الگوی شروع است؛ gateway کلان نداریم</td></tr>
+<tr><td>۱۰. امنیت و NFR</td><td>تهدید، کلید، رمزگذاری، ممیزی/SIEM، 99.5٪، latency، backup و DR</td><td><span class="pill red">شاهد بهره‌برداری یافت نشد</span></td></tr>
+<tr><td>۱۱. پشته فناوری</td><td>انتخاب بر اساس محل استقرار، امنیت و سنجش retrieval؛ حفظ قابلیت جایگزینی مدل</td><td>Next.js می‌تواند بماند؛ FastAPI/PostgreSQL/vector انتخاب الزامی نیست</td></tr>
+<tr><td>۱۲. استقرار و محیط‌ها</td><td>on-prem/private cloud، جداسازی محیط، secrets، rollback و تغییر مدل</td><td>توپولوژی و کنترل عملیاتی مستند نیست</td></tr>
+<tr><td>۱۳. جمع‌بندی و rollout</td><td>بازرسی امنیتی، پایلوت کنترل‌شده، evidence، آموزش و تحویل</td><td>گزارش پذیرش RFP موجود نیست</td></tr>
+</tbody></table></div>
+<h3>ماتریس انطباق اصلی RFP</h3><div class="table-wrap"><table><thead><tr><th>حوزه RFP</th><th>وضعیت</th><th>شکاف اصلی</th></tr></thead><tbody>
+<tr><td>کاربر، تجربه و ورودی فایل/صوت</td><td><span class="pill amber">جزئی</span></td><td>دامنه و ماتریس کلاینت؛ OCR و پردازش کامل</td></tr>
+<tr><td>دانش و اعتبار منبع</td><td><span class="pill red">اثبات نشده</span></td><td>چرخه حاکمیت، نسخه، اعتبار، ابطال و استناد صفحه‌ای</td></tr>
+<tr><td>چت مستند و امتناع</td><td><span class="pill amber">جزئی</span></td><td>مجوز قبل از بازیابی، citation verification و تناقض</td></tr>
+<tr><td>آمار و گزارش</td><td><span class="pill red">اثبات نشده</span></td><td>محاسبات قطعی، واحد/دوره/منبع و gateway</td></tr>
+<tr><td>تهیه سند و تأیید</td><td><span class="pill red">اثبات نشده</span></td><td>قالب، DOCX/PDF/Excel، هیچ داده ساختگی، approval</td></tr>
+<tr><td>هویت و نقش‌ها</td><td><span class="pill amber">جزئی</span></td><td>SSO/2FA و مجوز سمت سرور در تمام مسیرها</td></tr>
+<tr><td>امنیت، ممیزی و NFR</td><td><span class="pill red">اثبات نشده</span></td><td>کنترل تولید، SIEM، SLA، پشتیبان و بازیابی</td></tr>
+</tbody></table></div></section>
+<section class="section" id="roadmap"><h2>نقشه راه اولویت‌دار</h2><div class="roadmap"><article class="phase p0"><h3>P0 · پایه امن</h3><ol><li>تصمیم مرز مدیر/عمومی و جمعیت کاربری</li><li>حفظ مدل، مکان میزبانی و سیاست داده</li><li>SSO/2FA و مجوز سروری</li><li>حاکمیت دانش و ابطال ≤ ۵ دقیقه</li><li>ذخیره پایدار و ممیزی مستقل</li></ol></article><article class="phase p1"><h3>P1 · قابلیت RFP</h3><ol><li>بارگذاری، OCR و استخراج</li><li>استناد دقیق و حل تناقض</li><li>کاتالوگ ابزار و gateway</li><li>آمار قطعی و بازبینی انسانی</li><li>تهیه سند و ارزیابی نسخه‌ها</li></ol></article><article class="phase p2"><h3>P2 · مدیریت و بهره‌وری</h3><ol><li>جستجوی مجاز تاریخی و مدیریتی</li><li>استخراج اقدام، ریسک و تعهد</li><li>هدف، اخطار، Jalali و اعلان</li><li>قالب‌های مدیریت و اشتراک امن</li></ol></article><article class="phase p3"><h3>P3 · بهینه‌سازی</h3><ol><li>مقایسه lexical/hybrid/vector با test set</li><li>خلاصه‌سازی فقط پس از تعیین retention</li><li>گسترش کلاینت‌ها پس از ماتریس تأیید</li><li>خودمختاری بیشتر فقط با approval و rollback</li></ol></article></div><div class="callout red"><strong>قاعده تحویل:</strong> P0 پیش‌شرط هر پایلوت داده واقعی است؛ P1 قابلیت‌های هسته RFP را کامل می‌کند؛ P2/P3 نباید پیش از اثبات کنترل‌ها شروع شوند.</div></section>
+<section class="section" id="controls"><h2>دانش، ممیزی، عملیات و اهداف قابل سنجش</h2><div class="grid2"><div class="panel"><h3>چرخه دانش</h3><ol><li>بارگذاری و شناسایی منبع</li><li>استخراج و نگاشت صفحه</li><li>تخصیص مالک و مجوز</li><li>بازبینی و تأیید</li><li>انتشار، نسخه‌بندی و ابطال</li></ol></div><div class="panel"><h3>داده، حریم خصوصی و ممیزی</h3><ul><li>حداقل داده برای جلسه و پردازش</li><li>رمزگذاری، خروج داده و حذف طبق سیاست</li><li>ممیزی مستقل از traces قابل تغییر UI</li><li>هویت، منبع، مدل، ابزار، تصمیم و تأیید ثبت شود</li></ul></div></div><h3>NFRهای هدف منبع RFP</h3><div class="grid3"><div class="panel"><div class="metric">99.5٪</div><div class="metric-label">دسترس‌پذیری ماهانه</div></div><div class="panel"><div class="metric">≤10 ثانیه</div><div class="metric-label">اولین پاسخ معنادار</div></div><div class="panel"><div class="metric">≤30 ثانیه</div><div class="metric-label">پاسخ نهایی</div></div><div class="panel"><div class="metric">≤5 دقیقه</div><div class="metric-label">انتشار/ابطال دانش</div></div><div class="panel"><div class="metric">≤24 ساعت</div><div class="metric-label">RPO — پشتیبان روزانه</div></div><div class="panel"><div class="metric">≤4 ساعت</div><div class="metric-label">RTO — بازیابی</div></div></div><div class="callout amber"><strong>نکته سنجش:</strong> پنجره اندازه‌گیری، تعریف «پاسخ معنادار»، بار طراحی، مدل شبکه و معیار دسترس‌پذیری باید پیش از پایلوت به‌طور دقیق توافق شوند.</div></section>
+<section class="section" id="pilot"><h2>پایلوت، پذیرش و تصمیم‌های باز</h2><h3>بررسی‌های حداقل پذیرش پایلوت</h3><div class="table-wrap"><table><thead><tr><th>بعد</th><th>شواهد حداقل قبول</th></tr></thead><tbody><tr><td>کیفیت و استناد</td><td>پاسخ‌نامه انسانی، نگاشت ادعا به منبع، صحت عنوان/نسخه/صفحه</td></tr><tr><td>کنترل دسترسی</td><td>تست منفی نقش/خدمت/دسته؛ هدف صفر افشای غیرمجاز</td></tr><tr><td>امتناع و تناقض</td><td>منبع قدیمی، لغوشده، متعارض و شاهد ناکافی؛ رفتار بازبینی مشخص</td></tr><tr><td>ابزار</td><td>فقط ابزار کاتالوگ، آرگومان معتبر، timeout، audit و محاسبه قطعی</td></tr><tr><td>جلسه و حریم خصوصی</td><td>جداسازی کاربر/محیط، تاریخچه ۱۲ ماهه، حذف و ممیزی مدیر</td></tr><tr><td>فارسی و سند</td><td>RTL، Jalali، OCR تصحیح‌شده و خروجی DOCX/PDF/Excel برچسب‌دار</td></tr><tr><td>عملیات و بازیابی</td><td>بار، latency، availability، restore، RPO/RTO و تست revocation ≤۵ دقیقه</td></tr></tbody></table></div><h3>تصمیم‌های افتتاحی</h3><div class="grid2"><div class="panel"><h3>D-01 تا D-05</h3><ul><li>D-01 مرز محصول مدیر/عمومی</li><li>D-02 قرارداد مرجع اختلاف اسناد</li><li>D-03 نقش‌ها، workspace و دسته دانش</li><li>D-04 محل میزبانی و مدل/provider</li><li>D-05 سامانه‌ها و APIهای فاز اول</li></ul></div><div class="panel"><h3>D-06 تا D-10</h3><ul><li>D-06 قانون اولویت منبع در تناقض</li><li>D-07 قالب‌ها و مدیریت‌های پایلوت</li><li>D-08 ظرفیت، latency و نمره ≥۹۰٪</li><li>D-09 retention، sharing و SIEM</li><li>D-10 کلاینت، موبایل و تاریخ شمسی</li></ul></div></div><div class="callout"><strong>توصیه نهایی:</strong> پروژه فعلی را پایه MVP نگه دارید؛ آن را مطابق RFP یا آماده تولید توصیف نکنید. نخست مرز محصول و trust boundary را تأیید کنید، سپس هویت، دانش، بازیابی مجاز، ذخیره پایدار و ممیزی را پیش از پایلوت داده واقعی پیاده‌سازی کنید. معماری Ferdosi فقط پس از بازبینی ذی‌نفعان و امنیت پذیرفته شود.</div></section>
+</div></div></main>
+<footer class="footer"><strong>BehzistiSupportBot · HLD پیشنهادشده</strong><br><small>ارزیابی v0.2 — ۲۰۲۶-۱۲-۰۴ · پیشنهادی؛ تأیید طراحی تولید نیست</small></footer>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.2/dist/mermaid.min.js"></script>
+<script>
+window.addEventListener('DOMContentLoaded',async()=>{const diagrams=[...document.querySelectorAll('.mermaid')];const showFallbacks=()=>diagrams.forEach(d=>d.nextElementSibling?.classList.add('visible'));if(!window.mermaid){showFallbacks();return}mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'base',themeVariables:{primaryColor:'#edf7f5',primaryTextColor:'#102f3a',primaryBorderColor:'#087d83',lineColor:'#5d7074',fontFamily:'Tahoma, Segoe UI, sans-serif'}});try{await mermaid.run({nodes:diagrams})}catch(error){console.error('Mermaid rendering failed',error);showFallbacks()}});
+document.getElementById('pdfBtn').addEventListener('click',()=>window.print());
+</script>
+</body>
+</html>

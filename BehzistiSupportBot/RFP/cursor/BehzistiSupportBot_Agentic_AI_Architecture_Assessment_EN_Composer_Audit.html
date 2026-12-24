@@ -1,0 +1,932 @@
+<!DOCTYPE html>
+<!DOCTYPE html>
+
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1" name="viewport"/>
+<meta content="light" name="color-scheme"/>
+<title>BehzistiSupportBot — Agentic AI Architecture Assessment (Composer Audit)</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=Manrope:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet"/>
+<style>
+:root{--ink:#17243a;--muted:#607087;--line:#e1e8f0;--paper:#fff;--canvas:#f3f6fa;--navy:#10243f;--blue:#2764c5;--teal:#087f83;--soft-blue:#edf4ff;--soft-teal:#eaf7f5;--soft-amber:#fff6e6;--soft-red:#fff0ef;--shadow:0 12px 36px rgba(20,42,72,.08)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--canvas);color:var(--ink);font:16px/1.72 "DM Sans",sans-serif}a{color:var(--blue)}.hero{background:radial-gradient(circle at 85% 20%,rgba(62,137,201,.32),transparent 30%),linear-gradient(125deg,#0d1e35,#183d63 62%,#176b75);color:white;padding:76px max(24px,calc((100% - 1120px)/2)) 68px}.eyebrow{text-transform:uppercase;letter-spacing:.16em;font-size:12px;font-weight:700;color:#9fd9e0}.hero h1{font:800 clamp(32px,5vw,54px)/1.12 Manrope,sans-serif;max-width:900px;margin:18px 0}.hero p{max-width:790px;color:#d5e4f2;font-size:18px}.hero .meta{display:flex;gap:12px;flex-wrap:wrap;margin-top:28px}.pill{border:1px solid #ffffff45;border-radius:999px;padding:6px 12px;font-size:12px;color:#e4f2fa}.layout{max-width:1200px;margin:32px auto;padding:0 22px;display:grid;grid-template-columns:245px minmax(0,1fr);gap:28px}.toc{position:sticky;top:20px;align-self:start;background:white;border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:var(--shadow);max-height:calc(100vh - 40px);overflow:auto}.toc strong{display:block;font:700 13px Manrope;margin-bottom:12px;color:var(--navy)}.toc a{display:block;text-decoration:none;color:var(--muted);font-size:12px;padding:5px 7px;border-radius:7px;line-height:1.45}.toc a:hover{background:var(--soft-blue);color:var(--blue)}main{min-width:0;background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:clamp(22px,4vw,54px);box-shadow:var(--shadow)}h1,h2,h3,h4{font-family:Manrope,sans-serif;color:var(--navy);line-height:1.25}h1{font-size:2rem}h2{font-size:1.65rem;margin:2.5em 0 1em;padding-bottom:12px;border-bottom:1px solid var(--line)}h3{font-size:1.2rem;margin:1.8em 0 .7em}h4{font-size:1rem}p{margin:.75em 0}li{margin:.28em 0}strong{color:#17365a}blockquote{margin:22px 0;padding:16px 20px;border-left:4px solid var(--teal);background:var(--soft-teal);border-radius:0 10px 10px 0}table{width:100%;border-collapse:separate;border-spacing:0;margin:18px 0 26px;font-size:13px;line-height:1.55;border:1px solid var(--line);border-radius:11px;overflow:hidden;display:block;overflow-x:auto}thead{background:#edf3fa}th{font-weight:700;color:#183858;text-align:left}th,td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}tr:last-child td{border-bottom:0}tbody tr:nth-child(even){background:#fafbfd}code{font: .88em "JetBrains Mono",monospace;background:#eef2f7;padding:2px 5px;border-radius:5px;color:#284a70}pre{background:#101d2e;color:#e5eef8;padding:22px;border-radius:12px;overflow:auto;line-height:1.5;font:12px/1.55 "JetBrains Mono",monospace;margin:20px 0 28px}pre code{background:transparent;color:inherit;padding:0}.mermaid{background:#fbfdff;border:1px solid var(--line);border-radius:13px;padding:18px;margin:22px 0;overflow:auto;text-align:center}.mermaid svg{max-width:100%;height:auto}.status{font-size:11px;font-weight:700;border-radius:999px;padding:3px 8px;white-space:nowrap}.implemented{background:#e5f6ee;color:#176b45}.partial{background:#fff3d8;color:#8b5a00}.missing{background:#ffebea;color:#a33c36}.tobe{background:#e9f1ff;color:#285ba6}.callout{padding:18px 20px;border:1px solid #dce7f3;background:#f6f9fd;border-radius:12px;margin:20px 0}.phase{padding:20px;border:1px solid var(--line);border-radius:13px;margin:14px 0;background:#fcfdff}.phase h3{margin-top:0}.phase .tag{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--teal)}hr{border:0;border-top:1px solid var(--line);margin:32px 0}.footer{max-width:1200px;margin:0 auto 42px;padding:0 22px;color:#738197;font-size:12px;text-align:center}.top{position:fixed;right:22px;bottom:22px;background:var(--navy);color:white;text-decoration:none;border-radius:50px;padding:10px 15px;box-shadow:var(--shadow);font-size:12px}@media(max-width:900px){.layout{grid-template-columns:1fr}.toc{position:relative;top:auto;max-height:none}.hero{padding-top:48px}.toc a{display:inline-block;margin:2px}}@media print{body{background:white}.hero{padding:30px;background:#183d63!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}.layout{display:block;margin:0;max-width:none;padding:0}.toc,.top{display:none}main{border:0;box-shadow:none;padding:20px}h2{break-after:avoid}table,pre,.mermaid,.phase{break-inside:avoid}.footer{display:none}}
+
+/* Interactive diagrams and images */
+.diagram-shell{margin:22px 0 30px;border:1px solid #d6e1ee;border-radius:14px;background:#fff;overflow:hidden;box-shadow:0 5px 18px rgba(20,45,75,.06)}
+.diagram-toolbar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#f2f6fb;border-bottom:1px solid #d6e1ee;position:sticky;top:0;z-index:2}
+.diagram-toolbar button{border:1px solid #c6d4e4;background:#fff;color:#183858;border-radius:8px;padding:5px 11px;font-weight:700;cursor:pointer}
+.diagram-toolbar button:hover{background:#e8f1fb}.zoom-label{font-size:12px;color:#526579;min-width:48px}
+.diagram-viewport{height:min(76vh,820px);min-height:320px;overflow:auto;cursor:grab;overscroll-behavior:contain;background:#fbfdff;touch-action:pan-x pan-y}
+.diagram-viewport.dragging{cursor:grabbing;user-select:none}
+.diagram-canvas{display:inline-block;min-width:100%;transform-origin:top left;padding:16px;box-sizing:border-box}
+.diagram-canvas svg{display:block;max-width:none!important;height:auto!important;width:auto!important;min-width:760px;overflow:visible}
+.diagram-canvas .mermaid{border:0;background:transparent;padding:0;margin:0;overflow:visible;text-align:left}
+.diagram-canvas .mermaid svg{max-width:none!important}
+.interactive-image{position:relative;overflow:hidden}.interactive-image .image-viewport{height:min(78vh,850px);min-height:300px;overflow:auto;cursor:grab;background:#f7f9fc;touch-action:pan-x pan-y}.interactive-image .image-viewport.dragging{cursor:grabbing}.interactive-image .image-canvas{display:inline-block;transform-origin:top left;min-width:100%;padding:8px;box-sizing:border-box}.interactive-image img{display:block;max-width:none;width:100%;height:auto}.interactive-image .diagram-toolbar{border:1px solid #d6e1ee;border-radius:10px;margin-bottom:8px}
+@media(max-width:700px){.diagram-viewport{height:65vh;min-height:280px}.diagram-canvas svg{min-width:680px}.interactive-image .image-viewport{height:65vh}}
+@media print{.diagram-toolbar{display:none}.diagram-viewport,.interactive-image .image-viewport{height:auto;overflow:visible}.diagram-canvas,.interactive-image .image-canvas{transform:none!important}}
+
+/* Layout and complete-chart fit corrections */
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:26px;align-items:start;min-width:0}
+.layout>main{min-width:0;width:100%;position:relative;z-index:0}
+.layout>.toc{position:sticky;top:16px;z-index:1;min-width:0;width:100%;max-width:270px;justify-self:stretch}
+.diagram-viewport,.interactive-image .image-viewport{position:relative;max-width:100%;overscroll-behavior:contain;touch-action:pan-x pan-y;}
+.diagram-canvas,.interactive-image .image-canvas{transform:none!important;transform-origin:top left;}
+.diagram-canvas{width:max-content;min-width:0}
+.diagram-canvas svg{max-width:none!important}
+@media(max-width:900px){.layout{grid-template-columns:minmax(0,1fr);gap:16px}.layout>.toc{position:static;max-width:none;width:100%;max-height:none;order:0}.layout>main{order:1}}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+<style>
+.architecture-summary-figure{margin:2.5rem auto 1rem;max-width:1100px;padding:1rem;background:#fff;border:1px solid #dbe4ee;border-radius:16px;box-shadow:0 10px 28px rgba(15,35,60,.08)}
+.architecture-summary-figure img{display:block;width:100%;height:auto;border-radius:10px}
+.architecture-summary-figure figcaption{text-align:center;color:#526579;font-size:.92rem;margin-top:.7rem}
+@media print{.architecture-summary-figure{break-inside:avoid;box-shadow:none}}
+</style><style>
+/* Author credit and accessible text contrast */
+.author-byline{display:inline-flex;align-items:center;margin-top:1rem;padding:.42rem .85rem;border:1px solid rgba(255,255,255,.32);border-radius:999px;background:rgba(255,255,255,.12);color:#fff;font-size:.92rem;font-weight:700;letter-spacing:.01em}
+.hero .eyebrow,.hero h1,.hero p,.hero .pill{color:#fff}
+.hero p{color:#eaf2ff}
+th{background:#173b63!important;color:#fff!important}
+td,th{border-color:#d6e0ec}
+.callout,.note,.card,.panel,.architecture-summary-figure{color:#20334c}
+.callout strong,.note strong,.card h3,.panel h3{color:#123d68}
+.callout a,.note a,.card a,.panel a{color:#145bb8}
+.badge,.pill{font-weight:650}
+</style><style>
+
+/* Correct English report grid: sidebar occupies the narrow left column,
+   while the article uses all remaining width. */
+.layout{
+  direction:ltr !important;
+  display:grid !important;
+  grid-template-columns:270px minmax(0,1fr) !important;
+  gap:26px !important;
+  width:100%;
+  max-width:1450px;
+  margin:32px auto;
+  padding-inline:clamp(12px,2vw,24px);
+  align-items:start;
+}
+.layout > .toc{
+  grid-column:1;
+  grid-row:1;
+  position:sticky;
+  top:16px;
+  width:100%;
+  max-width:none;
+  min-width:0;
+  justify-self:stretch;
+  z-index:1;
+}
+.layout > main{
+  grid-column:2;
+  grid-row:1;
+  width:100%;
+  max-width:100%;
+  min-width:0;
+  justify-self:stretch;
+  position:relative;
+  z-index:0;
+}
+@media(max-width:900px){
+  .layout{
+    grid-template-columns:minmax(0,1fr) !important;
+    gap:16px;
+    padding-inline:12px;
+  }
+  .layout > .toc{
+    grid-column:1;
+    grid-row:1;
+    position:static;
+    width:100%;
+    max-width:none;
+    max-height:40vh;
+  }
+  .layout > main{
+    grid-column:1;
+    grid-row:2;
+    width:100%;
+    padding:clamp(14px,4vw,36px);
+  }
+}
+@media(max-width:480px){
+  .layout{margin:14px auto}
+  .layout > main{padding:14px}
+}
+
+</style></head>
+
+<body>
+<header class="hero" id="top">
+<div class="eyebrow">Software architecture assessment · independent audit</div>
+<h1>BehzistiSupportBot</h1>
+<p>Agentic AI Architecture Assessment against <em>Building Agentic AI Systems</em> (Chapters 1–12), companion chapter notebooks, Behzisti RFP v5.0, and DRAFT Requirements — As-Is evidence, To-Be target, and gaps that must be closed before enterprise acceptance.</p>
+<div class="meta">
+<span class="pill">As-Is vs. To-Be</span>
+<span class="pill">Book Ch. 1–12 audit</span>
+<span class="pill">Behzisti RFP v5.0</span>
+<span class="pill">DRAFT Requirements</span>
+<span class="pill">2026-12-05</span>
+</div>
+<div aria-label="Author" class="author-byline">Prepared by: Cursor Composer audit (repository evidence)</div>
+</header>
+<div class="layout">
+<nav aria-label="Table of contents" class="toc"><strong>CONTENTS</strong>
+<div id="toc-links">
+<a href="#1-executive-assessment">1. Executive assessment</a>
+<a href="#1-2-scope-decision">1.2 Scope decision</a>
+<a href="#2-existing-architecture">2. Existing architecture (As-Is)</a>
+<a href="#2-1-existing-technology-stack">2.1 Technology stack</a>
+<a href="#2-3-existing-architecture-diagram">2.3 As-Is diagram</a>
+<a href="#3-book-chapter-audit">3. Book chapter-by-chapter audit</a>
+<a href="#4-agentic-concepts">4. Agentic concepts vs. implementation</a>
+<a href="#4-3-recommended-agent-architecture">4.3 Recommended agent architecture</a>
+<a href="#5-target-architecture">5. Target architecture (To-Be)</a>
+<a href="#5-2-proposed-target-architecture-diagram">5.2 Target diagram</a>
+<a href="#6-technology-stack">6. Recommended technology stack</a>
+<a href="#7-functional-requirements">7. Functional requirements (RFP)</a>
+<a href="#8-non-functional-requirements">8. Non-functional requirements</a>
+<a href="#9-privacy-data-governance">9. Privacy and data governance</a>
+<a href="#10-evaluation-acceptance">10. Evaluation and acceptance gates</a>
+<a href="#11-risk-register">11. Risk register</a>
+<a href="#12-companion-code-map">12. Companion repository pattern map</a>
+<a href="#13-roadmap">13. Roadmap and priority matrix</a>
+<a href="#14-open-decisions">14. Open architectural decisions</a>
+<a href="#15-final-recommendation">15. Final recommendation</a>
+</div></nav>
+<main id="content">
+
+<h1>BehzistiSupportBot — Agentic AI Architecture Assessment</h1>
+<p>This audit distinguishes four evidence streams:</p>
+<ol>
+<li><strong>As-Is:</strong> What is implemented in <code>BehzistiSupportBot</code> (source, docs, local runtime layout).</li>
+<li><strong>Book:</strong> Principles from <em>Building Agentic AI Systems</em> (EPUB Chapters 1–12) and companion notebooks for Chapters 2–8.</li>
+<li><strong>RFP:</strong> Behzisti RFP v5.0 (22 pages; organizational management assistant grounded in approved knowledge).</li>
+<li><strong>DRAFT Requirements:</strong> Manager-oriented Phase 1 assumptions (45 managers, exclusions, capacity targets) — useful detail, not silent contractual approval.</li>
+</ol>
+<blockquote>
+<strong>Method:</strong> Source review only. “Implemented” means repository evidence. It does not certify deployment configuration, production security, SLA, or signed RFP acceptance.
+</blockquote>
+
+<h2 id="1-executive-assessment">1. Executive assessment</h2>
+<h3>Verdict</h3>
+<p>The repository is a <strong>solid bounded conversational-support MVP</strong> (Persian RTL chat, lexical RAG, multi-provider LLM adapters, confidence-based handoff, operator queue, local traces). It is <strong>not</strong> yet an enterprise organizational management assistant as described by the RFP, and it is <strong>not</strong> a fully agentic system in the book’s stronger sense (no model-callable tools, no autonomous planning, no AI coordinator/worker delegation).</p>
+<p>That boundedness is largely a <strong>strength for safety</strong> in a welfare/organizational context — but it leaves a large compliance gap versus RFP identity, knowledge lifecycle, analytics, document generation, audit, and continuity requirements.</p>
+
+<h3>Current architectural maturity</h3>
+<table>
+<thead><tr><th>Capability</th><th>Status</th><th>Evidence basis</th></tr></thead>
+<tbody>
+<tr><td>Conversational Persian support MVP</td><td><span class="status implemented">Implemented</span></td><td>Chat UI, widget, <code>chat/route.ts</code></td></tr>
+<tr><td>RAG / knowledge retrieval</td><td><span class="status partial">Partial</span></td><td>Lexical only; JSON + Didban sync</td></tr>
+<tr><td>Agentic planning and tool execution</td><td><span class="status missing">Missing</span></td><td>Copilot <code>availableTools: []</code>; no planner</td></tr>
+<tr><td>Enterprise identity (SSO/2FA)</td><td><span class="status missing">Missing</span></td><td>No auth middleware evidenced</td></tr>
+<tr><td>Server-side authorization</td><td><span class="status partial">Partial</span></td><td>Roles exist; APIs accept client-supplied agent IDs</td></tr>
+<tr><td>Knowledge lifecycle / publication</td><td><span class="status partial">Partial</span></td><td>Static files; Didban marked unvalidated</td></tr>
+<tr><td>Enterprise audit / SIEM</td><td><span class="status partial">Partial</span></td><td>Local traces capped (~80); not independent audit</td></tr>
+<tr><td>Analytics / document generation</td><td><span class="status missing">Missing</span></td><td>No RFP workflow evidenced</td></tr>
+<tr><td>Backup / DR / SLA evidence</td><td><span class="status missing">Missing</span></td><td>Local JSON persistence only</td></tr>
+<tr><td>Evaluation / release gates</td><td><span class="status partial">Partial</span></td><td>Didban test plan; no golden-set gate</td></tr>
+</tbody>
+</table>
+
+<h3 id="1-2-scope-decision">1.2 Critical scope mismatch (must resolve first)</h3>
+<div class="callout">
+<strong>ADR-01 — Product boundary:</strong>
+<ul>
+<li>Current product: embeddable support-chat widget + live-agent handoff (citizen/support oriented).</li>
+<li>RFP v5.0: documented organizational/management assistant for authorized users; source-grounded answers, analytics, drafting, governance.</li>
+<li>DRAFT Requirements: Phase 1 framed around ~45 managers; personal accounts; SSO+2FA; Phase 1 exclusions (no internet search, no direct DB access, no auto-publish, etc.).</li>
+</ul>
+<p>Stakeholders must choose: (A) transform this repo into the internal assistant, (B) keep support bot as a separate product, or (C) share platform services with strict identity/data/deployment separation. Architecture cannot be finalized until this is decided.</p>
+</div>
+
+<h3>Top 10 architectural gaps</h3>
+<ol>
+<li>No demonstrated SSO / 2FA / verified principal on APIs.</li>
+<li>Wildcard CORS (<code>Access-Control-Allow-Origin: *</code>) on chat, handoff, routing, knowledge APIs.</li>
+<li>No semantic/vector retrieval or permission-aware retrieval before model context.</li>
+<li>No formal document approval, versioning, publication, or ≤5-minute revocation.</li>
+<li>No controlled tool registry / execution gateway for statistics or org APIs.</li>
+<li>No management analytics or deterministic calculation engine.</li>
+<li>No document-generation + human-approval workflow.</li>
+<li>Sessions/traces in local JSON — not durable multi-instance enterprise storage.</li>
+<li>No backup, RPO/RTO, or SIEM evidence.</li>
+<li>No measured evaluation suite for groundedness, citations, abstention, authz negatives.</li>
+</ol>
+
+<hr/>
+<h1 id="2-existing-architecture">2. Existing architecture (As-Is)</h1>
+<h2 id="2-1-existing-technology-stack">2.1 Existing technology stack</h2>
+<table>
+<thead><tr><th>Layer</th><th>Implementation</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td>Frontend</td><td>Next.js 15.1.0 + React 19 + TypeScript 5</td><td><span class="status implemented">Implemented</span></td></tr>
+<tr><td>UI</td><td>Custom CSS, Persian/RTL</td><td><span class="status implemented">Implemented</span></td></tr>
+<tr><td>Backend</td><td>Next.js API Routes (Node.js)</td><td><span class="status implemented">Implemented</span></td></tr>
+<tr><td>LLM</td><td>Ollama, OpenAI-compatible, Microsoft Copilot SDK</td><td><span class="status implemented">Implemented</span></td></tr>
+<tr><td>RAG</td><td>Custom lexical token scoring (<code>rag.ts</code>)</td><td><span class="status implemented">Implemented</span></td></tr>
+<tr><td>Knowledge</td><td>JSON FAQ/circulars/laws + Didban/AiTicket sync</td><td><span class="status partial">Partial</span></td></tr>
+<tr><td>Sessions / traces</td><td><code>data/runtime/*.json</code></td><td><span class="status partial">Partial</span></td></tr>
+<tr><td>Routing / handoff</td><td>Departments, teams, agents, queue</td><td><span class="status implemented">Implemented</span></td></tr>
+<tr><td>Vector DB / embeddings</td><td>None</td><td><span class="status missing">Missing</span></td></tr>
+<tr><td>AuthN / AuthZ platform</td><td>Role constants only</td><td><span class="status missing">Missing</span></td></tr>
+<tr><td>Queue / cache / k8s / SIEM</td><td>None evidenced</td><td><span class="status missing">Missing</span></td></tr>
+</tbody>
+</table>
+
+<h3>2.2 Major components</h3>
+<table>
+<thead><tr><th>Component</th><th>Location</th><th>Responsibility</th></tr></thead>
+<tbody>
+<tr><td>Chat orchestration</td><td><code>src/app/api/chat/route.ts</code></td><td>Intake → handoff detect → retrieve → generate → persist → trace</td></tr>
+<tr><td>Lexical RAG</td><td><code>src/lib/rag.ts</code></td><td>Persian normalize, score, confidence, handoff suggestion</td></tr>
+<tr><td>Knowledge loader</td><td><code>src/lib/knowledge.ts</code></td><td>Load FAQ/circular/law + enabled Didban docs</td></tr>
+<tr><td>Providers</td><td><code>ai-provider.ts</code>, <code>ollama.ts</code>, <code>openai-compatible.ts</code></td><td>Grounded Persian prompts; Copilot tools empty</td></tr>
+<tr><td>Didban sync</td><td><code>src/lib/didban-sources.ts</code></td><td>Read-only API; redaction; unvalidated historical answers</td></tr>
+<tr><td>Store / traces</td><td><code>store.ts</code>, <code>agent-trace.ts</code></td><td>Local JSON sessions and pipeline steps</td></tr>
+<tr><td>Handoff / routing</td><td><code>handoff/route.ts</code>, <code>routing.ts</code></td><td>Human queue, claim/assign/reply</td></tr>
+<tr><td>Widget</td><td><code>src/widget/SupportChatWidget.tsx</code></td><td>Embeddable chat</td></tr>
+</tbody>
+</table>
+
+<h2 id="2-3-existing-architecture-diagram">2.3 Existing architecture diagram</h2>
+<p>Repository evidence only — not a proposed design.</p>
+<div class="mermaid" data-source="true"><pre><code>flowchart TB
+  U["User / Citizen"] --> UI["Next.js Chat UI"]
+  EXT["Host Application"] --> W["Embeddable Widget"]
+  W --> API["Chat API"]
+  UI --> API
+
+  API --> SESS["Session Manager"]
+  SESS --> JSON["sessions.json"]
+
+  API --> INTENT{"Human requested?"}
+  INTENT -->|Yes| HO["Handoff API"]
+  HO --> RT["Dept / Team / Agent Routing"]
+  RT --> HA["Human Agent"]
+
+  INTENT -->|No| PROV["Provider Selection"]
+  PROV --> OLL["Ollama"]
+  PROV --> OAI["OpenAI-compatible"]
+  PROV --> COP["Copilot SDK tools=[]"]
+
+  API --> RAG["Lexical RAG"]
+  RAG --> KNOW["Knowledge Loader"]
+  KNOW --> FAQ["FAQ JSON"]
+  KNOW --> CIR["Circulars JSON"]
+  KNOW --> LAW["Laws JSON"]
+  KNOW --> DID["Didban historical answers"]
+  DID --> AIT["AiTicket Knowledge API"]
+
+  RAG --> PROV
+  API --> TRACE["agent-traces.json"]
+  API --> ANS["Answer + source labels + confidence"]
+</code></pre></div>
+
+<h3>2.4 As-Is findings that matter for RFP / book alignment</h3>
+<ul>
+<li><strong>Deterministic orchestration, not agent autonomy:</strong> the server stages the pipeline; the model does not choose tools.</li>
+<li><strong>Confidence is a lexical match heuristic</strong>, not calibrated answer correctness.</li>
+<li><strong>Historical Didban content is explicitly unvalidated</strong>; names may remain — privacy risk before cloud providers.</li>
+<li><strong>App-ID scoping ≠ user authorization</strong>; knowledge GET allows CORS <code>*</code>.</li>
+<li><strong>Handoff APIs</strong> do not demonstrate authenticated principal checks in source.</li>
+</ul>
+
+<hr/>
+<h1 id="3-book-chapter-audit">3. Book chapter-by-chapter audit</h1>
+<p>Source: EPUB <code>building-agentic-ai-systems.epub</code> + companion repo <code>Building-Agentic-AI-Systems-main</code> (notebooks Ch. 2–8). Chapter 12 is promotional only.</p>
+
+<table>
+<thead>
+<tr><th>Ch</th><th>Book focus</th><th>Project alignment</th><th>Status</th><th>Priority actions</th></tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td><td>GenAI foundations; data quality, bias, privacy, limits</td>
+<td>Multi-provider generation + grounded prompts; lexical knowledge; no golden-set / bias review evidenced</td>
+<td><span class="status partial">Partial</span></td>
+<td>P1 Persian golden set; provider comparison; source governance schema</td>
+</tr>
+<tr>
+<td>2</td><td>Agency, autonomy, reactive/deliberative/hybrid, multi-agent</td>
+<td>Hybrid staged pipeline + human escalation; model has no goal autonomy — intentional and appropriate</td>
+<td><span class="status partial">Partial (bounded)</span></td>
+<td>P0 write autonomy boundary; P1 formalize session state machine</td>
+</tr>
+<tr>
+<td>3</td><td>Knowledge, reasoning, utility, planning components</td>
+<td>Typed knowledge docs + lexical utility heuristic; no symbolic rules, measured utility, or planner</td>
+<td><span class="status partial">Partial</span></td>
+<td>P1 authority/validity metadata; citation verification; calibrated scores</td>
+</tr>
+<tr>
+<td>4</td><td>Reflection, introspection, feedback, self-improvement</td>
+<td>Traces + How-it-works + playground; no outcome labels or reviewed improvement loop</td>
+<td><span class="status partial">Partial</span></td>
+<td>P0 minimize PII in traces; P1 quality labels → regression cases</td>
+</tr>
+<tr>
+<td>5</td><td>Tool use, function calling, planning (HTN, CrewAI, AutoGen, LangGraph patterns)</td>
+<td>No model tools; server-side retrieval/handoff only — defensible for Phase 1 safety</td>
+<td><span class="status missing">Mostly missing</span></td>
+<td>P0 keep write tools off; P1 tool risk register; P2 one read-only lookup if needed</td>
+</tr>
+<tr>
+<td>6</td><td>Coordinator / Worker / Delegator</td>
+<td>Human departments/teams/operators exist; no AI CWD multi-agent system</td>
+<td><span class="status missing">Mostly missing (AI)</span></td>
+<td>P0 enforce API role checks; P3 AI workers only with measured need</td>
+</tr>
+<tr>
+<td>7</td><td>Objectives, state, memory (short/long/episodic), workflows</td>
+<td>Focused prompts, session JSON, sequential stages; no governed multi-tier memory</td>
+<td><span class="status partial">Partial</span></td>
+<td>P0 retention policy; P1 task state model; P2 bounded context selection</td>
+</tr>
+<tr>
+<td>8</td><td>Trust, XAI, uncertainty, user control</td>
+<td>Source labels, historical warnings, handoff, staff traces; uncalibrated confidence; citations not claim-verified</td>
+<td><span class="status partial">Partial</span></td>
+<td>P0 privacy notice; P1 structured citations + uncertainty UX</td>
+</tr>
+<tr>
+<td>9</td><td>Safety, ethics, adversarial robustness, privacy, accountability</td>
+<td>Empty Copilot tools, read-only Didban, some redaction, handoff — but CORS *, weak AuthZ, residual PII</td>
+<td><span class="status partial">Controls incomplete</span></td>
+<td>P0 privacy review + API AuthZ + CORS lockdown; P1 injection/poisoning tests</td>
+</tr>
+<tr>
+<td>10</td><td>Use cases (conversational, creative, autonomy, decision support)</td>
+<td>Strong conversational-support fit; must not become entitlement decision authority</td>
+<td><span class="status implemented">Strong fit (scoped)</span></td>
+<td>P1 define in/out-of-scope intents; keep case decisions human-led</td>
+</tr>
+<tr>
+<td>11</td><td>Future outlook: multimodal, learning, industry evolution</td>
+<td>Text-first foundation; multimodal/experiential learning not present — correctly deferred</td>
+<td><span class="status partial">Foundation only</span></td>
+<td>P1 evaluation/privacy first; P2/P3 multimodal only with governance</td>
+</tr>
+<tr>
+<td>12</td><td>Exclusive benefits (promotional)</td>
+<td>No technical principles</td>
+<td><span class="status tobe">N/A</span></td>
+<td>None</td>
+</tr>
+</tbody>
+</table>
+
+<div class="callout">
+<strong>Book-informed design rule for Behzisti:</strong> Prefer a <em>bounded orchestrator</em> with deterministic policy gates over unrestricted multi-agent autonomy. The companion travel-agent notebooks illustrate patterns; they are not production controls for welfare or managerial organizational data.
+</div>
+
+<hr/>
+<h1 id="4-agentic-concepts">4. Agentic AI concepts versus the existing implementation</h1>
+<h2 id="4-1-concepts-matrix">4.1 Concept matrix</h2>
+<table>
+<thead><tr><th>Concept</th><th>As-Is</th><th>RFP / book target</th></tr></thead>
+<tbody>
+<tr><td>Reactive behavior</td><td>Request–response chat</td><td>Retain for simple Q&amp;A</td></tr>
+<tr><td>Deliberative planning</td><td>No planner</td><td>Bounded workflow plans only</td></tr>
+<tr><td>Agent / task state</td><td>Session status enums</td><td>Structured task + policy state</td></tr>
+<tr><td>Memory</td><td>Local conversation JSON</td><td>Governed short-term; approved long-term</td></tr>
+<tr><td>Tool use</td><td>None for model</td><td>Allowlisted read-only tools via gateway</td></tr>
+<tr><td>Reflection</td><td>Heuristic confidence + traces</td><td>Evidence verification + reviewed feedback</td></tr>
+<tr><td>Coordinator–worker</td><td>Human routing</td><td>Optional specialized workers later</td></tr>
+<tr><td>Explainability</td><td>Basic sources + staff traces</td><td>Claim-level citations + execution audit</td></tr>
+<tr><td>Human oversight</td><td>Live handoff</td><td>Formal approval for official outputs</td></tr>
+<tr><td>Safety / policy</td><td>Prompt-level + empty tools</td><td>Enforce at every API/tool boundary</td></tr>
+</tbody>
+</table>
+
+<h2 id="4-2-application">4.2 How concepts should apply here</h2>
+<table>
+<thead><tr><th>Concept</th><th>Application to Behzisti</th></tr></thead>
+<tbody>
+<tr><td>Reactive + deliberative</td><td>Direct retrieve/answer for FAQs; multi-step only for approved manager workflows</td></tr>
+<tr><td>Objectives / state / actions</td><td>Explicit goal (answer / abstain / handoff / draft); validate transitions</td></tr>
+<tr><td>Reflection</td><td>Verify every official claim against retrieved evidence; capture reviewer labels</td></tr>
+<tr><td>Tools + planning</td><td>Model may propose; policy gateway executes only typed, authorized, rate-limited tools</td></tr>
+<tr><td>CWD</td><td>Keep one user-facing answer; workers internal; humans remain accountable</td></tr>
+<tr><td>Memory</td><td>Conversation-scoped by default (DRAFT Phase 1 excludes cross-chat memory unless approved)</td></tr>
+<tr><td>Trust</td><td>Show source metadata; never present generated text as an official decision</td></tr>
+<tr><td>Safety</td><td>No eligibility determination, case mutation, or auto-publication by the model</td></tr>
+</tbody>
+</table>
+
+<h2 id="4-3-recommended-agent-architecture">4.3 Recommended agent architecture</h2>
+<div class="mermaid" data-source="true"><pre><code>flowchart TB
+  USER["Authorized User"] --> ORCH["Bounded Orchestrator"]
+  ORCH --> PERCEPT["Intent / Scope"]
+  PERCEPT --> STATE["Task State"]
+  STATE --> PLAN["Bounded Planner"]
+  PLAN --> POLICY["Policy + Permission Gate"]
+  POLICY --> DEC{"Approved action?"}
+
+  DEC -->|Retrieve| RAG["Knowledge Retrieval"]
+  DEC -->|Stats read-only| DATA["Analytics Tool"]
+  DEC -->|Draft| DOC["Document Draft Tool"]
+  DEC -->|Insufficient| HUMAN["Human Review / Handoff"]
+
+  RAG --> VERIFY["Evidence Verification"]
+  DATA --> VERIFY
+  DOC --> VERIFY
+  VERIFY --> REFLECT["Quality / Safety Check"]
+  REFLECT --> OK{"Pass?"}
+  OK -->|No| HUMAN
+  OK -->|Yes| OUT["Explainable Response"]
+  HUMAN --> APPROVE["Named Approver"]
+  APPROVE --> OUT
+  OUT --> MEM["Governed Memory"]
+  OUT --> AUDIT["Independent Audit"]
+</code></pre></div>
+<p><strong>Do not</strong> introduce unrestricted autonomous agents or large multi-agent swarms. DRAFT Phase 1 prohibits direct DB/network access, arbitrary code, and unregistered tools. RFP requires controlled policy execution.</p>
+<ol>
+<li>Bounded orchestrator</li>
+<li>Structured task state + governed memory</li>
+<li>Approved tool registry</li>
+<li>Policy-enforced gateway</li>
+<li>Evidence verification</li>
+<li>Specialized workers only when measured need exists</li>
+<li>Reflection + human feedback</li>
+<li>Evaluate before increasing autonomy</li>
+</ol>
+
+<hr/>
+<h1 id="5-target-architecture">5. Target architecture (To-Be)</h1>
+<h2 id="5-1-objectives">5.1 Architectural objectives</h2>
+<ol>
+<li><strong>RFP compliance:</strong> identity, ACL, knowledge lifecycle, analytics, drafting, monitoring.</li>
+<li><strong>Bounded agentic capability:</strong> planning, tools, memory, reflection under policy.</li>
+<li><strong>Enterprise security:</strong> private deployment, data governance, human approval, audit.</li>
+<li><strong>Operational reliability:</strong> scale, recovery, evaluation, model replaceability.</li>
+</ol>
+
+<h2 id="5-2-proposed-target-architecture-diagram">5.2 Proposed target architecture</h2>
+<div class="mermaid" data-source="true"><pre><code>flowchart TB
+  subgraph CLIENT["1. Presentation"]
+    WEB["Org Web App"]
+    CHAT["Persian Chat"]
+    ADMIN["Admin Portal"]
+    DOCUI["Docs / Reports"]
+  end
+
+  subgraph SEC["2. Identity &amp; Security"]
+    SSO["SSO / OIDC / 2FA"]
+    IAM["RBAC + category ACL"]
+    POL["Policy Enforcement"]
+  end
+
+  subgraph APP["3. Application APIs"]
+    GW["API Gateway"]
+    CONV["Conversation Service"]
+    KNOW["Knowledge Service"]
+    REP["Analytics Service"]
+    DOCS["Document Service"]
+  end
+
+  subgraph AGENT["4. Agentic Layer"]
+    ORCH["Bounded Orchestrator"]
+    PLAN["Task Planner"]
+    REF["Reflection / Verify"]
+    HITL["Human Approval"]
+  end
+
+  subgraph TOOLS["5. Controlled Tools"]
+    REG["Tool Registry"]
+    TG["Execution Gateway"]
+    SEARCH["Knowledge Search"]
+    STAT["Read-only Stats APIs"]
+    CALC["Deterministic Calc"]
+    GEN["Doc Generation"]
+  end
+
+  subgraph DATA["6. Data"]
+    PG["PostgreSQL"]
+    VEC["Vector Index"]
+    OBJ["Object Store / Docs"]
+    AUD["Audit / SIEM"]
+  end
+
+  CLIENT --> SEC --> APP --> AGENT
+  AGENT --> TOOLS
+  TOOLS --> DATA
+  APP --> DATA
+  AGENT --> HITL
+</code></pre></div>
+
+<h3>5.3 Target knowledge ingestion</h3>
+<p>Lifecycle required by RFP pp. 8–10:</p>
+<pre><code>Receive → Extract/OCR → Metadata validate → Review → Approve → Publish/Index → Revise or Deactivate → Audit retain
+</code></pre>
+<p>Deactivation must stop new answers and usable retrieval within <strong>≤5 minutes</strong>. Unpublished/inactive/unauthorized sources must never ground official answers.</p>
+
+<h3>5.4 Target conversational sequence</h3>
+<div class="mermaid" data-source="true"><pre><code>sequenceDiagram
+  participant U as User
+  participant API as App API
+  participant P as Policy
+  participant R as Retrieval
+  participant M as Model
+  participant G as Tool Gateway
+  participant A as Audit
+  U->>API: Authenticated request
+  API->>P: Identity + scope + category ACL
+  P->>R: Authorize then retrieve
+  R-->>P: Published valid evidence
+  P-->>M: Evidence + bounded purpose
+  M-->>P: Draft or typed tool proposal
+  P->>G: Validate tool + args
+  G-->>P: Deterministic result
+  P-->>U: Provenanced answer or abstain
+  P->>A: Actor, sources, model, tools, decision
+</code></pre></div>
+
+<hr/>
+<h1 id="6-technology-stack">6. Recommended technology stack</h1>
+<h2 id="6-1-recommended-technology-stack">6.1 Recommended stack (subject to ADR approval)</h2>
+<table>
+<thead><tr><th>Layer</th><th>Recommendation</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td>App</td><td>Keep Next.js / TypeScript</td><td>Existing MVP investment</td></tr>
+<tr><td>Identity</td><td>Org SSO (OIDC) + mandatory 2FA</td><td>RFP / DRAFT requirement</td></tr>
+<tr><td>Primary DB</td><td>PostgreSQL</td><td>Sessions, ACL, audit, durability</td></tr>
+<tr><td>Vectors</td><td>pgvector or approved vector service</td><td>Hybrid RAG after lexical baseline</td></tr>
+<tr><td>Object store</td><td>Approved private object storage</td><td>Source files / versions</td></tr>
+<tr><td>Search</td><td>Hybrid lexical + semantic + rerank</td><td>Persian legal terms need exact match</td></tr>
+<tr><td>Orchestration</td><td>Deterministic workflow engine first; optional LangGraph-style graphs later</td><td>Book Ch.5–7 patterns without free-form autonomy</td></tr>
+<tr><td>Tools</td><td>Typed gateway + OpenAPI allowlist</td><td>RFP integrations + DRAFT exclusions</td></tr>
+<tr><td>LLM</td><td>Approved on-prem / private endpoint; keep provider abstraction</td><td>Data residency; model replaceability</td></tr>
+<tr><td>Observability</td><td>Central logs/metrics/traces + SIEM</td><td>RFP audit/ops</td></tr>
+<tr><td>Backup</td><td>Daily backups; RPO≤24h; RTO≤4h</td><td>RFP continuity</td></tr>
+</tbody>
+</table>
+<h3>6.2 Why these technologies?</h3>
+<ul>
+<li>Evolve the existing app rather than rewrite.</li>
+<li>Policy and databases — not prompts — enforce authorization.</li>
+<li>Hybrid retrieval preserves legal identifiers while improving recall.</li>
+<li>Tool gateway makes agentic capabilities auditable and least-privilege.</li>
+<li>Provider abstraction already exists (<code>ai-provider.ts</code>) — keep it.</li>
+</ul>
+
+<hr/>
+<h1 id="7-functional-requirements">7. Functional requirements (RFP) — coverage summary</h1>
+<p>Detailed story inventory already exists in <code>BehzistiSupportBot-Requirements-Architecture-Traceability.html</code>. Summary by RFP capability group:</p>
+
+<h2 id="7-1-user-interface-and-communication">7.1 User interface and communication</h2>
+<table>
+<thead><tr><th>Requirement area</th><th>Status</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>Persian RTL chat</td><td><span class="status implemented">Implemented</span></td><td>Core UI + widget</td></tr>
+<tr><td>Conversation continuity</td><td><span class="status partial">Partial</span></td><td>Local sessions; no verified ownership/ACL</td></tr>
+<tr><td>12-month history / search / restore</td><td><span class="status missing">Missing</span></td><td>RFP p.12</td></tr>
+<tr><td>Jalali, notifications, global search</td><td><span class="status missing">Missing</span></td><td>RFP p.8</td></tr>
+<tr><td>Approved client matrix</td><td><span class="status tobe">Decision</span></td><td>Web/mobile/native unresolved</td></tr>
+</tbody>
+</table>
+
+<h2 id="7-2-knowledge-management">7.2 Knowledge management</h2>
+<table>
+<thead><tr><th>Requirement area</th><th>Status</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>Text knowledge corpus</td><td><span class="status partial">Partial</span></td><td>JSON folders</td></tr>
+<tr><td>PDF / OCR / Word / speech</td><td><span class="status missing">Missing</span></td><td>RFP p.8</td></tr>
+<tr><td>Review → approve → publish → version</td><td><span class="status missing">Missing</span></td><td>Critical gap</td></tr>
+<tr><td>Revocation ≤5 min</td><td><span class="status missing">Missing</span></td><td>RFP pp.9–10</td></tr>
+<tr><td>Page/section citations</td><td><span class="status missing">Missing</span></td><td>Title/type only today</td></tr>
+<tr><td>Historical Didban sync</td><td><span class="status partial">Partial</span></td><td>Unvalidated; PII residual</td></tr>
+</tbody>
+</table>
+
+<h2 id="7-3-agentic-ai-and-intelligent-operations">7.3 Agentic AI and intelligent operations</h2>
+<table>
+<thead><tr><th>Requirement area</th><th>Status</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>Grounded chat + abstention</td><td><span class="status partial">Partial</span></td><td>Handoff on low match; not full conflict policy</td></tr>
+<tr><td>Separate facts vs. analysis</td><td><span class="status partial">Partial</span></td><td>Prompted; not enforced</td></tr>
+<tr><td>Approved statistics tools</td><td><span class="status missing">Missing</span></td><td>Didban ≠ stats catalog</td></tr>
+<tr><td>Deterministic calculations</td><td><span class="status missing">Missing</span></td><td>Sums/%/rates with provenance</td></tr>
+<tr><td>Model-callable tool gateway</td><td><span class="status missing">Missing</span></td><td>Intentionally empty today</td></tr>
+<tr><td>Live human handoff</td><td><span class="status partial">Partial</span></td><td>Works; AuthZ unverified</td></tr>
+</tbody>
+</table>
+
+<h2 id="7-4-management-and-reporting">7.4 Management and reporting</h2>
+<table>
+<thead><tr><th>Requirement area</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td>Tables/charts/periodic reports</td><td><span class="status missing">Missing</span></td></tr>
+<tr><td>Document templates (minutes, letters, circulars, …)</td><td><span class="status missing">Missing</span></td></tr>
+<tr><td>DOCX/PDF/Excel export + AI labels + human approval</td><td><span class="status missing">Missing</span></td></tr>
+<tr><td>Proactive findings / follow-ups / risks</td><td><span class="status missing">Missing</span></td></tr>
+</tbody>
+</table>
+
+<h2 id="7-5-user-and-system-administration">7.5 User and system administration</h2>
+<table>
+<thead><tr><th>Requirement area</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td>SSO + 2FA individual accounts</td><td><span class="status missing">Missing</span></td></tr>
+<tr><td>Service / document-category / workspace grants</td><td><span class="status missing">Missing</span></td></tr>
+<tr><td>Operator roles (admin/supervisor/agent/viewer)</td><td><span class="status partial">Partial (data model)</span></td></tr>
+<tr><td>Ops dashboards / SIEM / backup</td><td><span class="status missing">Missing</span></td></tr>
+</tbody>
+</table>
+
+<hr/>
+<h1 id="8-non-functional-requirements">8. Non-functional requirements</h1>
+<h2 id="8-1-performance-and-availability">8.1 Performance and availability</h2>
+<table>
+<thead><tr><th>Target</th><th>Source</th><th>Evidence</th></tr></thead>
+<tbody>
+<tr><td>Meaningful response ≤10s; final ≤30s</td><td>RFP p.16</td><td>Not evidenced</td></tr>
+<tr><td>Draft 5s first-token target</td><td>DRAFT</td><td>Conflicts with RFP 10s — approval needed</td></tr>
+<tr><td>99.5% monthly availability</td><td>RFP p.16</td><td>Not evidenced</td></tr>
+<tr><td>~10 concurrent design / draft 7 ordinary / 45 managers</td><td>DRAFT</td><td>Assumptions only</td></tr>
+</tbody>
+</table>
+
+<h2 id="8-2-security-and-privacy">8.2 Security and privacy</h2>
+<table>
+<thead><tr><th>Requirement</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td>SSO + 2FA</td><td><span class="status missing">Missing</span></td></tr>
+<tr><td>Least privilege across user/service/category/workspace/tool</td><td><span class="status missing">Missing</span></td></tr>
+<tr><td>No direct agent DB/network; no arbitrary code</td><td><span class="status partial">Aligned in design (empty tools)</span></td></tr>
+<tr><td>Prompt-injection / poisoned-source tests</td><td><span class="status missing">Missing</span></td></tr>
+<tr><td>Encryption in transit/at rest; approved residency</td><td><span class="status missing">/ Decision</span></td></tr>
+<tr><td>Independent audit ≥24 months + SIEM</td><td><span class="status missing">Missing</span></td></tr>
+</tbody>
+</table>
+
+<h2 id="8-3-reliability-and-recovery">8.3 Reliability and recovery</h2>
+<table>
+<thead><tr><th>Requirement</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td>Daily backups; RPO≤24h; RTO≤4h</td><td><span class="status missing">Missing</span></td></tr>
+<tr><td>Stats failure must not kill chat</td><td><span class="status missing">Missing</span></td></tr>
+<tr><td>Provider outage fail-safe</td><td><span class="status partial">Partial (errors returned)</span></td></tr>
+</tbody>
+</table>
+
+<h2 id="8-4-quality-and-maintainability">8.4 Quality and maintainability</h2>
+<table>
+<thead><tr><th>Requirement</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td>Citation / groundedness / abstention tests</td><td><span class="status missing">Missing</span></td></tr>
+<tr><td>Draft 90% content gate</td><td><span class="status tobe">Needs denominator approval</span></td></tr>
+<tr><td>Replaceable model interface</td><td><span class="status partial">Partial (provider abstraction)</span></td></tr>
+<tr><td>Multi-instance shared state</td><td><span class="status missing">JSON store insufficient</span></td></tr>
+</tbody>
+</table>
+
+<hr/>
+<h1 id="9-privacy-data-governance">9. Privacy and data governance <span class="status tobe">Added section</span></h1>
+<p>This section is required for both book Ch. 8–9 and RFP security clauses; it is not optional for a Behzisti deployment.</p>
+<table>
+<thead><tr><th>Data class</th><th>Examples in current system</th><th>Risk</th><th>Required control</th></tr></thead>
+<tbody>
+<tr><td>User chat content</td><td>Messages in <code>sessions.json</code></td><td>PII / case details</td><td>AuthZ, encryption, retention, minimization</td></tr>
+<tr><td>Pipeline traces</td><td>Question text in traces</td><td>PII in ops store</td><td>Redact; restrict access; short retention</td></tr>
+<tr><td>Historical Didban answers</td><td>Synced excerpts</td><td>Names may remain</td><td>Human PII review before cloud models</td></tr>
+<tr><td>Provider payloads</td><td>Context sent to Copilot/OpenAI/Ollama</td><td>Data residency / training</td><td>Approved provider only; DPA; no training use</td></tr>
+<tr><td>Knowledge corpus</td><td>Circulars/laws</td><td>Confidential org docs</td><td>Category ACL; published-only retrieval</td></tr>
+<tr><td>Operator actions</td><td>Claim/reply/close</td><td>Accountability</td><td>Named actor audit</td></tr>
+</tbody>
+</table>
+<div class="phase">
+<div class="tag">Phase 1 DRAFT exclusions to preserve</div>
+<ul>
+<li>No internet search; no arbitrary code; no direct DB access by agent.</li>
+<li>No automatic publication of model output.</li>
+<li>No automatic fine-tuning on organizational data.</li>
+<li>Cross-chat / long-term memory only if separately approved.</li>
+</ul>
+</div>
+
+<hr/>
+<h1 id="10-evaluation-acceptance">10. Evaluation and acceptance gates <span class="status tobe">Added section</span></h1>
+<p>Without these gates, increasing agentic autonomy would violate book Ch. 8–9 guidance and RFP pilot expectations.</p>
+<table>
+<thead><tr><th>Gate</th><th>Minimum evidence</th><th>Pass rule</th></tr></thead>
+<tbody>
+<tr><td>Authorization</td><td>Role/category/workspace negative tests</td><td>Zero unauthorized disclosures</td></tr>
+<tr><td>Citations</td><td>Claim→source (+ page/section where applicable)</td><td>No unsupported official answer</td></tr>
+<tr><td>Abstention / conflict</td><td>Missing, stale, revoked, contradictory cases</td><td>Explicit uncertainty or human review</td></tr>
+<tr><td>Handoff quality</td><td>Labeled handoff precision/recall</td><td>Agreed thresholds</td></tr>
+<tr><td>Persian / UX</td><td>RTL, clarity, accessibility sample</td><td>Business/UX approval</td></tr>
+<tr><td>Performance</td><td>Load + provider outage</td><td>≤10s meaningful; ≤30s final; 99.5% monthly</td></tr>
+<tr><td>Recovery / security</td><td>Restore drill + injection pack</td><td>RPO/RTO met; no critical blocker</td></tr>
+</tbody>
+</table>
+<p><strong>Golden set themes (P1):</strong> answerable; unanswerable; ambiguous; stale/contradictory; out-of-scope; PII-bearing; explicit human request; app-scope isolation; Persian spelling variants.</p>
+
+<hr/>
+<h1 id="11-risk-register">11. Risk register <span class="status tobe">Added section</span></h1>
+<table>
+<thead><tr><th>ID</th><th>Risk</th><th>Likelihood</th><th>Impact</th><th>Mitigation</th></tr></thead>
+<tbody>
+<tr><td>R1</td><td>Scope mismatch (public widget vs manager assistant)</td><td>High</td><td>High</td><td>ADR-01 before build</td></tr>
+<tr><td>R2</td><td>Unauthorized data exposure via open APIs / CORS *</td><td>High</td><td>Critical</td><td>SSO + AuthZ + origin allowlist</td></tr>
+<tr><td>R3</td><td>Hallucinated policy/benefit guidance</td><td>High</td><td>Critical</td><td>Evidence gate; abstain; handoff</td></tr>
+<tr><td>R4</td><td>Stale/unapproved knowledge treated as current</td><td>High</td><td>High</td><td>Lifecycle + revocation</td></tr>
+<tr><td>R5</td><td>PII leakage to cloud LLM</td><td>Medium</td><td>Critical</td><td>Redaction; approved provider; minimize context</td></tr>
+<tr><td>R6</td><td>Prompt injection via retrieved text</td><td>Medium</td><td>High</td><td>Untrusted evidence boundary; tests</td></tr>
+<tr><td>R7</td><td>Over-autonomy (tools that mutate cases)</td><td>Medium</td><td>Critical</td><td>Read-only allowlist; human approval</td></tr>
+<tr><td>R8</td><td>Local JSON loss / no multi-instance consistency</td><td>High</td><td>High</td><td>PostgreSQL + backups</td></tr>
+<tr><td>R9</td><td>Uncalibrated confidence → wrong handoff/answer</td><td>High</td><td>Medium</td><td>Labeled evaluation; separate scores</td></tr>
+<tr><td>R10</td><td>DRAFT vs RFP numeric conflicts (5s vs 10s; 90% gate)</td><td>Medium</td><td>Medium</td><td>Stakeholder resolution register</td></tr>
+</tbody>
+</table>
+
+<hr/>
+<h1 id="12-companion-code-map">12. Companion repository pattern map <span class="status tobe">Added section</span></h1>
+<p>Local path: <code>Building-Agentic-AI-Systems-main/</code>. Notebooks are teaching demos (often travel booking), not Behzisti controls.</p>
+<table>
+<thead><tr><th>Companion artifact</th><th>Pattern taught</th><th>Adopt?</th><th>Adaptation for Behzisti</th></tr></thead>
+<tbody>
+<tr><td>Ch.2 TravelAgent + mock provider</td><td>Goal → observe → decide → act</td><td>Concept only</td><td>Keep action = retrieve/abstain/handoff; never auto-book analogs for cases</td></tr>
+<tr><td>Ch.3 Utility + function calling</td><td>Scored decisions; tools</td><td>Later</td><td>Measured utility ≠ lexical score; tools behind gateway</td></tr>
+<tr><td>Ch.4 Reflective agent / feedback</td><td>Self-critique loops</td><td>Yes (human-reviewed)</td><td>Labels + regression; no auto policy rewrite</td></tr>
+<tr><td>Ch.5 HTN / CrewAI / AutoGen / LangGraph</td><td>Planning + tool nodes</td><td>Selective</td><td>Deterministic workflows first; graph only if needed</td></tr>
+<tr><td>Ch.6 CWD workers</td><td>Specialized agents</td><td>Optional P3</td><td>Human org already provides specialization</td></tr>
+<tr><td>Ch.7 State / memory / checkpointer</td><td>Short/long/episodic memory</td><td>Partial</td><td>Durable DB; conversation-scoped default</td></tr>
+<tr><td>Ch.8 XAI notebook</td><td>Attention/saliency explanations</td><td>Low priority</td><td>Prefer source-passage traceability over attention maps</td></tr>
+<tr><td>Ch.1, 9–12</td><td>No companion dirs</td><td>—</td><td>Use EPUB prose only</td></tr>
+</tbody>
+</table>
+
+<hr/>
+<h1 id="13-roadmap">13. Roadmap and priority matrix</h1>
+<div class="phase"><div class="tag">Phase 0 — Safety foundation</div>
+<ul>
+<li>Resolve ADR-01 scope; approve hosting/provider.</li>
+<li>SSO/2FA; route AuthZ; lock CORS; PII review.</li>
+<li>Durable DB + independent audit trail + daily backup evidence.</li>
+</ul>
+<p><strong>Deliverable:</strong> Controlled pilot boundary.</p></div>
+
+<div class="phase"><div class="tag">Phase 1 — Trustworthy assistant core</div>
+<ul>
+<li>Knowledge lifecycle (publish/version/revoke).</li>
+<li>Permission-aware hybrid RAG; structured citations; abstention.</li>
+<li>Golden-set evaluation gate; handoff AuthZ.</li>
+<li>Tool risk register; optional one read-only knowledge tool.</li>
+</ul>
+<p><strong>Deliverable:</strong> Source-grounded organizational Q&amp;A.</p></div>
+
+<div class="phase"><div class="tag">Phase 2 — Controlled agentic operations</div>
+<ul>
+<li>Bounded orchestrator + policy gateway.</li>
+<li>Approved stats APIs; deterministic calculations.</li>
+<li>Evidence verification + reviewed feedback loop.</li>
+</ul>
+<p><strong>Deliverable:</strong> Bounded agentic assistant.</p></div>
+
+<div class="phase"><div class="tag">Phase 3 — Management capabilities</div>
+<ul>
+<li>Templates, drafting, export, human approval.</li>
+<li>Reports/dashboards; proactive findings (if approved).</li>
+</ul>
+<p><strong>Deliverable:</strong> Management intelligence package.</p></div>
+
+<div class="phase"><div class="tag">Phase 4 — Production acceptance</div>
+<ul>
+<li>SIEM, load tests, security pack, recovery drills, training/handover.</li>
+</ul>
+<p><strong>Deliverable:</strong> RFP acceptance evidence pack.</p></div>
+
+<h2 id="10-1-priority-matrix">13.1 Priority matrix</h2>
+<table>
+<thead><tr><th>Priority</th><th>Work item</th><th>Reason</th></tr></thead>
+<tbody>
+<tr><td>P0</td><td>Scope decision (ADR-01)</td><td>Determines identity, data, UX boundaries</td></tr>
+<tr><td>P0</td><td>AuthN/AuthZ + CORS lockdown</td><td>Prevents organizational data exposure</td></tr>
+<tr><td>P0</td><td>Privacy / provider residency</td><td>Sensitive welfare/org content</td></tr>
+<tr><td>P0</td><td>Durable persistence + audit + backup</td><td>Enterprise readiness</td></tr>
+<tr><td>P1</td><td>Document lifecycle + revocation</td><td>Authoritative knowledge</td></tr>
+<tr><td>P1</td><td>Evaluation golden set + citation gate</td><td>Trustworthiness</td></tr>
+<tr><td>P1</td><td>Hybrid RAG after lexical baseline</td><td>Answer quality</td></tr>
+<tr><td>P1</td><td>Tool gateway (read-only)</td><td>Safe agentic execution</td></tr>
+<tr><td>P2</td><td>Analytics / deterministic calc</td><td>Manager workflows</td></tr>
+<tr><td>P2</td><td>Document generation + approval</td><td>Productivity with control</td></tr>
+<tr><td>P3</td><td>AI specialized workers / proactive intel</td><td>Only after measured need</td></tr>
+</tbody>
+</table>
+
+<hr/>
+<h1 id="14-open-decisions">14. Open architectural decisions</h1>
+<table>
+<thead><tr><th>ID</th><th>Question</th><th>Impact</th></tr></thead>
+<tbody>
+<tr><td>ADR-01</td><td>Internal manager assistant, public support bot, or separated products?</td><td>Entire architecture</td></tr>
+<tr><td>ADR-02</td><td>Which IdP for SSO/2FA?</td><td>AuthN</td></tr>
+<tr><td>ADR-03</td><td>Which model/provider may process confidential org data?</td><td>AI infra + privacy</td></tr>
+<tr><td>ADR-04</td><td>Is PostgreSQL + pgvector acceptable?</td><td>Data/RAG</td></tr>
+<tr><td>ADR-05</td><td>Which document categories are authoritative in Phase 1?</td><td>Knowledge</td></tr>
+<tr><td>ADR-06</td><td>Which org APIs/tools are approved?</td><td>Tool gateway</td></tr>
+<tr><td>ADR-07</td><td>Which management workflows are in Phase 1 vs later?</td><td>Scope/cost</td></tr>
+<tr><td>ADR-08</td><td>Which outputs require named human approval?</td><td>HITL design</td></tr>
+<tr><td>ADR-09</td><td>Final concurrency/SLA (resolve DRAFT vs RFP conflicts)?</td><td>Sizing</td></tr>
+<tr><td>ADR-10</td><td>Existing backup/SIEM/monitoring systems to integrate?</td><td>Ops</td></tr>
+<tr><td>ADR-11</td><td>If RFP and DRAFT conflict, which document is contractual?</td><td>Acceptance</td></tr>
+<tr><td>ADR-12</td><td>May Didban historical answers be used with cloud models?</td><td>Privacy</td></tr>
+</tbody>
+</table>
+
+<hr/>
+<h1 id="15-final-recommendation">15. Final recommendation</h1>
+<p><strong>Evolve the existing BehzistiSupportBot</strong> into a policy-bounded organizational assistant. Do <strong>not</strong> rewrite from scratch, and do <strong>not</strong> rush a multi-agent framework for its own sake.</p>
+<p><strong>Keep:</strong> Persian/RTL UI, Next.js/TS, provider abstraction, lexical RAG baseline, Didban read-only pattern, handoff/routing concepts, stage traces.</p>
+<p><strong>Add first:</strong> identity + API AuthZ, durable store/audit, knowledge lifecycle, evaluation gates, permission-aware retrieval/citations, then a controlled tool gateway.</p>
+<p><strong>Agentic AI stance:</strong> apply book principles selectively — state, tools, reflection, explainability, human oversight — while giving RFP security and DRAFT Phase 1 exclusions precedence over autonomy.</p>
+
+<h3>Evidence used</h3>
+<table>
+<thead><tr><th>Source</th><th>Use</th></tr></thead>
+<tbody>
+<tr><td><code>Building-Agentic-AI-Systems-main/building-agentic-ai-systems.epub</code></td><td>Ch.1–12 principles</td></tr>
+<tr><td><code>Building-Agentic-AI-Systems-main/Chapter02–08</code></td><td>Companion pattern comparison</td></tr>
+<tr><td><code>RFP/Behzisti RFP.pdf</code> (v5.0, 22 pp.)</td><td>Primary scope / NFR</td></tr>
+<tr><td><code>RFP/Requirements.pdf</code> (DRAFT, 16 pp.)</td><td>Phase 1 assumptions / exclusions</td></tr>
+<tr><td><code>src/app/api/chat/route.ts</code>, <code>rag.ts</code>, <code>knowledge.ts</code>, <code>didban-sources.ts</code>, <code>store.ts</code>, <code>agent-trace.ts</code>, <code>handoff/route.ts</code>, <code>ai-provider.ts</code></td><td>As-Is evidence</td></tr>
+<tr><td><code>agentic-ai-assessment/</code></td><td>Prior chapter notes cross-checked</td></tr>
+</tbody>
+</table>
+
+<p><strong>Overall conclusion:</strong> The repository is a credible conversational MVP and a reasonable starting point. Against the book, it is intentionally under-agentic in high-risk areas — good. Against the RFP, it is far from acceptance — identity, knowledge governance, analytics/drafting, audit, and continuity are the decisive gaps. Close P0 controls and ADR-01 before expanding agentic capability.</p>
+
+</main>
+</div>
+<div class="footer">BehzistiSupportBot — Agentic AI Architecture Assessment · Composer audit · 2026-12-05 · Repository-evidence basis</div>
+<a class="top" href="#top">Back to top ↑</a>
+
+<script>document.addEventListener('DOMContentLoaded', async () => {
+  if (window.mermaid) {
+    mermaid.initialize({startOnLoad:false,theme:'base',securityLevel:'loose',flowchart:{htmlLabels:true,curve:'basis',useMaxWidth:false},sequence:{useMaxWidth:false},themeVariables:{primaryColor:'#edf4ff',primaryTextColor:'#17243a',primaryBorderColor:'#8aa9ce',lineColor:'#6683a7',secondaryColor:'#eaf7f5',tertiaryColor:'#fff6e6',fontFamily:'Arial, sans-serif',fontSize:'16px'}});
+    document.querySelectorAll('.mermaid').forEach(el => { const code=el.querySelector('code'); if(code) el.textContent=code.textContent; });
+    try { await mermaid.run({querySelector:'.mermaid'}); } catch(e) { console.warn('Mermaid render issue',e); }
+  }
+  const contentSize=(canvas)=>{
+    const img=canvas.querySelector('img');
+    if(img) return {w:img.naturalWidth||img.getBoundingClientRect().width,h:img.naturalHeight||img.getBoundingClientRect().height};
+    const svg=canvas.querySelector('svg');
+    if(svg){
+      const vb=svg.viewBox&&svg.viewBox.baseVal;
+      if(vb&&vb.width&&vb.height) return {w:vb.width,h:vb.height};
+      const w=parseFloat(svg.getAttribute('width'))||svg.getBoundingClientRect().width;
+      const h=parseFloat(svg.getAttribute('height'))||svg.getBoundingClientRect().height;
+      return {w,h};
+    }
+    return {w:canvas.scrollWidth,h:canvas.scrollHeight};
+  };
+  const addToolbar=(shell,viewport,canvas)=>{
+    if(shell.querySelector('.diagram-toolbar')) return;
+    const bar=document.createElement('div');bar.className='diagram-toolbar';
+    const label=document.createElement('span');label.className='zoom-label';
+    let scale=1;
+    const apply=()=>{canvas.style.transform='none';canvas.style.zoom=String(scale);label.textContent=Math.round(scale*100)+'%';};
+    const fit=()=>{
+      const size=contentSize(canvas);const pad=32;
+      const w=Math.max(100,viewport.clientWidth-pad),h=Math.max(100,viewport.clientHeight-pad);
+      scale=Math.min(1,w/Math.max(1,size.w+32),h/Math.max(1,size.h+32));
+      scale=Math.max(.12,Math.min(1,scale));apply();viewport.scrollTo({top:0,left:0,behavior:'auto'});
+    };
+    const button=(txt,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=txt;b.addEventListener('click',fn);bar.appendChild(b);};
+    button('−',()=>{scale=Math.max(.12,scale-.1);apply()});
+    button('+',()=>{scale=Math.min(4,scale+.1);apply()});
+    button('Fit',fit);
+    button('100%',()=>{scale=1;apply();viewport.scrollTo({top:0,left:0,behavior:'auto'})});
+    bar.appendChild(label);shell.insertBefore(bar,viewport);
+    viewport.addEventListener('wheel',e=>{if(e.ctrlKey||e.metaKey){e.preventDefault();scale=Math.max(.12,Math.min(4,scale+(e.deltaY<0?.1:-.1)));apply()}},{passive:false});
+    let down=false,sx=0,sy=0,sl=0,st=0;
+    viewport.addEventListener('pointerdown',e=>{if(e.target.closest('button'))return;down=true;sx=e.clientX;sy=e.clientY;sl=viewport.scrollLeft;st=viewport.scrollTop;viewport.classList.add('dragging');try{viewport.setPointerCapture(e.pointerId)}catch(_){}});
+    viewport.addEventListener('pointermove',e=>{if(!down)return;viewport.scrollLeft=sl-(e.clientX-sx);viewport.scrollTop=st-(e.clientY-sy)});
+    const stop=()=>{down=false;viewport.classList.remove('dragging')};viewport.addEventListener('pointerup',stop);viewport.addEventListener('pointercancel',stop);
+    requestAnimationFrame(()=>fit());
+    if('ResizeObserver' in window){let timer;new ResizeObserver(()=>{clearTimeout(timer);timer=setTimeout(()=>{if(Math.abs(scale-1)<.001)fit()},100)}).observe(viewport)}
+  };
+  document.querySelectorAll('.mermaid').forEach(el=>{
+    if(el.closest('.diagram-canvas'))return;
+    const shell=document.createElement('div');shell.className='diagram-shell';
+    const viewport=document.createElement('div');viewport.className='diagram-viewport';
+    const canvas=document.createElement('div');canvas.className='diagram-canvas';
+    el.parentNode.insertBefore(shell,el);shell.appendChild(viewport);viewport.appendChild(canvas);canvas.appendChild(el);addToolbar(shell,viewport,canvas);
+  });
+  document.querySelectorAll('.diagram-shell').forEach(shell=>{const vp=shell.querySelector('.diagram-viewport'),canvas=shell.querySelector('.diagram-canvas');if(vp&&canvas)addToolbar(shell,vp,canvas)});
+  document.querySelectorAll('.interactive-image').forEach(fig=>{
+    const im=fig.querySelector('img');if(!im||fig.querySelector('.image-viewport'))return;
+    const viewport=document.createElement('div');viewport.className='image-viewport';
+    const canvas=document.createElement('div');canvas.className='image-canvas';
+    im.parentNode.insertBefore(viewport,im);viewport.appendChild(canvas);canvas.appendChild(im);addToolbar(fig,viewport,canvas);
+  });
+  document.querySelectorAll('.interactive-image').forEach(fig=>{const vp=fig.querySelector('.image-viewport'),canvas=fig.querySelector('.image-canvas');if(vp&&canvas)addToolbar(fig,vp,canvas)});
+});</script></body></html>

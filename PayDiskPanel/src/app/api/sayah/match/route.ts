@@ -170,8 +170,8 @@ export async function POST(req: Request) {
 
     if (loaded.candidates.length === 0) {
       // Pre-calc Yarane with no txn/supply centers (e.g. supply #52 CBR اتباع
-      // has zero MakeOver history): soft-pass so operators aren't stuck —
-      // admins previously used «رد ادمین» for the same case. After calculate,
+      // has zero MakeOver history): soft-pass so operators aren't stuck.
+      // After calculate,
       // wizard resets the gate and a real sample is required.
       const yaraneNoSampleYet =
         scope === "yarane-center" &&

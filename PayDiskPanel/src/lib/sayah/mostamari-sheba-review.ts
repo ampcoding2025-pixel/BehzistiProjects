@@ -26,6 +26,7 @@ import {
 import {
   issueLabels,
   preprocessCenterIdentity,
+  sendableForSayah,
   shebaChecksumOk,
   type CenterIdentityFix,
 } from "@/lib/sayah/sheba-preprocess";
@@ -155,9 +156,11 @@ async function queryPayPeople(trId: number): Promise<MostamariReviewPerson[]> {
       ON cp.PersonId = pay.PersonId
      AND cp.ContinusPaymentSupplyLocationId = pay.SupplyLocationId
     LEFT JOIN dbo.IBN_AccountNumber_Calculate AS calc WITH (NOLOCK)
-      ON calc.AccountNumber = pay.AccountNumber
+      ON calc.AccountNumber COLLATE DATABASE_DEFAULT
+       = pay.AccountNumber COLLATE DATABASE_DEFAULT
     LEFT JOIN dbo.IBN_AccountNumber AS ibn WITH (NOLOCK)
-      ON ibn.AccountNumber = pay.AccountNumber
+      ON ibn.AccountNumber COLLATE DATABASE_DEFAULT
+       = pay.AccountNumber COLLATE DATABASE_DEFAULT
     WHERE pay.TransactionId = @id
     ORDER BY pay.PersonId, pay.SupplyLocationId
   `);
@@ -179,9 +182,11 @@ async function queryEligiblePeople(trId: number): Promise<MostamariReviewPerson[
     FROM dbo.ContinusPayment AS cp WITH (NOLOCK)
     INNER JOIN dbo.Person AS p WITH (NOLOCK) ON p.ID = cp.PersonId
     LEFT JOIN dbo.IBN_AccountNumber_Calculate AS calc WITH (NOLOCK)
-      ON calc.AccountNumber = cp.AccountNumber
+      ON calc.AccountNumber COLLATE DATABASE_DEFAULT
+       = cp.AccountNumber COLLATE DATABASE_DEFAULT
     LEFT JOIN dbo.IBN_AccountNumber AS ibn WITH (NOLOCK)
-      ON ibn.AccountNumber = cp.AccountNumber
+      ON ibn.AccountNumber COLLATE DATABASE_DEFAULT
+       = cp.AccountNumber COLLATE DATABASE_DEFAULT
     WHERE cp.ContinusPaymentSupplyLocationId IN (${supplies.join(",")})
       AND ISNULL(p.IsDead, 0) = 0
       AND ISNULL(cp.Money, 0) > 0
@@ -335,11 +340,20 @@ async function reviewOne(person: MostamariReviewPerson): Promise<SayahReviewRow 
   const missingOrBroken = fix.broken || fix.issues.length > 0;
   const rawResult = await askRaw(nidRaw, person.shebaRaw);
   let correctedResult: SayahMatchResult | null = null;
-  if (fix.readyForSayah) {
-    try {
-      correctedResult = await askSayah(fix.correctedNid, fix.correctedSheba);
-    } catch (err) {
-      correctedResult = failedResult(err);
+  const rawNidDigits = nidRaw.replace(/\D/g, "");
+  const correctedNidDigits = fix.correctedNid.replace(/\D/g, "");
+  const correctionDiffers =
+    correctedNidDigits !== rawNidDigits ||
+    fix.correctedSheba !== (normalizeShebaId(person.shebaRaw) || person.shebaRaw.trim());
+  if (sendableForSayah(fix)) {
+    if (!correctionDiffers && rawResult && rawResult.matched != null) {
+      correctedResult = rawResult;
+    } else {
+      try {
+        correctedResult = await askSayah(fix.correctedNid, fix.correctedSheba);
+      } catch (err) {
+        correctedResult = failedResult(err);
+      }
     }
   }
 
@@ -362,7 +376,7 @@ async function reviewOne(person: MostamariReviewPerson): Promise<SayahReviewRow 
     const tried: string[] = [];
     for (const candidate of alternates) {
       const nid = fix.correctedNid || fix.rawNid.replace(/\D/g, "");
-      if (!nid) break;
+      if (nid.replace(/\D/g, "").length !== 10) break;
       try {
         const result = await askSayah(nid.padStart(10, "0").slice(-10), candidate.sheba);
         tried.push(
@@ -422,20 +436,45 @@ async function reviewOne(person: MostamariReviewPerson): Promise<SayahReviewRow 
     // Scenario reason already set.
   } else if (correctedMatched === true && rawMatched !== true) {
     label = "رفع‌شده با پیش‌پردازش";
-    reason = issueLabels(fix.issues) || "پس از اصلاح ورود داده، سیاح تطبیق داد";
+    reason = [
+      issueLabels(fix.issues),
+      correctionDiffers
+        ? `خام ${rawMatched === true ? "تطبیق داد" : rawMatched === false ? "تطبیق نداد" : "ارسال نشد"}؛ اصلاح‌شده تطبیق داد`
+        : "پس از اصلاح ورود داده، سیاح تطبیق داد",
+    ]
+      .filter(Boolean)
+      .join(" · ");
   } else if (correctedMatched === false) {
     label = "سیاح";
     const sayahReason = correctedResult ? sayahText(correctedResult) : "";
     const scenario = reason;
-    reason = `سیاح: ${sayahReason || "شبا به این شناسه تعلق ندارد (ReturnValue=false)"}`;
+    const triedText = correctionDiffers
+      ? `خام ${rawMatched === true ? "تطبیق داد" : rawMatched === false ? "تطبیق نداد" : "ارسال نشد"}؛ اصلاح‌شده تطبیق نداد`
+      : "";
+    reason = [
+      issueLabels(fix.issues),
+      triedText,
+      `سیاح: ${sayahReason || "شبا به این شناسه تعلق ندارد (ReturnValue=false)"}`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
     if (scenario) reason = `${reason} · سناریوهای دیگر هم تطبیق نداد (${scenario})`;
   } else if (correctedMatched == null && rawMatched !== true) {
     label = fix.issues.length ? "ورود داده" : "سیاح";
+    const triedText = correctionDiffers
+      ? `خام ${rawMatched === true ? "تطبیق داد" : rawMatched === false ? "تطبیق نداد" : "ارسال نشد"}؛ اصلاح‌شده ارسال نشد`
+      : rawMatched == null
+        ? "خام ارسال نشد"
+        : "";
     reason =
-      issueLabels(fix.issues) ||
-      (correctedResult ? sayahText(correctedResult) : "") ||
-      (rawResult ? sayahText(rawResult) : "") ||
-      "پاسخ سیاح نامشخص";
+      [
+        issueLabels(fix.issues),
+        triedText,
+        correctedResult ? sayahText(correctedResult) : "",
+        rawResult ? sayahText(rawResult) : "",
+      ]
+        .filter(Boolean)
+        .join(" · ") || "پاسخ سیاح نامشخص";
   } else {
     return null;
   }
@@ -480,6 +519,7 @@ async function reviewOne(person: MostamariReviewPerson): Promise<SayahReviewRow 
       correctedMatched === true && rawMatched !== true && !resolvedByScenario,
     stayedMismatch,
     missingOrBroken,
+    fromPreprocess: missingOrBroken,
     label: label || "سیاح",
     reason: reason || "سیاح",
     solution,

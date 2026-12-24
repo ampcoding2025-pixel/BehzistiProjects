@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FaDataTable } from "@/components/FaDataTable";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
 
@@ -30,6 +31,7 @@ type SayahRow = {
   resolvedByPreprocess: boolean;
   stayedMismatch: boolean;
   missingOrBroken: boolean;
+  fromPreprocess?: boolean;
   label: string;
   reason: string;
   solution: string;
@@ -75,7 +77,8 @@ export function YaraneShebaReviewPanel(props: Props) {
   const [progress, setProgress] = useState("");
   const [prePage, setPrePage] = useState(1);
   const [sayahPage, setSayahPage] = useState(1);
-  const pageSize = 25;
+  const [resolvedPage, setResolvedPage] = useState(1);
+  const pageSize = 10;
 
   const locked = !!props.busy || running;
   const preprocessReady = !!props.preprocessSaved;
@@ -84,6 +87,66 @@ export function YaraneShebaReviewPanel(props: Props) {
   const reviewUrl = mostamari ? "/api/sayah/mostamari-review" : "/api/sayah/review";
   const rowNoun = mostamari ? "شخص" : "مرکز";
   const sayahAbort = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function restoreSaved() {
+      try {
+        if (props.mode === "preprocess") {
+          const res = await fetch(preprocessUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "load", trId: props.trId }),
+          });
+          const data = await res.json().catch(() => null);
+          if (cancelled || !res.ok || !data?.ok || !data.saved) return;
+          const rows = Array.isArray(data.rows) ? (data.rows as PreprocessRow[]) : [];
+          setPreRows(rows);
+          setPreSeen(true);
+          setPreSaved(true);
+          setPrePage(1);
+          props.onPreprocessSaved?.(true);
+          setMsg(
+            rows.length
+              ? `${rows.length.toLocaleString("fa-IR")} ردیف پیش‌پردازش ذخیره‌شده بارگذاری شد`
+              : "پیش‌پردازش این تراکنش قبلاً ذخیره شده است",
+          );
+          return;
+        }
+        const res = await fetch(reviewUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "load", trId: props.trId }),
+        });
+        const data = await res.json().catch(() => null);
+        if (cancelled || !res.ok || !data?.ok) return;
+        if (data.preprocessSaved) props.onPreprocessSaved?.(true);
+        if (!data.saved) return;
+        const rows = Array.isArray(data.rows) ? (data.rows as SayahRow[]) : [];
+        const stayed = Number(data.stayedCount || 0);
+        setSayahRows(rows);
+        setSayahPage(1);
+        setResolvedPage(1);
+        setSayahDone(true);
+        setSayahSaved(true);
+        props.onCheckedChange(true);
+        props.onGateChange(!!data.gateOk);
+        setMsg(
+          stayed
+            ? `نتیجه ذخیره‌شده سیاح بارگذاری شد. ${stayed.toLocaleString("fa-IR")} مغایرت مانده است و ادامه ممکن است`
+            : "نتیجه ذخیره‌شده سیاح بارگذاری شد و مغایرت بازی نمانده است",
+        );
+      } catch {
+        /* saved review is optional on first open */
+      }
+    }
+    void restoreSaved();
+    return () => {
+      cancelled = true;
+    };
+    // Restore once per transaction and step. Callbacks are stable setters from the wizard.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.trId, props.mode, props.family]);
 
   async function scanPreprocess() {
     setRunning(true);
@@ -103,14 +166,24 @@ export function YaraneShebaReviewPanel(props: Props) {
         props.onError?.(m);
         return;
       }
-      setCenterCount(Number(data.centerCount || data.personCount || 0));
-      setPreRows(Array.isArray(data.rows) ? data.rows : []);
+      const checked = Number(data.centerCount || data.personCount || 0);
+      setCenterCount(checked);
+      const rows = Array.isArray(data.rows) ? data.rows : [];
+      setPreRows(rows);
       setPrePage(1);
       setPreSeen(true);
       setPreSaved(false);
       props.onPreprocessSaved?.(false);
       props.onGateChange(false);
       props.onCheckedChange(false);
+      if (!rows.length && checked > 0) {
+        const saved = await persistPreprocess(rows);
+        if (saved) {
+          setMsg("ایراد ورود داده پیدا نشد و ادامه فعال است");
+          return;
+        }
+        return;
+      }
       setMsg(data.message || null);
     } catch {
       const m = "خطای شبکه در بررسی ورود داده";
@@ -122,30 +195,35 @@ export function YaraneShebaReviewPanel(props: Props) {
     }
   }
 
+  async function persistPreprocess(rows: PreprocessRow[]) {
+    const res = await fetch(preprocessUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "save",
+        trId: props.trId,
+        rows,
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.ok) {
+      const m = data?.message || "ذخیره پیش‌پردازش ناموفق بود";
+      setMsg(m);
+      props.onError?.(m);
+      return false;
+    }
+    setPreSaved(true);
+    props.onPreprocessSaved?.(true);
+    return true;
+  }
+
   async function savePreprocess() {
     setRunning(true);
     props.onBusy?.(true);
     props.onError?.(null);
     try {
-      const res = await fetch(preprocessUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "save",
-          trId: props.trId,
-          rows: preRows,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        const m = data.message || "ذخیره پیش‌پردازش ناموفق بود";
-        setMsg(m);
-        props.onError?.(m);
-        return;
-      }
-      setPreSaved(true);
-      props.onPreprocessSaved?.(true);
-      setMsg(data.message || "ذخیره شد");
+      const saved = await persistPreprocess(preRows);
+      if (saved) setMsg("ذخیره شد");
     } catch {
       const m = "خطای شبکه در ذخیره پیش‌پردازش";
       setMsg(m);
@@ -169,6 +247,7 @@ export function YaraneShebaReviewPanel(props: Props) {
     props.onError?.(null);
     setSayahRows([]);
     setSayahPage(1);
+    setResolvedPage(1);
     setSayahDone(false);
     setSayahSaved(false);
     props.onGateChange(false);
@@ -231,9 +310,21 @@ export function YaraneShebaReviewPanel(props: Props) {
       props.onCheckedChange(true);
       const stayed = collected.filter((row) => row.stayedMismatch).length;
       props.onGateChange(stayed === 0);
+      if (!stayed && total > 0) {
+        const saved = await persistSayah(collected);
+        if (saved) {
+          setMsg(
+            mostamari
+              ? "پس از آزمون همه اشخاص، مغایرت بازی برای سیاح نماند و ادامه فعال است"
+              : "پس از آزمون شباهای مرکز، مغایرت بازی برای سیاح نماند و ادامه فعال است",
+          );
+          return;
+        }
+        return;
+      }
       setMsg(
         stayed
-          ? `${stayed.toLocaleString("fa-IR")} مغایرت باقی ماند`
+          ? `${stayed.toLocaleString("fa-IR")} مغایرت باقی ماند. پس از ذخیره می‌توان ادامه داد`
           : mostamari
             ? "پس از آزمون همه اشخاص، مغایرت بازی برای سیاح نماند"
             : "پس از آزمون شباهای مرکز، مغایرت بازی برای سیاح نماند",
@@ -255,29 +346,35 @@ export function YaraneShebaReviewPanel(props: Props) {
     }
   }
 
+  async function persistSayah(rows: SayahRow[]) {
+    const res = await fetch(reviewUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "save",
+        trId: props.trId,
+        rows,
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.ok) {
+      const m = data?.message || "ذخیره مغایرت سیاح ناموفق بود";
+      setMsg(m);
+      props.onError?.(m);
+      return false;
+    }
+    setSayahSaved(true);
+    props.onCheckedChange(true);
+    return true;
+  }
+
   async function saveSayah() {
     setRunning(true);
     props.onBusy?.(true);
     props.onError?.(null);
     try {
-      const res = await fetch(reviewUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "save",
-          trId: props.trId,
-          rows: sayahRows,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        const m = data.message || "ذخیره مغایرت سیاح ناموفق بود";
-        setMsg(m);
-        props.onError?.(m);
-        return;
-      }
-      setSayahSaved(true);
-      setMsg(data.message || "ذخیره شد");
+      const saved = await persistSayah(sayahRows);
+      if (saved) setMsg("ذخیره شد");
     } catch {
       const m = "خطای شبکه در ذخیره مغایرت سیاح";
       setMsg(m);
@@ -288,11 +385,52 @@ export function YaraneShebaReviewPanel(props: Props) {
     }
   }
 
+  const resolvedRows = sayahRows.filter((row) => !row.stayedMismatch);
+  const stayedRows = sayahRows.filter((row) => row.stayedMismatch);
   const resolved = sayahRows.filter((row) => row.resolvedByPreprocess).length;
   const shebaFixed = sayahRows.filter(
     (row) => !row.stayedMismatch && row.label === "شبا",
   ).length;
-  const stayed = sayahRows.filter((row) => row.stayedMismatch).length;
+  const ownerFixed = sayahRows.filter(
+    (row) => !row.stayedMismatch && row.label === "نوع مالک",
+  ).length;
+  const stayed = stayedRows.length;
+  const fromPreprocess = (row: SayahRow) =>
+    !!row.fromPreprocess || !!row.missingOrBroken || !!row.resolvedByPreprocess;
+  const sayahTableRows = (rows: SayahRow[], page: number) =>
+    rows.slice((page - 1) * pageSize, page * pageSize).map((row) => ({
+      title: `${row.centerId} · ${row.title}`,
+      source: fromPreprocess(row) ? "پیش‌پردازش" : "سیاح",
+      label: row.label,
+      rawNid: row.rawNid || "—",
+      correctedNid: row.correctedNid || "—",
+      rawMatched: matchFa(row.rawMatched),
+      correctedMatched: matchFa(row.correctedMatched),
+      reason: row.reason,
+      solution: row.solution || row.sayahMessage || "—",
+    }));
+  const sayahColumns = [
+    "title",
+    "source",
+    "label",
+    "rawNid",
+    "correctedNid",
+    "rawMatched",
+    "correctedMatched",
+    "reason",
+    "solution",
+  ];
+  const sayahColumnTitles = {
+    title: mostamari ? "شخص" : "مرکز",
+    source: "منبع",
+    label: "برچسب",
+    rawNid: "شناسه خام",
+    correctedNid: "شناسه اصلاح‌شده",
+    rawMatched: "سیاح بدون اصلاح",
+    correctedMatched: "سیاح با اصلاح",
+    reason: "علت",
+    solution: "راه‌حل",
+  };
 
   if (props.mode === "preprocess") {
     return (
@@ -336,6 +474,12 @@ export function YaraneShebaReviewPanel(props: Props) {
           </button>
           {props.beside}
         </div>
+        <Link
+          href={`/reports/sheba-preprocess?trId=${props.trId}&family=${mostamari ? "mostamari" : "yarane"}`}
+          className="btn btn-ghost text-xs"
+        >
+          پیگیری در گزارش پیش‌پردازش
+        </Link>
         {msg ? <p className="text-sm leading-7">{msg}</p> : null}
         {preSeen ? (
           <p className="text-sm text-[var(--ink-soft)]">
@@ -396,10 +540,10 @@ export function YaraneShebaReviewPanel(props: Props) {
       ) : null}
       <p className="text-sm text-[var(--ink-soft)] leading-7">
         همه {mostamari ? "اشخاص حقیقی" : "مراکز"} تراکنش بررسی می‌شوند، نه نمونه.
-        هر ردیف یک بار با مقدار خام و یک بار با مقدار پیش‌پردازش‌شده پرسیده
-        می‌شود. اگر سناریویی مغایرت را رفع کند، راه‌حل در ستون راه‌حل می‌آید. اگر
-        راه‌حل پیدا نشود، همان خطای دقیق سیاح نوشته می‌شود. یافته‌ها ذخیره می‌شوند
-        تا دانلود دیسکت پیش‌نویس و جدول اصلی همان مقدار اصلاح‌شده را بنویسد.
+        ردیف‌هایی که در پیش‌پردازش شبا و شناسه آمده‌اند یک بار بدون اصلاح و یک
+        بار با مقدار اصلاح‌شده در سیاح پرسیده می‌شوند. اگر اصلاح، تطبیق را درست
+        کند، ردیف در جدول رفع‌شده می‌آید. جدول دوم مغایرت‌های مانده است؛ این‌ها
+        ممکن است از پیش‌پردازش مانده باشند یا فقط سیاح آن‌ها را پیدا کرده باشد.
       </p>
       {!preprocessReady ? (
         <p className="text-sm leading-7">ابتدا مرحله پیش‌پردازش شبا و شناسه را ذخیره کنید.</p>
@@ -435,65 +579,101 @@ export function YaraneShebaReviewPanel(props: Props) {
         <button
           type="button"
           className="btn btn-ghost"
-          disabled={locked || !sayahSaved || (!props.gateOk && !props.isAdmin) || !!props.nextDisabled}
+          disabled={locked || !sayahSaved || !!props.nextDisabled}
           onClick={props.onNext}
         >
           ادامه
         </button>
         {props.beside}
       </div>
+      <Link
+        href={`/reports/sayah-mismatch?trId=${props.trId}&family=${mostamari ? "mostamari" : "yarane"}`}
+        className="btn btn-ghost text-xs"
+      >
+        پیگیری در گزارش مغایرت سیاح
+      </Link>
       {progress ? <p className="text-sm">{progress}</p> : null}
       {msg ? <p className="text-sm leading-7">{msg}</p> : null}
       {sayahDone ? (
         <p className="text-sm leading-7 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2">
-          از {centerCount.toLocaleString("fa-IR")} {mostamari ? "شخص" : "مرکز"}، پس از پیش‌پردازش{" "}
-          {resolved.toLocaleString("fa-IR")} مورد رفع شد و{" "}
-          {shebaFixed.toLocaleString("fa-IR")} مورد با سناریوی شبای دیگر تطبیق
-          داشت. {stayed.toLocaleString("fa-IR")} مورد همچنان مغایرت دارد.
+          {centerCount > 0 ? (
+            <>
+              از {centerCount.toLocaleString("fa-IR")} {mostamari ? "شخص" : "مرکز"}، پس از پیش‌پردازش{" "}
+              {resolved.toLocaleString("fa-IR")} مورد رفع شد و{" "}
+              {shebaFixed.toLocaleString("fa-IR")} مورد با سناریوی شبای دیگر تطبیق
+              داشت و {ownerFixed.toLocaleString("fa-IR")} مورد با نوع مالک دیگر
+              تطبیق داشت. {stayed.toLocaleString("fa-IR")} مورد همچنان مغایرت دارد.
+            </>
+          ) : (
+            <>
+              {sayahRows.length.toLocaleString("fa-IR")} یافته ذخیره‌شده سیاح.
+              {stayed
+                ? ` ${stayed.toLocaleString("fa-IR")} مورد همچنان مغایرت دارد.`
+                : " مغایرت بازی نمانده است."}
+            </>
+          )}
         </p>
       ) : null}
-      <div className="sheba-review">
-        <FaDataTable
-          columns={[
-            "title",
-            "label",
-            "correctedNid",
-            "rawSheba",
-            "downloadSheba",
-            "correctedMatched",
-            "reason",
-            "solution",
-          ]}
-          columnTitles={{
-            title: mostamari ? "شخص" : "مرکز",
-            label: "برچسب",
-            correctedNid: "شناسه",
-            rawSheba: "شبا خام",
-            downloadSheba: "شبا دانلود",
-            correctedMatched: "سیاح",
-            reason: "علت",
-            solution: "راه‌حل",
-          }}
-          rows={sayahRows
-            .slice((sayahPage - 1) * pageSize, sayahPage * pageSize)
-            .map((row) => ({
-              title: `${row.centerId} · ${row.title}`,
-              label: row.label,
-              correctedNid: row.correctedNid || "—",
-              rawSheba: row.rawSheba || "—",
-              downloadSheba: row.downloadSheba || "—",
-              correctedMatched: matchFa(row.correctedMatched),
-              reason: row.reason,
-              solution: row.solution || row.sayahMessage || "—",
-            }))}
-          empty={sayahDone ? "مغایرتی نماند" : "—"}
-          page={sayahPage}
-          totalPages={Math.max(1, Math.ceil(sayahRows.length / pageSize))}
-          total={sayahRows.length}
-          pageSize={pageSize}
-          onPageChange={setSayahPage}
-        />
-      </div>
+      {sayahDone || sayahRows.length ? (
+        <>
+          <div className="sheba-review space-y-2">
+            <h3 className="text-lg font-[family-name:var(--font-display)]">
+              رفع‌شده
+            </h3>
+            <p className="text-sm text-[var(--ink-soft)] leading-7">
+              ردیف‌هایی که سیاح تطبیق داد. اگر با نوع مالک دیگر تطبیق خورده باشد،
+              علت همان توضیح رفع است؛ مثلاً با نوع مالک حقیقی تطبیق دارد، ولی مرکز
+              حقوقی ثبت شده.
+            </p>
+            <FaDataTable
+              columns={sayahColumns}
+              columnTitles={sayahColumnTitles}
+              rows={sayahTableRows(resolvedRows, resolvedPage)}
+              empty={sayahDone ? "ردیفی رفع نشد" : "—"}
+              page={resolvedPage}
+              totalPages={Math.max(1, Math.ceil(resolvedRows.length / pageSize))}
+              total={resolvedRows.length}
+              pageSize={pageSize}
+              onPageChange={setResolvedPage}
+            />
+          </div>
+          <div className="sheba-review space-y-2">
+            <h3 className="text-lg font-[family-name:var(--font-display)]">
+              همچنان رفع‌نشده
+            </h3>
+            <p className="text-sm text-[var(--ink-soft)] leading-7">
+              مغایرت مانده ممکن است در پیش‌پردازش شبا و شناسه دیده شده باشد یا فقط
+              سیاح آن را پیدا کرده باشد. برای ردیف پیش‌پردازش، نتیجه بدون اصلاح و با
+              اصلاح جدا آمده است.
+            </p>
+            <FaDataTable
+              columns={sayahColumns}
+              columnTitles={sayahColumnTitles}
+              rows={sayahTableRows(stayedRows, sayahPage)}
+              empty={sayahDone ? "مغایرتی نماند" : "—"}
+              page={sayahPage}
+              totalPages={Math.max(1, Math.ceil(stayedRows.length / pageSize))}
+              total={stayedRows.length}
+              pageSize={pageSize}
+              onPageChange={setSayahPage}
+            />
+          </div>
+        </>
+      ) : (
+        <div className="sheba-review">
+          <FaDataTable
+            columns={sayahColumns}
+            columnTitles={sayahColumnTitles}
+            rows={[]}
+            empty="—"
+            page={1}
+            totalPages={1}
+            total={0}
+            pageSize={pageSize}
+            onPageChange={() => undefined}
+          />
+        </div>
+      )}
     </div>
   );
 }

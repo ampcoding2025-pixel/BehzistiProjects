@@ -14,6 +14,7 @@ import {
 import {
   issueLabels,
   preprocessCenterIdentity,
+  sendableForSayah,
   shebaChecksumOk,
   type CenterIdentityFix,
 } from "@/lib/sayah/sheba-preprocess";
@@ -57,6 +58,7 @@ export type SayahReviewRow = {
   resolvedByPreprocess: boolean;
   stayedMismatch: boolean;
   missingOrBroken: boolean;
+  fromPreprocess: boolean;
   label: string;
   reason: string;
   solution: string;
@@ -358,7 +360,7 @@ function shebaCandidates(center: YaraneReviewCenter): ShebaCandidate[] {
       shebaRaw: raw,
       isPersonal: center.isPersonal,
     });
-    if (!fix.readyForSayah || !fix.correctedSheba || seen.has(fix.correctedSheba)) return;
+    if (!sendableForSayah(fix) || !fix.correctedSheba || seen.has(fix.correctedSheba)) return;
     seen.add(fix.correctedSheba);
     out.push({ source, sheba: fix.correctedSheba });
   };
@@ -389,27 +391,44 @@ export async function reviewCenterBatch(
         errors: [],
       };
     }
-    if (fix.readyForSayah) {
-      try {
-        correctedResult = await askSayah(fix, fix.correctedSheba);
-      } catch (err) {
-        correctedResult = {
-          ok: false,
-          matched: null,
-          hasError: true,
-          statusCode: null,
-          message: err instanceof Error ? err.message : String(err),
-          errors: [],
-        };
+    const correctedFix = preprocessCenterIdentity({
+      nationalIdRaw: fix.correctedNid || center.nationalIdRaw,
+      shebaRaw: fix.correctedSheba || center.shebaRaw,
+      isPersonal: center.isPersonal,
+    });
+    const rawNidDigits = fix.rawNid.replace(/\D/g, "");
+    const correctedNidDigits = correctedFix.correctedNid.replace(/\D/g, "");
+    const rawShebaNorm = normalizeShebaId(fix.rawSheba) || fix.rawSheba.trim();
+    const correctionDiffers =
+      correctedNidDigits !== rawNidDigits ||
+      correctedFix.correctedSheba !== rawShebaNorm;
+    if (sendableForSayah(correctedFix)) {
+      if (!correctionDiffers && rawResult && rawResult.matched != null) {
+        correctedResult = rawResult;
+      } else {
+        try {
+          correctedResult = await askSayah(correctedFix, correctedFix.correctedSheba);
+        } catch (err) {
+          correctedResult = {
+            ok: false,
+            matched: null,
+            hasError: true,
+            statusCode: null,
+            message: err instanceof Error ? err.message : String(err),
+            errors: [],
+          };
+        }
       }
     }
 
     const rawMatched = rawResult?.matched ?? null;
     let correctedMatched = correctedResult?.matched ?? null;
-    let downloadSheba = fix.correctedSheba || fix.rawSheba.trim();
+    let downloadSheba = correctedFix.correctedSheba || fix.correctedSheba || fix.rawSheba.trim();
     let reason = "";
     let label = "";
     let resolvedByScenario = false;
+    let resolvedByOwner = false;
+    let ownerNote = "";
 
     if (correctedMatched === true) {
       const ibnSheba = standardSheba(center.ibnRaw);
@@ -460,47 +479,65 @@ export async function reviewCenterBatch(
       // Reason already names the sheba field that matched.
     } else if (correctedMatched === true && rawMatched !== true) {
       label = "رفع‌شده با پیش‌پردازش";
-      reason = issueLabels(fix.issues) || "پس از اصلاح ورود داده، سیاح تطبیق داد";
+      reason = [
+        issueLabels(fix.issues),
+        correctionDiffers
+          ? `خام ${rawMatched === true ? "تطبیق داد" : rawMatched === false ? "تطبیق نداد" : "ارسال نشد"}؛ اصلاح‌شده تطبیق داد`
+          : "پس از اصلاح ورود داده، سیاح تطبیق داد",
+      ]
+        .filter(Boolean)
+        .join(" · ");
     } else if (correctedMatched === false) {
       label = "سیاح";
       const sayahReason = correctedResult ? sayahText(correctedResult) : "";
       const scenario = reason;
-      let ownerNote = "";
-      if (fix.readyForSayah) {
-        const otherLegal = fix.accountOwnerType === "2";
-        const nid = fix.correctedNid.replace(/\D/g, "");
+      if (correctedResult && sendableForSayah(correctedFix)) {
+        const otherLegal = correctedFix.accountOwnerType === "2";
+        const nid = correctedFix.correctedNid.replace(/\D/g, "");
         const retry = await customerHasShebaId(
           {
             accountOwnerType: otherLegal ? "1" : "2",
             nationalId: otherLegal ? nid.slice(-10) : "0",
-            legalId: otherLegal ? "0" : nid,
-            shebaId: fix.correctedSheba,
+            legalId: otherLegal ? "0" : nid.padStart(11, "0"),
+            shebaId: correctedFix.correctedSheba,
           },
           { timeoutMs: 12_000, mode: "rest" },
         );
         if (retry.matched === true) {
+          resolvedByOwner = true;
           ownerNote = otherLegal
             ? "با نوع مالک حقیقی تطبیق دارد، ولی مرکز حقوقی ثبت شده"
             : "با نوع مالک حقوقی تطبیق دارد، ولی مرکز حقیقی ثبت شده";
         }
       }
-      reason = ownerNote
-        ? ownerNote
-        : `سیاح: ${sayahReason || "شبا به این شناسه تعلق ندارد (ReturnValue=false)"}`;
-      if (scenario) reason = `${reason} · شبای دیگر مرکز هم تطبیق نداد (${scenario})`;
+      if (resolvedByOwner) {
+        label = "نوع مالک";
+        reason = ownerNote;
+      } else {
+        const sayahReasonText = `سیاح: ${sayahReason || "شبا به این شناسه تعلق ندارد (ReturnValue=false)"}`;
+        const triedText = correctionDiffers
+          ? `خام ${rawMatched === true ? "تطبیق داد" : rawMatched === false ? "تطبیق نداد" : "ارسال نشد"}؛ اصلاح‌شده ${correctedMatched === true ? "تطبیق داد" : "تطبیق نداد"}`
+          : "";
+        reason = [issueLabels(fix.issues), triedText, sayahReasonText].filter(Boolean).join(" · ");
+        if (scenario) reason = `${reason} · شبای دیگر مرکز هم تطبیق نداد (${scenario})`;
+      }
     } else if (correctedMatched == null && rawMatched !== true) {
       label = fix.issues.length ? "ورود داده" : "سیاح";
+      const triedText = correctionDiffers
+        ? `خام ${rawMatched === true ? "تطبیق داد" : rawMatched === false ? "تطبیق نداد" : "ارسال نشد"}؛ اصلاح‌شده ارسال نشد`
+        : rawMatched == null
+          ? "خام ارسال نشد"
+          : "";
       reason =
-        issueLabels(fix.issues) ||
-        (correctedResult ? sayahText(correctedResult) : "") ||
-        (rawResult ? sayahText(rawResult) : "") ||
-        "پاسخ سیاح نامشخص";
+        [issueLabels(fix.issues), triedText, correctedResult ? sayahText(correctedResult) : "", rawResult ? sayahText(rawResult) : ""]
+          .filter(Boolean)
+          .join(" · ") || "پاسخ سیاح نامشخص";
     } else {
       continue;
     }
 
-    const stayedMismatch = !resolvedByScenario && correctedMatched !== true;
-    if (!stayedMismatch && !resolvedByScenario && correctedMatched === true && rawMatched === true && !missingOrBroken) {
+    const stayedMismatch = !resolvedByScenario && !resolvedByOwner && correctedMatched !== true;
+    if (!stayedMismatch && !resolvedByScenario && !resolvedByOwner && correctedMatched === true && rawMatched === true && !missingOrBroken) {
       continue;
     }
 
@@ -511,11 +548,13 @@ export async function reviewCenterBatch(
         : "";
     const solution = stayedMismatch
       ? sayahMessage || reason || "سیاح"
-      : resolvedByScenario
-        ? `دانلود با شبا ${downloadSheba}`
-        : correctedMatched === true && rawMatched !== true
-          ? `پس از پیش‌پردازش با شناسه ${fix.correctedNid} و شبا ${downloadSheba} تطبیق داده شود`
-          : reason || "سیاح";
+      : resolvedByOwner
+        ? ownerNote
+        : resolvedByScenario
+          ? `دانلود با شبا ${downloadSheba}`
+          : correctedMatched === true && rawMatched !== true
+            ? `پس از پیش‌پردازش با شناسه ${fix.correctedNid} و شبا ${downloadSheba} تطبیق داده شود`
+            : reason || "سیاح";
 
     out.push({
       centerId: center.centerId,
@@ -530,6 +569,7 @@ export async function reviewCenterBatch(
       resolvedByPreprocess: correctedMatched === true && rawMatched !== true && !resolvedByScenario,
       stayedMismatch,
       missingOrBroken,
+      fromPreprocess: missingOrBroken,
       label: label || "سیاح",
       reason: reason || "سیاح",
       solution,

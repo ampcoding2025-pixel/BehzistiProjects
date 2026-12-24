@@ -1,6 +1,9 @@
 import { MOSTAMARI_MOHEB_COLS } from "@/lib/mostamari/export-formats";
 import { buildStoredZip, xmlEscape } from "@/lib/lab/stored-zip";
-import { loadShebaDownloadFixes } from "@/lib/sayah/sheba-review-store";
+import {
+  ensureShebaReviewTables,
+  loadShebaDownloadFixes,
+} from "@/lib/sayah/sheba-review-store";
 import { getAppPool, getAppSql } from "@/lib/db/app-db";
 
 type MohebExportRow = {
@@ -35,14 +38,17 @@ function cellXml(
 export async function loadCorrectedCenterIds(trId: number): Promise<Set<string>> {
   const ids = new Set<string>();
   try {
+    await ensureShebaReviewTables();
     const pool = await getAppPool();
     const sql = await getAppSql();
     const req = pool.request();
     req.input("trId", sql.Int, trId);
     const rs = await req.query(`
-      SELECT CenterId FROM dbo.ShebaPreprocess WHERE TransactionId = @trId
+      SELECT CenterId FROM dbo.ShebaPreprocess
+      WHERE TransactionId = @trId AND (Family = N'yarane' OR Family IS NULL OR Family = N'')
       UNION
-      SELECT CenterId FROM dbo.SayahMismatch WHERE TransactionId = @trId
+      SELECT CenterId FROM dbo.SayahMismatch
+      WHERE TransactionId = @trId AND (Family = N'yarane' OR Family IS NULL OR Family = N'')
     `);
     for (const row of rs.recordset as Array<{ CenterId?: unknown }>) {
       const id = String(row.CenterId ?? "").trim();
@@ -172,7 +178,7 @@ export async function collectYaraneMohebRows(
   csv: string,
   centerIds: string[],
 ): Promise<MohebExportRow[]> {
-  const fixes = await loadShebaDownloadFixes(trId);
+  const fixes = await loadShebaDownloadFixes(trId, "yarane");
   const corrected = await loadCorrectedCenterIds(trId);
   const lines = csv.replace(/^\uFEFF/, "").split(/\r?\n/).filter(Boolean);
   const rows: MohebExportRow[] = [];

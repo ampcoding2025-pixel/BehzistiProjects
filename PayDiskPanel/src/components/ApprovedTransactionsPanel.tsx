@@ -429,7 +429,7 @@ export function ApprovedTransactionsPanel() {
       `دانلود ZIP اکسل محب تراکنش #${trId} شروع شد (شناسه گیرنده به‌صورت متن · با شبا · همه ملیت‌ها).`,
     );
     startUrlDownload(
-      `/api/wizard/mostamari/export?trId=${trId}&format=moheb-xlsx&ibn=with-ibn&nation=all&bundle=zip&partSize=20000&progressId=${encodeURIComponent(progressId)}`,
+      `/api/wizard/mostamari/export?trId=${trId}&format=moheb-xlsx&ibn=with-ibn&nation=all&bundle=zip&partSize=19500&progressId=${encodeURIComponent(progressId)}`,
     );
   }
 

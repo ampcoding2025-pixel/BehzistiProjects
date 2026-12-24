@@ -26,11 +26,12 @@ export function YaraneDisketteDownloadDialog(props: Props) {
     props;
   const [format, setFormat] = useState<YaraneExportFormat>("moheb-xlsx");
   const [busy, setBusy] = useState(false);
-  const [partSize, setPartSize] = useState(20000);
+  const [partSize, setPartSize] = useState(19500);
   const [partitionOpen, setPartitionOpen] = useState(false);
   const [pendingIbn, setPendingIbn] = useState<YaraneExportIbnScope | null>(null);
   const [rows, setRows] = useState(payedRowsHint);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [nightCareAvailable, setNightCareAvailable] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -39,7 +40,30 @@ export function YaraneDisketteDownloadDialog(props: Props) {
     setBusy(false);
     setLocalError(null);
     setRows(payedRowsHint);
-  }, [open, payedRowsHint]);
+    setFormat("moheb-xlsx");
+    setNightCareAvailable(false);
+
+    if (!trId || !canDownload) return;
+    let active = true;
+    void fetch(
+      `/api/wizard/yarane/export?trId=${trId}&format=night-care-report&available=1`,
+    )
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          throw new Error(data.message || "بررسی قالب شبانه‌روزی انجام نشد");
+        }
+        if (active) setNightCareAvailable(data.available === true);
+      })
+      .catch((err) => {
+        if (!active) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        setLocalError(msg);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, trId, payedRowsHint, canDownload]);
 
   if (!open || !trId) return null;
 
@@ -83,7 +107,10 @@ export function YaraneDisketteDownloadDialog(props: Props) {
     onMessage?.(
       `دانلود دیسکت یارانه «${fmtLabel}» (${scopeLabel}) شروع شد…`,
     );
-    const totalRows = Math.max(0, rows || payedRowsHint || 0);
+    const totalRows =
+      format === "night-care-report"
+        ? Math.max(0, rows)
+        : Math.max(0, rows || payedRowsHint || 0);
     const split = !totalRows || totalRows > size;
     const parts = split
       ? Math.max(1, Math.ceil(Math.max(totalRows, 1) / size))
@@ -93,8 +120,12 @@ export function YaraneDisketteDownloadDialog(props: Props) {
       ? `${base}&bundle=zip&partSize=${size}${totalRows > 0 ? `&parts=${parts}` : ""}`
       : `${base}&partSize=${size}&part=1&parts=1`;
     const fallback = split
-      ? `yarane-diskette-${trId}-parts.zip`
-      : `yarane-diskette-${trId}.${ext}`;
+      ? `yarane-${format}-${trId}-parts.zip`
+      : format === "night-care-report"
+        ? `yarane-night-care-${trId}.${ext}`
+        : format === "kalabarg"
+          ? `yarane-kalabarg-${trId}.${ext}`
+        : `yarane-diskette-${trId}.${ext}`;
     try {
       await downloadUrlAsFile(url, fallback);
       setPartitionOpen(false);
@@ -148,9 +179,17 @@ export function YaraneDisketteDownloadDialog(props: Props) {
             </div>
 
             <div className="p-4 overflow-y-auto min-h-0 flex-1 space-y-4 text-sm">
+              {localError ? (
+                <p className="text-sm text-red-700" role="alert">
+                  {localError}
+                </p>
+              ) : null}
               <fieldset className="space-y-2">
                 <legend className="font-semibold text-sm mb-1">قالب فایل</legend>
-                {YARANE_EXPORT_FORMATS.map((f) => (
+                {YARANE_EXPORT_FORMATS.filter(
+                  (f) =>
+                    f.id !== "night-care-report" || nightCareAvailable,
+                ).map((f) => (
                   <label
                     key={f.id}
                     className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 cursor-pointer ${
@@ -164,7 +203,12 @@ export function YaraneDisketteDownloadDialog(props: Props) {
                       name={`yarane-list-export-format-${trId}`}
                       className="mt-1"
                       checked={format === f.id}
-                      onChange={() => setFormat(f.id)}
+                      onChange={() => {
+                        setFormat(f.id);
+                        setRows(
+                          f.id === "night-care-report" ? 0 : payedRowsHint,
+                        );
+                      }}
                     />
                     <span className="min-w-0">
                       <span className="font-medium">{f.labelFa}</span>
@@ -218,7 +262,9 @@ export function YaraneDisketteDownloadDialog(props: Props) {
         subtitle={
           YARANE_EXPORT_IBN_SCOPES.find((s) => s.id === pendingIbn)?.labelFa
         }
-        rows={rows || payedRowsHint}
+        rows={
+          format === "night-care-report" ? rows : rows || payedRowsHint
+        }
         partSize={partSize}
         busy={busy}
         error={localError}

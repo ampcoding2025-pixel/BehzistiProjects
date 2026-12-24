@@ -427,7 +427,7 @@ async function* iterateSqlStream(
   });
 
   const payablePred = await payableAndClause("l", payTable);
-  const fixes = await loadShebaDownloadFixes(trId);
+  const fixes = await loadShebaDownloadFixes(trId, "mostamari");
   const sqlText = exportSelectSql(
     payTable,
     ibnSrc,
@@ -506,7 +506,7 @@ async function* iterateKeysetFallback(
   let emitted = 0;
   const payablePred = await payableAndClause("l", payTable);
   const nationPred = nationScopePred(nationScope);
-  const fixes = await loadShebaDownloadFixes(trId);
+  const fixes = await loadShebaDownloadFixes(trId, "mostamari");
   const windowed = win.limit != null;
 
   const runBatch = async (
@@ -633,6 +633,104 @@ async function* iterateKeysetFallback(
  * Fast COUNT for size estimates (pay table only when scope=all;
  * with/without-ibn still joins Calculate — expect slower).
  */
+export async function listMostamariMohebPartitionKeys(
+  trId: number,
+  ibnScope: MostamariExportIbnScope = "all",
+  nationScope: MostamariExportNationScope = "all",
+  tableOpts?: ResolvePayTableOpts,
+): Promise<Array<{ key: string; sheba: string }>> {
+  if (!Number.isFinite(trId) || trId <= 0) return [];
+  const payTable = await resolveMostamariPayTable(trId, tableOpts);
+  const payablePred = await payableAndClause("l", payTable);
+  const scope = normalizeIbnScope(ibnScope);
+  const nation = normalizeNationScope(nationScope);
+  const nationPred = nationScopePred(nation);
+  const ibn = await resolveIbnSourceForExport();
+  const fromIbn = ibnTableSql(ibn);
+  const scopePred = ibnScopePred(scope, ibn);
+  const fixes = await loadShebaDownloadFixes(trId, "mostamari");
+  const pool = await getReadPool();
+  const req = pool.request();
+  req.timeout = 180_000;
+  req.input("id", sql.Int, trId);
+  const rs = await req.query(`
+    SELECT l.Id AS PayRowId, l.PersonId AS PersonId, ${ibnShebaExpr(ibn)} AS sheba
+    FROM ${payTable} AS l WITH (NOLOCK)
+    INNER JOIN dbo.Person WITH (NOLOCK) ON l.PersonId = Person.ID
+    LEFT JOIN ${fromIbn} AS i WITH (NOLOCK) ON i.AccountNumber = l.AccountNumber
+    WHERE l.TransactionId = @id
+      ${payablePred}
+      ${scopePred}
+      ${nationPred}
+    ORDER BY l.Id
+  `);
+  return (rs.recordset as Array<Record<string, unknown>>).map((row) => {
+    const saved = fixes.get(String(row.PersonId ?? ""));
+    const savedSheba = saved?.sheba && /^IR\d{24}$/.test(saved.sheba) ? saved.sheba : "";
+    return {
+      key: String(row.PayRowId ?? ""),
+      sheba: savedSheba || downloadSheba(row.sheba),
+    };
+  }).filter((row) => row.key);
+}
+
+export async function buildMostamariMohebCsvForIds(
+  trId: number,
+  ids: string[],
+  ibnScope: MostamariExportIbnScope = "all",
+  nationScope: MostamariExportNationScope = "all",
+  tableOpts?: ResolvePayTableOpts,
+): Promise<string> {
+  const wanted = ids.map((id) => Math.floor(Number(id))).filter((id) => id > 0);
+  const lines = [mohebHeaderLine()];
+  if (!wanted.length) return `${lines.join("\r\n")}\r\n`;
+  const payTable = await resolveMostamariPayTable(trId, tableOpts);
+  const payablePred = await payableAndClause("l", payTable);
+  const ibn = await resolveIbnSourceForExport();
+  const fromIbn = ibnTableSql(ibn);
+  const fixes = await loadShebaDownloadFixes(trId, "mostamari");
+  const pool = await getReadPool();
+  const byId = new Map<number, Record<string, unknown>>();
+  for (let i = 0; i < wanted.length; i += 400) {
+    const chunk = wanted.slice(i, i + 400);
+    const req = pool.request();
+    req.timeout = 180_000;
+    req.input("id", sql.Int, trId);
+    const rs = await req.query(`
+      SELECT
+        l.Id AS _rowId,
+        l.PersonId AS PersonId,
+        Person.NID AS NIDMadadjo,
+        Person.BirthDate AS BirthDate,
+        Person.IsIranian AS IsIranian,
+        ${ibnShebaExpr(ibn)} AS sheba,
+        COALESCE(NULLIF(LTRIM(RTRIM(cp.ReceiverNID)), N''), CAST(Person.NID AS nvarchar(30))) AS NIDSahebHesab,
+        l.Money AS Money
+      FROM ${payTable} AS l WITH (NOLOCK)
+      INNER JOIN dbo.Person WITH (NOLOCK) ON l.PersonId = Person.ID
+      LEFT JOIN ${fromIbn} AS i WITH (NOLOCK) ON i.AccountNumber = l.AccountNumber
+      OUTER APPLY (
+        SELECT TOP (1) cpx.ReceiverNID
+        FROM dbo.ContinusPayment AS cpx WITH (NOLOCK)
+        WHERE cpx.PersonId = l.PersonId
+          AND cpx.ContinusPaymentSupplyLocationId = l.SupplyLocationId
+      ) AS cp
+      WHERE l.TransactionId = @id
+        AND l.Id IN (${chunk.join(",")})
+        ${payablePred}
+    `);
+    for (const row of rs.recordset as Array<Record<string, unknown>>) {
+      applyMostamariDownloadFix(row, fixes);
+      byId.set(Number(row._rowId) || 0, row);
+    }
+  }
+  for (const id of wanted) {
+    const row = byId.get(id);
+    if (row) lines.push(mohebRowLine(row));
+  }
+  return `${lines.join("\r\n")}\r\n`;
+}
+
 export async function countMostamariExportRows(
   trId: number,
   ibnScope: MostamariExportIbnScope = "all",
@@ -793,7 +891,7 @@ export async function* iterateMostamariPayListExport(
   const excludeHoldKeys = await getActiveMostamariHoldKeySet(trId).catch(
     () => new Set<string>(),
   );
-  const fixes = await loadShebaDownloadFixes(trId);
+  const fixes = await loadShebaDownloadFixes(trId, "mostamari");
   let offset = win.offset;
   let emitted = 0;
   const hardLimit = win.limit;

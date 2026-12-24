@@ -6,6 +6,8 @@ import {
   countYaraneExportRows,
   countYaraneMohebCenterRows,
   iterateYaranePayListExport,
+  listYaraneMohebCenterIds,
+  listYaraneMohebPartitionKeys,
   parseYaraneExportIbnScope,
   parseYaraneExportNationScope,
   parseYaraneExportWindow,
@@ -70,7 +72,9 @@ export async function GET(req: Request) {
   const { moveSupply2MultiSupplyPersons } = await import(
     "@/lib/lab/persons-with-multiple-supply-id"
   );
-  await moveSupply2MultiSupplyPersons(trId);
+  const availabilityOnly =
+    format === "night-care-report" && url.searchParams.get("available") === "1";
+  if (!availabilityOnly) await moveSupply2MultiSupplyPersons(trId);
   const written = await yaraneLiveHasRows(trId);
   const fromDraft = !written;
   if (fromDraft) {
@@ -83,6 +87,17 @@ export async function GET(req: Request) {
     return forbidden("دانلود دیسکت برای این کاربر مجاز نیست");
   }
 
+  const payTable: "dbo.PayedMakeOvers_Draft" | "dbo.PayedMakeOvers" =
+    fromDraft ? "dbo.PayedMakeOvers_Draft" : "dbo.PayedMakeOvers";
+
+  if (availabilityOnly) {
+    const { hasYaraneNightCareRows } = await import(
+      "@/lib/lab/yarane-night-care-report"
+    );
+    const available = await hasYaraneNightCareRows(trId, payTable);
+    return Response.json({ ok: true, trId, format, available });
+  }
+
   if (fromDraft && format === "financial-doc") {
     return new Response(
       JSON.stringify({
@@ -93,22 +108,30 @@ export async function GET(req: Request) {
     );
   }
 
-  const payTable = fromDraft
-    ? "dbo.PayedMakeOvers_Draft"
-    : "dbo.PayedMakeOvers";
-
   async function countRows(): Promise<number> {
     if (format === "person-report") {
-      const { countYaranePersonReportRows } = await import(
-        "@/lib/lab/yarane-person-report"
+      const { countYaraneCenterSummaryRows } = await import(
+        "@/lib/lab/yarane-center-summary-report"
       );
-      return countYaranePersonReportRows(trId);
+      return countYaraneCenterSummaryRows(trId);
     }
     if (format === "budget-form") {
       const { countYaraneBudgetFormRows } = await import(
         "@/lib/lab/yarane-center-report"
       );
       return countYaraneBudgetFormRows(trId);
+    }
+    if (format === "night-care-report") {
+      const { countYaraneNightCareReportRows } = await import(
+        "@/lib/lab/yarane-night-care-report"
+      );
+      return countYaraneNightCareReportRows(trId, payTable, ibnScope);
+    }
+    if (format === "kalabarg") {
+      return countYaraneExportRows(trId, ibnScope, {
+        payTable,
+        nationScope,
+      });
     }
     if (format === "financial-doc") {
       const {
@@ -149,6 +172,96 @@ export async function GET(req: Request) {
     return buildHighlightedMohebXlsx(rows);
   }
 
+  const retryParts = String(url.searchParams.get("retryParts") || "")
+    .split(",")
+    .map((item) => Math.floor(Number(item)))
+    .filter((item) => item >= 1);
+  if (retryParts.length) {
+    try {
+      const {
+        loadDiskettePartitionKeys,
+        markMohebPartsRedownloaded,
+        slicePartitionKeys,
+      } = await import("@/lib/lab/diskette-partition");
+      const stored = await loadDiskettePartitionKeys("yarane", trId);
+      if (!stored?.keys.length) {
+        return Response.json(
+          { ok: false, message: "اندازه پارتیشن این دانلود ثبت نشده است" },
+          { status: 400 },
+        );
+      }
+      const current = await listYaraneMohebPartitionKeys(trId, ibnScope, {
+        payTable,
+        nationScope,
+      });
+      const alive = new Set(current.map((row) => row.key));
+      const retryKeys: Record<string, Array<{ key: string; sheba: string }>> = {};
+      const parts = [...new Set(retryParts)].sort((a, b) => a - b);
+      const { zipResponse, zipStreamFromParts } = await import("@/lib/lab/export-zip");
+      return zipResponse(
+        zipStreamFromParts(parts.length, async (index) => {
+          const part = parts[index - 1]!;
+          const original = slicePartitionKeys(stored.keys, stored.partSize, part);
+          const kept = original.filter((row) => alive.has(row.key));
+          retryKeys[String(part)] = kept;
+          const wanted = new Set(kept.map((row) => row.key));
+          const chunks: string[] = [];
+          for await (const text of iterateYaranePayListExport(trId, "moheb-csv", ibnScope, {
+            payTable,
+            nationScope,
+          })) {
+            chunks.push(text);
+          }
+          const { collectYaraneMohebRows, buildHighlightedMohebXlsx } = await import(
+            "@/lib/lab/yarane-moheb-xlsx"
+          );
+          const centerIds = await listYaraneMohebCenterIds(trId, ibnScope, {
+            payTable,
+            nationScope,
+          });
+          const rows = (await collectYaraneMohebRows(trId, chunks.join(""), centerIds)).filter(
+            (row) => wanted.has(row.centerId),
+          );
+          const order = new Map(kept.map((row, i) => [row.key, i]));
+          rows.sort((a, b) => (order.get(a.centerId) ?? 0) - (order.get(b.centerId) ?? 0));
+          if (index === parts.length) {
+            await markMohebPartsRedownloaded("yarane", trId, retryKeys);
+          }
+          return {
+            name: yaraneExportFilename(trId, "moheb-xlsx", ibnScope, {
+              draft: fromDraft,
+              nationScope,
+              part,
+              parts: stored.partCount,
+            }),
+            bytes: [new Uint8Array(buildHighlightedMohebXlsx(rows))],
+          };
+        }),
+        `yarane-moheb-${trId}-retry.zip`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return Response.json({ ok: false, message: msg }, { status: 500 });
+    }
+  }
+
+  if (
+    (format === "moheb-xlsx" || format === "moheb-csv") &&
+    url.searchParams.get("estimate") !== "1" &&
+    partition.partSize > 0
+  ) {
+    const { recordDiskettePartition } = await import("@/lib/lab/diskette-partition");
+    await recordDiskettePartition({
+      family: "yarane",
+      trId,
+      partSize: partition.partSize,
+      format,
+      ibnScope,
+      nationScope,
+      draft: fromDraft,
+    });
+  }
+
   if (url.searchParams.get("estimate") === "1") {
     try {
       const rows = await countRows();
@@ -187,11 +300,11 @@ export async function GET(req: Request) {
       limit: partition.partSize,
     };
     if (format === "person-report") {
-      const { buildYaranePersonReportXlsx, yaranePersonReportFilename } =
-        await import("@/lib/lab/yarane-person-report");
-      const buf = await buildYaranePersonReportXlsx(trId, partWindow);
+      const { buildYaraneCenterSummaryXlsx, yaraneCenterSummaryFilename } =
+        await import("@/lib/lab/yarane-center-summary-report");
+      const buf = await buildYaraneCenterSummaryXlsx(trId, partWindow);
       return {
-        name: yaranePersonReportFilename(trId, { part, parts }),
+        name: yaraneCenterSummaryFilename(trId, { part, parts }),
         bytes: new Uint8Array(buf),
       };
     }
@@ -201,6 +314,38 @@ export async function GET(req: Request) {
       const buf = await buildYaraneBudgetFormXlsx(trId, partWindow);
       return {
         name: yaraneBudgetFormFilename(trId, { part, parts }),
+        bytes: new Uint8Array(buf),
+      };
+    }
+    if (format === "night-care-report") {
+      const {
+        buildYaraneNightCareReportXlsx,
+        yaraneNightCareReportFilename,
+      } = await import("@/lib/lab/yarane-night-care-report");
+      const buf = await buildYaraneNightCareReportXlsx(
+        trId,
+        payTable,
+        ibnScope,
+        partWindow,
+      );
+      return {
+        name: yaraneNightCareReportFilename(trId, { part, parts }),
+        bytes: new Uint8Array(buf),
+      };
+    }
+    if (format === "kalabarg") {
+      const {
+        buildYaraneKalabargXlsx,
+        yaraneKalabargFilename,
+      } = await import("@/lib/lab/yarane-kalabarg-report");
+      const buf = await buildYaraneKalabargXlsx(
+        trId,
+        ibnScope,
+        nationScope,
+        { payTable, window: partWindow },
+      );
+      return {
+        name: yaraneKalabargFilename(trId, ibnScope, { part, parts }),
         bytes: new Uint8Array(buf),
       };
     }
@@ -248,6 +393,8 @@ export async function GET(req: Request) {
       const binary =
         format === "person-report" ||
         format === "budget-form" ||
+        format === "night-care-report" ||
+        format === "kalabarg" ||
         format === "financial-doc" ||
         format === "moheb-xlsx";
       return zipResponse(
@@ -317,10 +464,10 @@ export async function GET(req: Request) {
   // Real Excel workbook — binary buffer (not streamed text).
   if (format === "person-report") {
     try {
-      const { buildYaranePersonReportXlsx, yaranePersonReportFilename } =
-        await import("@/lib/lab/yarane-person-report");
-      const buf = await buildYaranePersonReportXlsx(trId, window);
-      const xlsxName = yaranePersonReportFilename(
+      const { buildYaraneCenterSummaryXlsx, yaraneCenterSummaryFilename } =
+        await import("@/lib/lab/yarane-center-summary-report");
+      const buf = await buildYaraneCenterSummaryXlsx(trId, window);
+      const xlsxName = yaraneCenterSummaryFilename(
         trId,
         window && partition.parts
           ? {
@@ -357,6 +504,75 @@ export async function GET(req: Request) {
           : undefined,
       );
       return xlsxResponse(buf, xlsxName);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return new Response(JSON.stringify({ ok: false, message: msg }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+  }
+
+  if (format === "night-care-report") {
+    try {
+      const {
+        buildYaraneNightCareReportXlsx,
+        yaraneNightCareReportFilename,
+      } = await import("@/lib/lab/yarane-night-care-report");
+      const buf = await buildYaraneNightCareReportXlsx(
+        trId,
+        payTable,
+        ibnScope,
+        window,
+      );
+      return xlsxResponse(
+        buf,
+        yaraneNightCareReportFilename(
+          trId,
+          window && partition.parts
+            ? {
+                part: Math.floor(window.offset / window.limit) + 1,
+                parts: partition.parts,
+              }
+            : undefined,
+        ),
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return new Response(JSON.stringify({ ok: false, message: msg }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+  }
+
+  if (format === "kalabarg") {
+    try {
+      const {
+        buildYaraneKalabargXlsx,
+        yaraneKalabargFilename,
+      } = await import("@/lib/lab/yarane-kalabarg-report");
+      const buf = await buildYaraneKalabargXlsx(trId, ibnScope, nationScope, {
+        payTable,
+        window,
+      });
+      return xlsxResponse(
+        buf,
+        yaraneKalabargFilename(
+          trId,
+          ibnScope,
+          window && partition.parts
+            ? {
+                part: Math.floor(window.offset / window.limit) + 1,
+                parts: partition.parts,
+              }
+            : undefined,
+        ),
+        {
+          "X-PayDisk-Format": "kalabarg",
+          "X-PayDisk-Pay-Source": fromDraft ? "draft" : "live",
+        },
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return new Response(JSON.stringify({ ok: false, message: msg }), {

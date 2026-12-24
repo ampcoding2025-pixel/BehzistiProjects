@@ -68,8 +68,9 @@ export function DiskettePartitionDialog(props: Props) {
             </div>
           ) : null}
           <p className="text-xs text-[var(--ink-soft)] leading-5">
-            اندازه پارتیشن باید بزرگ‌تر از صفر باشد. اگر تعداد ردیف از این اندازه
-            بیشتر باشد، فایل‌ها در یک ZIP تقسیم می‌شوند.
+            اندازه پارتیشن باید بزرگ‌تر از صفر باشد. پیش‌فرض ۱۹٬۵۰۰ است چون محب
+            حداکثر ۲۰٬۰۰۰ ردیف می‌پذیرد. اگر تعداد ردیف از این اندازه بیشتر باشد،
+            فایل‌ها در یک ZIP تقسیم می‌شوند.
           </p>
           <label className="flex flex-wrap items-center gap-2">
             <span className="text-[var(--ink-soft)]">اندازه پارتیشن</span>

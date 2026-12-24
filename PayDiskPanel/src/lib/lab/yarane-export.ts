@@ -79,7 +79,10 @@ export const YARANE_ARMAGHAN_LIST_SELECT = `
 
 function csvEscape(
   v: unknown,
-  format: Exclude<YaraneExportFormat, "financial-doc" | "budget-form">,
+  format: Exclude<
+    YaraneExportFormat,
+    "financial-doc" | "budget-form" | "night-care-report" | "kalabarg"
+  >,
   col: Col,
 ): string {
   let s = v == null ? "" : String(v);
@@ -97,14 +100,20 @@ function csvEscape(
 
 function rowLine(
   row: Record<string, unknown>,
-  format: Exclude<YaraneExportFormat, "financial-doc" | "budget-form">,
+  format: Exclude<
+    YaraneExportFormat,
+    "financial-doc" | "budget-form" | "night-care-report" | "kalabarg"
+  >,
 ): string {
   const sep = format === "tsv" ? "\t" : ",";
   return COLS.map((c) => csvEscape(row[c], format, c)).join(sep);
 }
 
 function headerLine(
-  format: Exclude<YaraneExportFormat, "financial-doc" | "budget-form">,
+  format: Exclude<
+    YaraneExportFormat,
+    "financial-doc" | "budget-form" | "night-care-report" | "kalabarg"
+  >,
 ): string {
   const sep = format === "tsv" ? "\t" : ",";
   // Armaghan writes English header names (FirstName, LastName, …)
@@ -239,7 +248,7 @@ async function* iterateYaraneMohebCsv(
   const win = normalizeYaraneWindow(opts.window);
   let offset = win?.offset || 0;
   let remaining = win?.limit ?? Number.POSITIVE_INFINITY;
-  const fixes = await loadShebaDownloadFixes(opts.trId);
+  const fixes = await loadShebaDownloadFixes(opts.trId, "yarane");
   for (;;) {
     if (remaining <= 0) break;
     const pageSize = Math.min(BATCH, remaining);
@@ -337,6 +346,12 @@ export async function* iterateYaranePayListExport(
   if (format === "budget-form") {
     throw new Error("فرم بودجه فقط به‌صورت فایل اکسل از مسیر export باینری سرو می‌شود");
   }
+  if (format === "night-care-report") {
+    throw new Error("گزارش شبانه‌روزی فقط به‌صورت فایل اکسل از مسیر export باینری سرو می‌شود");
+  }
+  if (format === "kalabarg") {
+    throw new Error("قالب کالابرگ فقط به‌صورت فایل اکسل از مسیر export باینری سرو می‌شود");
+  }
   if (format === "person-report") {
     throw new Error("فرم گزارش فقط به‌صورت فایل اکسل از مسیر export باینری سرو می‌شود");
   }
@@ -350,7 +365,7 @@ export async function* iterateYaranePayListExport(
   await moveSupply2MultiSupplyPersons(trId);
   const overlapPred = await yaraneSupply2OverlapExcludeSql(payTable, "p");
   const pool = await getReadPool();
-  const fixes = await loadShebaDownloadFixes(trId);
+  const fixes = await loadShebaDownloadFixes(trId, "yarane");
 
   if (format === "moheb-csv" || format === "moheb-xlsx") {
     yield* iterateYaraneMohebCsv(pool, {
@@ -370,7 +385,13 @@ export async function* iterateYaranePayListExport(
   }
   const listFormat = format as Exclude<
     YaraneExportFormat,
-    "financial-doc" | "budget-form" | "person-report" | "moheb-csv" | "moheb-xlsx"
+    | "financial-doc"
+    | "budget-form"
+    | "night-care-report"
+    | "kalabarg"
+    | "person-report"
+    | "moheb-csv"
+    | "moheb-xlsx"
   >;
   yield `${headerLine(listFormat)}\r\n`;
 
@@ -494,6 +515,56 @@ export async function listYaraneMohebCenterIds(
   return (rs.recordset as Array<{ CenterId?: unknown }>).map((row) =>
     String(row.CenterId ?? ""),
   );
+}
+
+export async function listYaraneMohebPartitionKeys(
+  trId: number,
+  ibnScope: YaraneExportIbnScope = "all",
+  opts?: {
+    payTable?: "dbo.PayedMakeOvers" | "dbo.PayedMakeOvers_Draft";
+    nationScope?: YaraneExportNationScope;
+  },
+): Promise<Array<{ key: string; sheba: string }>> {
+  if (!Number.isFinite(trId) || trId <= 0) return [];
+  const scope = normalizeIbnScope(ibnScope);
+  const nation = normalizeNationScope(opts?.nationScope);
+  const payTable =
+    opts?.payTable === "dbo.PayedMakeOvers_Draft"
+      ? "dbo.PayedMakeOvers_Draft"
+      : "dbo.PayedMakeOvers";
+  const scopePred = ibnScopeSql(scope).replace(/Center\./g, "cntr.");
+  const nationPred = yaraneNationScopeSql(nation).replace(/Person\./g, "per.");
+  const { mohebReturnDraftFilter } = await import("@/lib/lab/moheb-return");
+  const mohebPred = await mohebReturnDraftFilter("yarane", payTable, "p");
+  const { moveSupply2MultiSupplyPersons, yaraneSupply2OverlapExcludeSql } =
+    await import("@/lib/lab/persons-with-multiple-supply-id");
+  await moveSupply2MultiSupplyPersons(trId);
+  const overlapPred = await yaraneSupply2OverlapExcludeSql(payTable, "p");
+  const pool = await getReadPool();
+  const fixes = await loadShebaDownloadFixes(trId, "yarane");
+  const shebaExpr = yaraneShebaSql().replace(/Center\./g, "cntr.");
+  const rs = await pool.request().input("id", sql.Int, trId).query(`
+    SELECT
+      cntr.CenterId AS CenterId,
+      MAX(${shebaExpr}) AS sheba
+    FROM ${payTable} p WITH (NOLOCK)
+    INNER JOIN dbo.Center cntr WITH (NOLOCK) ON p.CenterId = cntr.CenterId
+    INNER JOIN dbo.Person per WITH (NOLOCK) ON per.ID = p.PersonId
+    WHERE p.TransactionId = @id
+      ${scopePred}
+      ${nationPred}
+      ${mohebPred}
+      ${overlapPred}
+    GROUP BY cntr.CenterId
+    ORDER BY cntr.CenterId
+  `);
+  return (rs.recordset as Array<Record<string, unknown>>).map((row) => {
+    const key = String(row.CenterId ?? "");
+    const saved = fixes.get(key);
+    const savedSheba = saved?.sheba && /^IR\d{24}$/.test(saved.sheba) ? saved.sheba : "";
+    const sheba = savedSheba || downloadSheba(row.sheba);
+    return { key, sheba };
+  }).filter((row) => row.key);
 }
 
 export async function countYaraneMohebCenterRows(

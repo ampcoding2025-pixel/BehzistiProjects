@@ -5,8 +5,10 @@ import {
   unauthorized,
 } from "@/lib/auth/http";
 import {
+  buildMostamariMohebCsvForIds,
   countMostamariExportRows,
   estimateMostamariExportBytes,
+  listMostamariMohebPartitionKeys,
   formatExportSizeFa,
   iterateMostamariPayListExport,
   mostamariExportFilename,
@@ -100,6 +102,87 @@ export async function GET(req: Request) {
   }
 
   const tableOpts = { preferDraft: !written };
+
+  const retryParts = String(url.searchParams.get("retryParts") || "")
+    .split(",")
+    .map((item) => Math.floor(Number(item)))
+    .filter((item) => item >= 1);
+  if (retryParts.length) {
+    try {
+      const {
+        loadDiskettePartitionKeys,
+        markMohebPartsRedownloaded,
+        slicePartitionKeys,
+      } = await import("@/lib/lab/diskette-partition");
+      const stored = await loadDiskettePartitionKeys("mostamari", trId);
+      if (!stored?.keys.length) {
+        return Response.json(
+          { ok: false, message: "اندازه پارتیشن این دانلود ثبت نشده است" },
+          { status: 400 },
+        );
+      }
+      const current = await listMostamariMohebPartitionKeys(
+        trId,
+        ibnScope,
+        nationScope,
+        tableOpts,
+      );
+      const alive = new Set(current.map((row) => row.key));
+      const retryKeys: Record<string, Array<{ key: string; sheba: string }>> = {};
+      const parts = [...new Set(retryParts)].sort((a, b) => a - b);
+      return zipResponse(
+        zipStreamFromParts(parts.length, async (index) => {
+          const part = parts[index - 1]!;
+          const kept = slicePartitionKeys(stored.keys, stored.partSize, part).filter((row) =>
+            alive.has(row.key),
+          );
+          retryKeys[String(part)] = kept;
+          const csv = await buildMostamariMohebCsvForIds(
+            trId,
+            kept.map((row) => row.key),
+            ibnScope,
+            nationScope,
+            tableOpts,
+          );
+          if (index === parts.length) {
+            await markMohebPartsRedownloaded("mostamari", trId, retryKeys);
+          }
+          return {
+            name: mostamariExportFilename(trId, "moheb-xlsx", ibnScope, nationScope, {
+              offset: (part - 1) * stored.partSize,
+              limit: stored.partSize,
+              part,
+              parts: stored.partCount,
+            }),
+            bytes: [mohebCsvToXlsx(csv)],
+          };
+        }),
+        `mostamari-moheb-${trId}-retry.zip`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return Response.json({ ok: false, message: msg }, { status: 500 });
+    }
+  }
+
+  if (
+    (format === "moheb-xlsx" || format === "moheb-csv") &&
+    url.searchParams.get("estimate") !== "1"
+  ) {
+    const partSize = Number(url.searchParams.get("partSize") || 0);
+    if (partSize > 0) {
+      const { recordDiskettePartition } = await import("@/lib/lab/diskette-partition");
+      await recordDiskettePartition({
+        family: "mostamari",
+        trId,
+        partSize,
+        format,
+        ibnScope,
+        nationScope,
+        draft: !written,
+      });
+    }
+  }
 
   if (format === "person-report") {
     try {

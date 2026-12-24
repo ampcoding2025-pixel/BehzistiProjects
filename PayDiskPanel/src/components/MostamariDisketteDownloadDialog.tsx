@@ -59,7 +59,7 @@ export function MostamariDisketteDownloadDialog(props: Props) {
   );
   const [nationScope, setNationScope] =
     useState<MostamariExportNationScope>("all");
-  const [partSize, setPartSize] = useState(20000);
+  const [partSize, setPartSize] = useState(19500);
   const [est, setEst] = useState<{ rows: number; sizeFa: string } | null>(null);
   const [estBusy, setEstBusy] = useState(false);
   const [partitionOpen, setPartitionOpen] = useState(false);
@@ -428,9 +428,9 @@ export function MostamariDisketteDownloadDialog(props: Props) {
                 <div className="space-y-2">
                   <p className="font-semibold text-sm">فرم گزارش</p>
                   <p className="text-xs text-[var(--ink-soft)] leading-5">
-                    خروجی اکسل: ردیف، استان، نام، نام خانوادگی، کد ملی، شبای
-                    محاسبه‌شده، مبلغ پرداختی + جمع کل. فیلتر شبا/ملیت اعمال
-                    نمی‌شود.
+                    خروجی اکسل: همه افراد در یک جدول، به‌همراه خلاصه محل تأمین
+                    شامل تعداد، مبلغ هر نفر و جمع مبلغ برای بررسی محاسبه.
+                    فیلتر شبا/ملیت اعمال نمی‌شود.
                   </p>
                 </div>
               ) : (

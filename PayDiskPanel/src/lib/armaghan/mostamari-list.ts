@@ -23,6 +23,7 @@ export type MostamariListFilters = {
    * unapproved drafts (Ky IS NULL) visible. Create leaves Ky null until approve.
    */
   draftOwnerUserId?: string | null;
+  transactionIds?: number[] | null;
 };
 
 /** Name join only when search needs it — avoids COUNT inflation on MappedPersonnel. */
@@ -80,7 +81,15 @@ export async function listMostamariTransactions(opts: MostamariListFilters) {
 
   const needsRegJoin = !!(q || registrar || draftOwnerUserId);
 
+  const idList = Array.isArray(opts.transactionIds)
+    ? [...new Set(opts.transactionIds.map((id) => Math.trunc(Number(id))).filter((id) => id > 0))]
+    : null;
+  if (idList && idList.length === 0) {
+    return { items: [], total: 0, page, pageSize, totalPages: 1 };
+  }
+
   const clauses: string[] = ["(1=1)"];
+  if (idList) clauses.push(`t.Id IN (${idList.join(",")})`);
   if (q) {
     clauses.push(
       needsRegJoin

@@ -33,6 +33,8 @@ export type ArmaghanTxnListItem = {
   stage: ArmaghanStageId;
   stageLabel: string;
   deviations: string[];
+  currentStep?: string;
+  currentStepLabel?: string;
 };
 
 function allowlistDisplayName(username: string | null | undefined) {
@@ -166,6 +168,8 @@ export type TxnListFilters = {
    * Description/Key1 supply matching is imperfect (wizard uses `#104 · …`).
    */
   draftOwnerUserId?: string | null;
+  /** When set, keep only these transaction ids. Empty array means no rows. */
+  transactionIds?: number[] | null;
 };
 
 function bindListParams(
@@ -373,6 +377,14 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
 
   const needsRegistrarJoin = !!(registrar || (q && exactId == null));
 
+  const idList = Array.isArray(opts.transactionIds)
+    ? [...new Set(opts.transactionIds.map((id) => Math.trunc(Number(id))).filter((id) => id > 0))]
+    : null;
+  if (idList && idList.length === 0) {
+    return { items: [] as ArmaghanTxnListItem[], total: 0, page, pageSize, totalPages: 1 };
+  }
+  const idClause = idList ? ` AND t.Id IN (${idList.join(",")})` : "";
+
   const registrarClause = registrar
     ? `
     AND (
@@ -405,6 +417,7 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
     ${peopleClause}
     ${registrarClause}
     ${typeClause}
+    ${idClause}
   `;
 
   const hasFilters = !!(
@@ -416,7 +429,8 @@ export async function listArmaghanTransactions(opts: TxnListFilters) {
     opts.hasBank ||
     opts.hasPeopleList ||
     approvedOnly ||
-    draftOnly
+    draftOnly ||
+    !!(idList && idList.length)
   );
 
   const pool = await getReadPool();

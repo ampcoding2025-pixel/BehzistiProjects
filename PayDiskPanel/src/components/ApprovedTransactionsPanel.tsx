@@ -21,25 +21,28 @@ import {
 import type { ArmaghanTxnListItem } from "@/lib/armaghan/inspect";
 import { useIsAdmin } from "@/lib/auth/use-is-admin";
 import { formatFaDate, formatTxnTitleFa } from "@/lib/format";
+import { stepLabel } from "@/lib/wizard/step-actions";
 
 function familyFromSearch(raw: string | null): TxnFamilyFilter {
   return raw === "mostamari" ? "mostamari" : "yarane";
 }
 
-function filtersForFamily(family: TxnFamilyFilter): TxnFilterValues {
+function filtersForFamily(
+  family: TxnFamilyFilter,
+  status = "",
+): TxnFilterValues {
   return {
     ...EMPTY_TXN_FILTERS,
     family,
-    status: "approved",
+    status,
     supplyLocationIds: family === "yarane" ? EMPTY_TXN_FILTERS.supplyLocationIds : [],
     mostamariTypeIds: family === "mostamari" ? EMPTY_TXN_FILTERS.mostamariTypeIds : [],
   };
 }
 
-function statusLabelFa(status: TxnFilterValues["status"]) {
-  if (status === "draft") return "پیش‌نویس";
-  if (status === "approved") return "تاییدشده";
-  return "همه";
+function statusLabelFa(status: TxnFilterValues["status"], family: TxnFamilyFilter) {
+  if (!status) return "همه";
+  return stepLabel(family === "mostamari" ? "mostamari" : "yarane", status);
 }
 
 type MostamariDownloadProgress = {
@@ -122,6 +125,7 @@ export function ApprovedTransactionsPanel() {
     bytesProduced: number;
     at: number;
   } | null>(null);
+  const [assignedSteps, setAssignedSteps] = useState({ yarane: "", mostamari: "" });
   const [filters, setFilters] = useState<TxnFilterValues>(() =>
     filtersForFamily(urlFamily),
   );
@@ -253,6 +257,14 @@ export function ApprovedTransactionsPanel() {
         if (cancelled || !d?.ok) return;
         setCanDownloadDiskette(d.access?.canDownloadDiskette !== false);
         setCanDownloadDraft(!!d.access?.canDownloadDraft);
+        const yaraneStep = String(d.access?.assignedYaraneStep || "");
+        const mostamariStep = String(d.access?.assignedMostamariStep || "");
+        setAssignedSteps({ yarane: yaraneStep, mostamari: mostamariStep });
+        const assigned = urlFamily === "mostamari" ? mostamariStep : yaraneStep;
+        if (assigned) {
+          setFilters((prev) => (prev.status ? prev : { ...prev, status: assigned }));
+          setApplied((prev) => (prev.status ? prev : { ...prev, status: assigned }));
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -262,15 +274,17 @@ export function ApprovedTransactionsPanel() {
 
   // Honor ?family=mostamari after finish redirect (and browser back/forward).
   useEffect(() => {
+    const assigned =
+      urlFamily === "mostamari" ? assignedSteps.mostamari : assignedSteps.yarane;
     setFilters((prev) =>
-      prev.family === urlFamily ? prev : filtersForFamily(urlFamily),
+      prev.family === urlFamily ? prev : filtersForFamily(urlFamily, assigned),
     );
     setApplied((prev) => {
       if (prev.family === urlFamily) return prev;
       setPage(1);
-      return filtersForFamily(urlFamily);
+      return filtersForFamily(urlFamily, assigned);
     });
-  }, [urlFamily]);
+  }, [urlFamily, assignedSteps.yarane, assignedSteps.mostamari]);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -379,8 +393,6 @@ export function ApprovedTransactionsPanel() {
    */
   function isDraftTxn(item: (typeof items)[number] | undefined) {
     if (item?.writtenToMain) return false;
-    if (applied.status === "draft") return true;
-    if (applied.status === "approved") return false;
     // mostamari: Ky (Key1) is set on approve; ListToken/Key2 often stays null.
     // yarane: Key2 is set on approve. Main-table rows also mean it is not a draft.
     if (family === "mostamari") {
@@ -433,7 +445,7 @@ export function ApprovedTransactionsPanel() {
     );
   }
 
-  const columns = ["Id", "Title", "Date", "Registrar", "payedRows", "Key2", "Key3"];
+  const columns = ["Id", "Title", "Date", "Registrar", "currentStepLabel", "payedRows", "Key2", "Key3"];
   const rows = useMemo(
     () =>
       items.map((r) => ({
@@ -441,6 +453,7 @@ export function ApprovedTransactionsPanel() {
         Title: formatTxnTitleFa(r.Title),
         Date: formatFaDate(r.Date),
         Registrar: r.RegistrarLabel || r.Registrar,
+        currentStepLabel: r.currentStepLabel || "—",
         payedRows: payedCounts[r.Id] ?? null,
         Key2: null,
         Key3: null,
@@ -449,11 +462,15 @@ export function ApprovedTransactionsPanel() {
   );
 
   function applyFilters(next?: TxnFilterValues) {
-    const f = next || filters;
+    let f = next || filters;
+    const fam = f.family === "mostamari" ? "mostamari" : "yarane";
+    const assigned = fam === "mostamari" ? assignedSteps.mostamari : assignedSteps.yarane;
+    if (f.family !== applied.family && !f.status && assigned) {
+      f = { ...f, status: assigned };
+    }
     setFilters(f);
     setApplied(f);
     setPage(1);
-    const fam = f.family === "mostamari" ? "mostamari" : "yarane";
     const current =
       searchParams.get("family") === "mostamari" ? "mostamari" : "yarane";
     if (current !== fam) {
@@ -482,7 +499,7 @@ export function ApprovedTransactionsPanel() {
         <div className="text-sm font-semibold">فیلترها</div>
         {isAdmin ? (
           <div className="text-[11px] text-[var(--ink-soft)] leading-5">
-            {db || "…"} · {statusLabelFa(applied.status)}
+            {db || "…"} · {statusLabelFa(applied.status, applied.family)}
           </div>
         ) : null}
         <TxnFilterBar
@@ -490,7 +507,13 @@ export function ApprovedTransactionsPanel() {
           onChange={setFilters}
           loading={loading}
           hidePeopleList
-          clearDefaults={{ status: "approved", family: applied.family }}
+          clearDefaults={{
+            status:
+              applied.family === "mostamari"
+                ? assignedSteps.mostamari
+                : assignedSteps.yarane,
+            family: applied.family,
+          }}
           onApply={applyFilters}
         />
         {error ? (
@@ -589,11 +612,9 @@ export function ApprovedTransactionsPanel() {
             columns={columns}
             rows={rows}
             empty={
-              applied.status === "draft"
-                ? "پیش‌نویسی نیست"
-                : applied.status === "approved"
-                  ? "تراکنش تاییدشده‌ای نیست"
-                  : "تراکنشی نیست"
+              applied.status
+                ? `تراکنشی در مرحله «${statusLabelFa(applied.status, applied.family)}» نیست`
+                : "تراکنشی نیست"
             }
             columnTitles={{ Key2: "استعلامات" }}
             rowKey={(row) => Number(row.Id)}
@@ -748,7 +769,12 @@ export function ApprovedTransactionsPanel() {
           open
           trId={disketteTrId}
           payedRowsHint={payedCounts[disketteTrId] || 0}
-          canDownload={canDownloadDiskette}
+          fromDraft={isDraftTxn(items.find((x) => x.Id === disketteTrId))}
+          canDownload={
+            isDraftTxn(items.find((x) => x.Id === disketteTrId))
+              ? canDownloadDraft
+              : canDownloadDiskette
+          }
           onClose={() => setDisketteTrId(null)}
           onMessage={(m) => {
             setDisketteMsg(m);

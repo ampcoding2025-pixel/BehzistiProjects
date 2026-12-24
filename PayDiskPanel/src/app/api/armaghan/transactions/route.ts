@@ -10,6 +10,12 @@ import {
   getDbTarget,
 } from "@/lib/db/pool";
 import { labWritesEnabled } from "@/lib/lab/writes";
+import {
+  currentStepsFor,
+  ensureRecentTrxStepStatuses,
+  listTransactionIdsForStep,
+} from "@/lib/lab/trx-steps";
+import { isKnownStep, stepLabel, type StepFamily } from "@/lib/wizard/step-actions";
 
 export async function GET(req: Request) {
   const user = await getSessionUser();
@@ -17,15 +23,25 @@ export async function GET(req: Request) {
 
   const url = new URL(req.url);
   try {
-    const statusRaw = (url.searchParams.get("status") || "").toLowerCase();
+    const familyRawEarly = (url.searchParams.get("family") || "yarane").toLowerCase();
+    const familyEarly: StepFamily = familyRawEarly === "mostamari" ? "mostamari" : "yarane";
+    const statusRaw = (url.searchParams.get("status") || "").trim();
     const status =
       statusRaw === "draft" || statusRaw === "approved" ? statusRaw : "";
+    const stepFilter = isKnownStep(familyEarly, statusRaw) ? statusRaw : "";
     const approvedFlag =
       url.searchParams.get("approved") === "1" ||
       url.searchParams.get("approvedOnly") === "1";
     const draftOnly = status === "draft";
     const approvedOnly =
-      !draftOnly && (status === "approved" || approvedFlag);
+      !draftOnly && !stepFilter && (status === "approved" || approvedFlag);
+    let transactionIds: number[] | null = null;
+    if (stepFilter) {
+      await ensureRecentTrxStepStatuses();
+      transactionIds = await listTransactionIdsForStep(familyEarly, stepFilter);
+    } else {
+      void ensureRecentTrxStepStatuses().catch(() => undefined);
+    }
     const tri = (key: string) => {
       const v = (url.searchParams.get(key) || "").toLowerCase();
       return v === "yes" || v === "no" ? v : "";
@@ -50,6 +66,7 @@ export async function GET(req: Request) {
       hasBank: tri("hasBank") as "" | "yes" | "no",
       hasPeopleList: hasPeopleList as "" | "yes" | "no",
       registrar: url.searchParams.get("registrar") || null,
+      transactionIds,
     };
 
     const result =
@@ -124,6 +141,19 @@ export async function GET(req: Request) {
             });
           })();
 
+    const steps = await currentStepsFor(
+      family,
+      result.items.map((item) => Number(item.Id)),
+    ).catch(() => new Map<number, string>());
+    const items = result.items.map((item) => {
+      const currentStep = steps.get(Number(item.Id)) || "";
+      return {
+        ...item,
+        currentStep,
+        currentStepLabel: currentStep ? stepLabel(family, currentStep) : "",
+      };
+    });
+
     return NextResponse.json({
       ok: true,
       family,
@@ -133,6 +163,7 @@ export async function GET(req: Request) {
       readonly: !(await labWritesEnabled()),
       labWrites: await labWritesEnabled(),
       ...result,
+      items,
     });
   } catch (err) {
     return NextResponse.json(

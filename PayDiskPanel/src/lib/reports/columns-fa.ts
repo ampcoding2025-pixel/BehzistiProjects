@@ -43,6 +43,7 @@ export const COLUMN_FA: Record<string, string> = {
   minFromDate: "از تاریخ",
   maxFromDate: "تا تاریخ",
   stageLabel: "مرحله",
+  currentStepLabel: "مرحله",
   recommendation: "توصیه",
   Keyword: "کلیدواژه",
   GroupId: "گروه",

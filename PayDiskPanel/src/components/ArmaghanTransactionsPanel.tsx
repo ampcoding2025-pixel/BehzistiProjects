@@ -155,6 +155,7 @@ function Field({
 export function ArmaghanTransactionsPanel() {
   const router = useRouter();
   const isAdmin = useIsAdmin();
+  const [assignedSteps, setAssignedSteps] = useState({ yarane: "", mostamari: "" });
   const [filters, setFilters] = useState<TxnFilterValues>(EMPTY_TXN_FILTERS);
   const [applied, setApplied] = useState<TxnFilterValues>(EMPTY_TXN_FILTERS);
   const [page, setPage] = useState(1);
@@ -199,6 +200,27 @@ export function ArmaghanTransactionsPanel() {
     return () => {
       window.removeEventListener("paydisk-db-changed", bump);
       window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/auth/me")
+      .then((r) => r.json())
+      .then((d) => {
+        if (cancelled || !d?.ok) return;
+        const yarane = String(d.access?.assignedYaraneStep || "");
+        const mostamari = String(d.access?.assignedMostamariStep || "");
+        setAssignedSteps({ yarane, mostamari });
+        const assigned = yarane;
+        if (assigned) {
+          setFilters((prev) => (prev.status ? prev : { ...prev, status: assigned }));
+          setApplied((prev) => (prev.status ? prev : { ...prev, status: assigned }));
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
     };
   }, []);
 
@@ -529,8 +551,20 @@ export function ArmaghanTransactionsPanel() {
             value={filters}
             onChange={setFilters}
             loading={loading}
+            clearDefaults={{
+              status:
+                applied.family === "mostamari"
+                  ? assignedSteps.mostamari
+                  : assignedSteps.yarane,
+              family: applied.family,
+            }}
             onApply={(next) => {
-              const f = next || filters;
+              let f = next || filters;
+              const fam = f.family === "mostamari" ? "mostamari" : "yarane";
+              const assigned = fam === "mostamari" ? assignedSteps.mostamari : assignedSteps.yarane;
+              if (f.family !== applied.family && !f.status && assigned) {
+                f = { ...f, status: assigned };
+              }
               setFilters(f);
               setApplied(f);
               setPage(1);

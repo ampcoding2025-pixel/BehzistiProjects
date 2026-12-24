@@ -11,11 +11,12 @@ import {
 } from "@/lib/wizard/yarane-types";
 import { mostamariTypeOptions } from "@/lib/auth/disk-types";
 import type { DiskFamily } from "@/lib/types";
+import { MOSTAMARI_STEP_DEFS, YARANE_STEP_DEFS } from "@/lib/wizard/step-actions";
 
 export type TxnFamilyFilter = "" | DiskFamily;
 
-/** تاییدشده = لیست افراد / پذیرش؛ پیش‌نویس = هنوز تایید نشده */
-export type TxnStatusFilter = "" | "approved" | "draft";
+/** Wizard step id, or empty for every step. */
+export type TxnStatusFilter = string;
 
 export type TxnFilterValues = {
   q: string;
@@ -30,7 +31,7 @@ export type TxnFilterValues = {
   dateTo: string;
   hasBank: TriFilter;
   hasPeopleList: TriFilter;
-  /** همه | تاییدشده | پیش‌نویس (draft) */
+  /** همه | مرحله جاری یارانه یا مستمری */
   status: TxnStatusFilter;
   registrar: string;
 };
@@ -45,8 +46,7 @@ export const EMPTY_TXN_FILTERS: TxnFilterValues = {
   dateTo: "",
   hasBank: "",
   hasPeopleList: "",
-  /** Armaghan list = تاییدشده; پیش‌نویس فقط با فیلتر «پیش‌نویس». */
-  status: "approved",
+  status: "",
   registrar: "",
 };
 
@@ -68,11 +68,13 @@ const TRI_OPTIONS = [
   { value: "no", label: "ندارد" },
 ];
 
-const STATUS_OPTIONS = [
-  { value: "", label: "همه" },
-  { value: "approved", label: "تاییدشده" },
-  { value: "draft", label: "پیش‌نویس" },
-];
+function statusOptionsFor(family: TxnFamilyFilter) {
+  const steps = family === "mostamari" ? MOSTAMARI_STEP_DEFS : YARANE_STEP_DEFS;
+  return [
+    { value: "", label: "همه" },
+    ...steps.map((step) => ({ value: step.id, label: step.label })),
+  ];
+}
 
 type UserHit = {
   id: number;
@@ -339,6 +341,7 @@ export function TxnFilterBar({
             // Clear the other family's type picks when switching
             supplyLocationIds: v === "mostamari" ? [] : value.supplyLocationIds,
             mostamariTypeIds: v === "mostamari" ? value.mostamariTypeIds : [],
+            status: "",
           })
         }
       />
@@ -389,11 +392,10 @@ export function TxnFilterBar({
         id="txn-filter-status"
         label="وضعیت"
         value={value.status}
-        options={STATUS_OPTIONS}
+        options={statusOptionsFor(value.family)}
         onChange={(v) =>
           applyPatch({
-            status: (v === "approved" || v === "draft" ? v : "") as TxnStatusFilter,
-            // Status owns Key2/acceptance; clear the overlapping people-list tri
+            status: v,
             hasPeopleList: "",
           })
         }
@@ -475,8 +477,8 @@ export function txnFiltersToParams(
   if (filters.dateFrom) params.set("dateFrom", filters.dateFrom);
   if (filters.dateTo) params.set("dateTo", filters.dateTo);
   if (filters.hasBank) params.set("hasBank", filters.hasBank);
-  if (filters.status === "approved" || filters.status === "draft") {
-    params.set("status", filters.status);
+  if (filters.status.trim()) {
+    params.set("status", filters.status.trim());
   }
   if (filters.hasPeopleList) params.set("hasPeopleList", filters.hasPeopleList);
   if (filters.registrar.trim()) params.set("registrar", filters.registrar.trim());

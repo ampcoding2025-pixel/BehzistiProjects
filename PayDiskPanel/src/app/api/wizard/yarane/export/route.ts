@@ -42,8 +42,41 @@ function xlsxResponse(buf: Buffer, filename: string, extra?: Record<string, stri
 export async function GET(req: Request) {
   const user = await getSessionUser();
   if (!user) return unauthorized();
-  const access = await getEffectiveAccess(user.username, user.role);
   const url = new URL(req.url);
+  const { currentStepsFor, listUserStepGrants, mergeStepRights, recordTrxStep, stepAccessDenied, stepRightDenied } = await import("@/lib/lab/trx-steps");
+  const access = mergeStepRights(
+    await getEffectiveAccess(user.username, user.role),
+    user.role === "admin" ? [] : await listUserStepGrants(user.username).catch(() => []),
+    "yarane",
+  );
+  const exportTrId = Number(new URL(req.url).searchParams.get("trId") || 0);
+  const exportStep =
+    (exportTrId > 0
+      ? (await currentStepsFor("yarane", [exportTrId]).catch(() => new Map<number, string>())).get(exportTrId)
+      : "") || "moheb";
+  const deniedExport = await stepAccessDenied({
+    username: user.username,
+    role: user.role,
+    family: "yarane",
+    stepId: exportStep,
+    mode: "read",
+  });
+  if (!deniedExport && exportTrId > 0) {
+    await recordTrxStep({
+      family: "yarane",
+      transactionId: exportTrId,
+      stepId: exportStep,
+      kind: "read",
+      actionName: "export",
+      actor: user.username,
+    });
+  }
+  if (deniedExport) {
+    return new Response(JSON.stringify({ ok: false, message: deniedExport }), {
+      status: 403,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
 
   await ensureActiveTarget();
 
@@ -58,6 +91,10 @@ export async function GET(req: Request) {
   const nationScope = parseYaraneExportNationScope(
     url.searchParams.get("nation"),
   );
+  if (format === "moheb-xlsx" || format === "moheb-csv") {
+    const { loadMohebPartSize } = await import("@/lib/lab/moheb-part-size");
+    url.searchParams.set("partSize", String(await loadMohebPartSize()));
+  }
   const partition = parseExportPartition(url.searchParams);
   const window = parseYaraneExportWindow(url.searchParams);
 
@@ -83,8 +120,25 @@ export async function GET(req: Request) {
         "شما دسترسی «دانلود پیش‌نویس» ندارید — از ادمین در تنظیمات دسترسی بخواهید.",
       );
     }
+    const deniedDraftRight = await stepRightDenied({
+      username: user.username,
+      role: user.role,
+      family: "yarane",
+      stepId: exportStep,
+      right: access.canDownloadDraft ? "canDownloadDraft" : "canDownloadDiskette",
+    });
+    if (deniedDraftRight) return forbidden(deniedDraftRight);
   } else if (!access.canDownloadDiskette) {
     return forbidden("دانلود دیسکت برای این کاربر مجاز نیست");
+  } else {
+    const deniedDiskRight = await stepRightDenied({
+      username: user.username,
+      role: user.role,
+      family: "yarane",
+      stepId: exportStep,
+      right: "canDownloadDiskette",
+    });
+    if (deniedDiskRight) return forbidden(deniedDiskRight);
   }
 
   const payTable: "dbo.PayedMakeOvers_Draft" | "dbo.PayedMakeOvers" =

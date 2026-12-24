@@ -19,6 +19,10 @@ import { MostamariMultiSupplyReportTable } from "@/components/MostamariMultiSupp
 import { MohebReturnStep } from "@/components/MohebReturnStep";
 import type { MostamariMultiSupplyReport } from "@/lib/lab/mostamari-multi-supply-report";
 import { YaraneShebaReviewPanel } from "@/components/YaraneShebaReviewPanel";
+import {
+  OpenSupplyTxnModal,
+  type OpenSupplyTxnView,
+} from "@/components/OpenSupplyTxnModal";
 import { rememberWizardStep } from "@/lib/wizard/resume-step";
 import { downloadRowsAsXlsx } from "@/lib/client/download-xlsx";
 import { UiSelect } from "@/components/UiSelect";
@@ -193,7 +197,7 @@ export function MostamariWizard() {
   const [step, setStep] = useState<MostamariStepId>(() => {
     const normalized = normalizeMostamariStep(urlStepRaw);
     if (normalized) return normalized;
-    return urlTrId ? "define" : "type";
+    return urlTrId ? "type" : "family";
   });
   const [typeId, setTypeId] = useState<MostamariTypeId | "">(
     urlType || inferredFromKy || "",
@@ -211,11 +215,14 @@ export function MostamariWizard() {
     },
   );
   const [createConfirmOpen, setCreateConfirmOpen] = useState(false);
+  const [openSupplyTxn, setOpenSupplyTxn] = useState<OpenSupplyTxnView | null>(null);
   /** ACL-filtered types from API — empty until /me or wizard meta loads. */
   const [allowedTypes, setAllowedTypes] = useState<typeof MOSTAMARI_TYPES>([]);
   const [typesAclReady, setTypesAclReady] = useState(false);
   const [canCreateAccess, setCanCreateAccess] = useState(true);
   const [canApproveAccess, setCanApproveAccess] = useState(true);
+  const [zihesabApproved, setZihesabApproved] = useState(true);
+  const [zihesabRows, setZihesabRows] = useState<Array<Record<string, unknown>>>([]);
   /** ACL: تنظیمات دسترسی → دانلود دیسکت */
   const [canDownloadDisketteAccess, setCanDownloadDisketteAccess] =
     useState(true);
@@ -955,9 +962,33 @@ export function MostamariWizard() {
     txnCreated,
   ]);
 
+  async function findOpenSupply(): Promise<OpenSupplyTxnView | null> {
+    if (!selectedTypeIds.length) return null;
+    const res = await fetch(
+      `/api/wizard/mostamari?action=open-supply&typeIds=${encodeURIComponent(selectedTypeIds.join(","))}`,
+    );
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.message || "بررسی تراکنش باز ناموفق بود");
+    }
+    return data.open ? (data.open as OpenSupplyTxnView) : null;
+  }
+
   async function createMostamariTxn() {
     const primary = selectedTypeIds[0];
     if (!primary || !selectedTypes.length) return;
+    try {
+      const blocked = await findOpenSupply();
+      if (blocked) {
+        setOpenSupplyTxn(blocked);
+        setCreateConfirmOpen(false);
+        return;
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "بررسی تراکنش باز ناموفق بود");
+      setCreateConfirmOpen(false);
+      return;
+    }
     const createTitle =
       title.trim() ||
       (selectedTypes.length === 1
@@ -1205,12 +1236,15 @@ export function MostamariWizard() {
           : `تراکنش مستمری #${h.Id} — نوع را دستی انتخاب کنید`,
       );
       // Open the transaction on the step it is actually on.
+      setZihesabApproved(data.zihesabApproved !== false);
+      const serverStep = normalizeMostamariStep(String(data.currentStep || ""));
       setStep(
-        inferMostamariStep({
-          payedRows: Number(h.payedRows || 0),
-          approved: !!h.approved,
-          cancelled: h.Ky === "CANCELLED",
-        }),
+        serverStep ||
+          inferMostamariStep({
+            payedRows: Number(h.payedRows || 0),
+            approved: !!h.approved,
+            cancelled: h.Ky === "CANCELLED",
+          }),
       );
       txnOpened.current = true;
     } catch {
@@ -1245,19 +1279,9 @@ export function MostamariWizard() {
   }, [urlTrId, loadTxn]);
 
   useEffect(() => {
-    if (trId && step === "type") {
-      setStep(
-        inferMostamariStep({
-          payedRows,
-          approved,
-          cancelled: ky === "CANCELLED",
-        }),
-      );
-      return;
-    }
     if (!pipeline.some((s) => s.id === step)) {
       const mapped = normalizeMostamariStep(step);
-      setStep(mapped && pipeline.some((s) => s.id === mapped) ? mapped : trId ? "define" : "type");
+      setStep(mapped && pipeline.some((s) => s.id === mapped) ? mapped : trId ? "type" : "family");
     }
   }, [pipeline, step, trId, payedRows, approved, ky]);
 
@@ -1279,6 +1303,27 @@ export function MostamariWizard() {
     if (step !== "sayahMatch") return;
     setBankActionActive(null);
   }, [step]);
+
+  useEffect(() => {
+    if (step !== "zihesab" || !trId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`/api/wizard/moheb-return?family=mostamari&trId=${trId}`);
+        const data = await res.json().catch(() => ({}));
+        if (cancelled || !res.ok || !data.ok) return;
+        const rows = Array.isArray(data.rows) ? data.rows : [];
+        setZihesabRows(
+          rows.filter((row: { decisionStatus?: string }) => row.decisionStatus !== "approved"),
+        );
+      } catch {
+        if (!cancelled) setError("خواندن خلاصه ذی‌حساب ناموفق بود");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [step, trId]);
 
   /** After Moheb: draft pay list without saved Moheb mismatches. */
   useEffect(() => {
@@ -1316,6 +1361,11 @@ export function MostamariWizard() {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
+        if (data.code === "open-supply" && data.open) {
+          setOpenSupplyTxn(data.open as OpenSupplyTxnView);
+          setCreateConfirmOpen(false);
+          return null;
+        }
         setError(data.message || "عملیات ناموفق");
         return null;
       }
@@ -1352,8 +1402,8 @@ export function MostamariWizard() {
   async function cancelDeleteTxn() {
     if (!trId || !labOk || cancelBusy) return;
     const warn = approvedLocked
-      ? `تراکنش #${trId} تایید / علامت‌خورده است.\n\nلغو ایمن:\n۱) پاک شدن پیش‌نویس و محاسبه\n۲) حذف ردیف‌های پرداخت\n۳) حذف هدر تراکنش\n\nبرگشت‌پذیر نیست.`
-      : `لغو و حذف پیش‌نویس #${trId}؟\n\n۱) پاک شدن محاسبه پیش‌نویس\n۲) حذف ردیف‌های محاسبه\n۳) حذف هدر تراکنش\n\nبرگشت‌پذیر نیست.`;
+      ? `تراکنش #${trId} تایید / علامت‌خورده است.\n\nلغو ایمن:\n۱) پاک شدن پیش‌نویس و محاسبه\n۲) حذف ردیف‌های جدول اصلی و پیش‌نویس\n۳) حذف برگشتی محب، سیاح، پارتیشن و تایید ذی‌حساب\n۴) حذف هدر تراکنش\n\nبرگشت‌پذیر نیست.`
+      : `لغو و حذف پیش‌نویس #${trId}؟\n\n۱) پاک شدن محاسبه پیش‌نویس\n۲) حذف ردیف‌های پیش‌نویس و جدول اصلی\n۳) حذف برگشتی محب، سیاح، پارتیشن و تایید ذی‌حساب\n۴) حذف هدر تراکنش\n\nبرگشت‌پذیر نیست.`;
     if (!window.confirm(warn)) return;
     if (
       !window.confirm(`تایید نهایی: تراکنش #${trId} برای همیشه حذف شود؟`)
@@ -1613,6 +1663,7 @@ export function MostamariWizard() {
           /** Real progress — not only “index before current”. */
           const progressDone = (() => {
             switch (s.id) {
+              case "family":
               case "type":
               case "define":
                 return txnCreated;
@@ -1654,9 +1705,13 @@ export function MostamariWizard() {
               case "finalApprove":
                 return approved || ky === "CANCELLED" || i < idx;
               case "approve":
-                return approved || ky === "CANCELLED";
+              case "letterSend":
+                return (approved && zihesabApproved) || ky === "CANCELLED";
+              case "zihesab":
+                return zihesabApproved && approved;
+              case "readyPay":
               case "postPay":
-                return !!skipped.postPay;
+                return !!skipped.postPay || !!skipped.readyPay;
               default:
                 return false;
             }
@@ -1711,6 +1766,39 @@ export function MostamariWizard() {
         </div>
       ) : null}
       {msg ? <div className="text-xs text-[var(--brand)]">{msg}</div> : null}
+
+      {step === "family" ? (
+        <div className="panel p-5 space-y-4">
+          <h2 className="font-[family-name:var(--font-display)] text-2xl">نوع دیسکت را انتخاب کنید</h2>
+          {txnCreated ? (
+            <>
+              <div className="rounded-xl border border-[var(--line)] p-3 text-sm font-semibold">
+                مستمری
+              </div>
+              <button type="button" className="btn btn-ghost" onClick={() => setStep("type")}>
+                ادامه
+              </button>
+            </>
+          ) : (
+            <div className="grid sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                className="type-card text-right"
+                onClick={() => router.push("/request/new")}
+              >
+                <div className="font-semibold">یارانه مراکز</div>
+              </button>
+              <button
+                type="button"
+                className="type-card text-right is-selected"
+                onClick={() => setStep("type")}
+              >
+                <div className="font-semibold">مستمری</div>
+              </button>
+            </div>
+          )}
+        </div>
+      ) : null}
 
       {step === "type" ? (
         <div className="panel p-5 space-y-4">
@@ -1805,7 +1893,9 @@ export function MostamariWizard() {
               مراحل بعدی استفاده کنید.
             </p>
           ) : null}
+          {txnCreated ? (
           <NavButtons
+            onPrev={undefined}
             busy={navLocked}
             nextDisabled={
               selectedTypeIds.length === 0 ||
@@ -1820,7 +1910,7 @@ export function MostamariWizard() {
             onNext={() => {
               if (navLocked) return;
               if (txnCreated) {
-                setStep(payedRows > 0 ? "calculate" : "define");
+                setStep(payedRows > 0 ? "calculate" : "shebaPreprocess");
                 return;
               }
               if (
@@ -1857,15 +1947,16 @@ export function MostamariWizard() {
                   setTitle(nextTitle);
                 }
               }
-              setStep("define");
+              setStep("shebaPreprocess");
             }}
           >
             {cancelTxnBtn}
           </NavButtons>
+          ) : null}
         </div>
       ) : null}
 
-      {step === "define" ? (
+      {step === "type" && !txnCreated ? (
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">تعریف تراکنش</h2>
           <div className="grid sm:grid-cols-2 gap-3 max-w-3xl">
@@ -1914,7 +2005,7 @@ export function MostamariWizard() {
             </p>
           ) : null}
           <NavButtons
-            onPrev={txnCreated ? undefined : goPrev}
+            onPrev={undefined}
             nextLabel={trId ? "ادامه" : "ثبت تراکنش"}
             nextDisabled={
               busy ||
@@ -1929,6 +2020,19 @@ export function MostamariWizard() {
                 return;
               }
               if (!selectedTypeIds.length) return;
+              setBusy(true);
+              try {
+                const blocked = await findOpenSupply();
+                if (blocked) {
+                  setOpenSupplyTxn(blocked);
+                  return;
+                }
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "بررسی تراکنش باز ناموفق بود");
+                return;
+              } finally {
+                setBusy(false);
+              }
               setCreateConfirmOpen(true);
             }}
           >
@@ -2913,7 +3017,35 @@ export function MostamariWizard() {
             locked={navLocked}
             requirePartitionRecheck={!approved}
             onPrev={goPrev}
-            onNext={goNext}
+            onNext={() => {
+              if (!approved) {
+                setError("ابتدا در سامانه محب حواله را ارسال کنید");
+                return;
+              }
+              setStep("zihesab");
+            }}
+            confirmWritesToMain={!approved}
+            havalehSent={approved}
+            sendBlocked={busy || !trId || !canApproveAccess}
+            onSendHavaleh={async () => {
+              if (!trId || !typeId || approved) return approved;
+              const data = await post({
+                action: "approve",
+                trId,
+                typeId,
+                yearMonth,
+              });
+              if (!data) return false;
+              if (data.promoting) {
+                setMsg(data.message || "ارتقا در پس‌زمینه شروع شد");
+                return false;
+              }
+              setApproved(true);
+              setZihesabApproved(false);
+              setPaySource("live");
+              setMsg("حواله بانکی در محب زده شد");
+              return true;
+            }}
             cancelButton={cancelTxnBtn}
             downloadButton={
               canDownloadDiskette ? (
@@ -2929,6 +3061,46 @@ export function MostamariWizard() {
               ) : null
             }
           />
+        </div>
+      ) : null}
+
+      {step === "zihesab" ? (
+        <div className="panel p-5 space-y-4">
+          <h2 className="font-[family-name:var(--font-display)] text-2xl">تایید ذی‌حساب</h2>
+          <p className="text-sm text-[var(--ink-soft)] leading-7">
+            ردیف‌هایی که در سامانه محب کنار گذاشته شده‌اند را ببینید. بعد از تایید، نامه و دیسکت ارسال می‌شود.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="btn btn-ghost" onClick={() => setStep("moheb")}>
+              قبلی
+            </button>
+            {zihesabApproved ? (
+              <button type="button" className="btn btn-ghost" onClick={() => setStep("letterSend")}>
+                ادامه به ارسال نامه
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy || !trId || !canApproveAccess || !approved}
+                onClick={() => {
+                  void (async () => {
+                    if (!trId) return;
+                    const data = await post({ action: "zihesab-approve", trId });
+                    if (!data) return;
+                    setZihesabApproved(true);
+                    setMsg(data.message || "تایید ذی‌حساب ثبت شد");
+                    setStep("letterSend");
+                  })();
+                }}
+              >
+                تایید ذی‌حساب
+              </button>
+            )}
+          </div>
+          <p className="text-sm">
+            ردیف کنارگذاشته: {zihesabRows.length.toLocaleString("fa-IR")}
+          </p>
         </div>
       ) : null}
 
@@ -3020,14 +3192,14 @@ export function MostamariWizard() {
         </div>
       ) : null}
 
-      {step === "approve" ? (
+      {step === "letterSend" || step === "approve" ? (
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">
             ارسال نامه
           </h2>
           <p className="text-sm text-[var(--ink-soft)] leading-7">
-            پس از محب، نامه پرداخت با خلاصه محل تأمین و مبلغ قابل دانلود است.
-            تایید، ردیف‌های پیش‌نویس را به جدول اصلی می‌نویسد و برگشتی‌های محب را کنار می‌گذارد.
+            پس از تایید ذی‌حساب، نامه پرداخت با خلاصه محل تأمین و مبلغ قابل دانلود است.
+            دیسکت همین مرحله با اصلاحات پیش‌پردازش و سیاح قابل دانلود است.
             {yearMonth ? (
               <>
                 {" "}
@@ -3123,7 +3295,7 @@ export function MostamariWizard() {
               {listLoading ? <LoadingSpinner size="sm" inline /> : null}
               بارگذاری لیست
             </button>
-            {!approved ? (
+            {step === "approve" && !approved ? (
               <button
                 id="mostamari-approve-btn"
                 type="button"
@@ -3372,13 +3544,12 @@ export function MostamariWizard() {
         </div>
       ) : null}
 
-      {step === "postPay" ? (
+      {step === "readyPay" || step === "postPay" ? (
         <div className="panel p-5 space-y-4">
-          <h2 className="font-[family-name:var(--font-display)] text-2xl">پس از پرداخت</h2>
+          <h2 className="font-[family-name:var(--font-display)] text-2xl">آماده پرداخت</h2>
           {isLastStep ? txnDoneStatus : null}
           <p className="text-sm text-[var(--ink-soft)] leading-7">
-            کارهای پیگیری بعد از پرداخت در صفحات جداگانه انجام می‌شود. از اینجا می‌توانید
-            مسیر را ببندید یا به فهرست برگردید.
+            تراکنش تایید شده و برگشتی‌های محب از پرداخت کنار گذاشته شده‌اند. دیسکت را از اینجا بگیرید.
           </p>
           <NavButtons
             onPrev={goPrev}
@@ -3589,6 +3760,15 @@ export function MostamariWizard() {
           </div>
         </div>
       ) : null}
+
+      <OpenSupplyTxnModal
+        open={openSupplyTxn}
+        onClose={() => setOpenSupplyTxn(null)}
+        onOpen={(href) => {
+          setOpenSupplyTxn(null);
+          router.push(href);
+        }}
+      />
 
       {createConfirmOpen ? (
         <div

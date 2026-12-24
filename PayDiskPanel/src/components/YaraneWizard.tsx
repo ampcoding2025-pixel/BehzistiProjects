@@ -38,6 +38,11 @@ import { rememberWizardStep } from "@/lib/wizard/resume-step";
 import type { YaraneCenterReportResult } from "@/lib/lab/yarane-center-report";
 import { UiSelect } from "@/components/UiSelect";
 import { DiskettePartitionDialog } from "@/components/DiskettePartitionDialog";
+import { YaraneDisketteDownloadDialog } from "@/components/YaraneDisketteDownloadDialog";
+import {
+  OpenSupplyTxnModal,
+  type OpenSupplyTxnView,
+} from "@/components/OpenSupplyTxnModal";
 
 type Family = "yarane" | "mostamari" | null;
 
@@ -180,6 +185,7 @@ export function YaraneWizard() {
     urlType && urlType > 0 ? [urlType] : [],
   );
   const [createConfirmOpen, setCreateConfirmOpen] = useState(false);
+  const [openSupplyTxn, setOpenSupplyTxn] = useState<OpenSupplyTxnView | null>(null);
   const [supplyBreakdown, setSupplyBreakdown] = useState<
     Array<{ Id: number; Title: string; cnt: number; subsidySum: number }>
   >([]);
@@ -276,6 +282,7 @@ export function YaraneWizard() {
   const [exportNationScope, setExportNationScope] =
     useState<MostamariExportNationScope>("all");
   const [exportPartSize, setExportPartSize] = useState(19500);
+  const [mohebPartSize, setMohebPartSize] = useState(19500);
   const [exportPartitionOpen, setExportPartitionOpen] = useState(false);
   const [exportRows, setExportRows] = useState(0);
   const [pendingExport, setPendingExport] = useState<{
@@ -698,6 +705,24 @@ export function YaraneWizard() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    void fetch("/api/settings/moheb-part-size")
+      .then((res) => res.json().catch(() => ({})))
+      .then((data) => {
+        const size = Math.floor(Number(data?.partSize) || 0);
+        if (!active || size <= 0) return;
+        setMohebPartSize(size);
+        setExportPartSize(size);
+      })
+      .catch(() => {
+        /* keep 19500 */
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (urlTrId) {
       void loadTxn(urlTrId);
       return;
@@ -795,6 +820,11 @@ export function YaraneWizard() {
       if (data.db) setDb(String(data.db));
       if (typeof data.labWrites === "boolean") setLabOk(!!data.labWrites);
       if (!res.ok || !data.ok) {
+        if (data.code === "open-supply" && data.open) {
+          setOpenSupplyTxn(data.open as OpenSupplyTxnView);
+          setCreateConfirmOpen(false);
+          return null;
+        }
         setError(data.message || "خطا");
         return null;
       }
@@ -808,6 +838,18 @@ export function YaraneWizard() {
     }
   }
 
+  async function findOpenSupply(ids: number[]): Promise<OpenSupplyTxnView | null> {
+    if (!ids.length) return null;
+    const res = await fetch(
+      `/api/wizard/yarane?action=open-supply&supplyIds=${ids.join(",")}`,
+    );
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.message || "بررسی تراکنش باز ناموفق بود");
+    }
+    return data.open ? (data.open as OpenSupplyTxnView) : null;
+  }
+
   async function createTxn(ids?: number[]) {
     const supplyIds =
       ids && ids.length
@@ -818,6 +860,18 @@ export function YaraneWizard() {
             ? [selectedType.supplyLocationId]
             : [];
     if (!supplyIds.length) return;
+    try {
+      const blocked = await findOpenSupply(supplyIds);
+      if (blocked) {
+        setOpenSupplyTxn(blocked);
+        setCreateConfirmOpen(false);
+        return;
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "بررسی تراکنش باز ناموفق بود");
+      setCreateConfirmOpen(false);
+      return;
+    }
     const types = supplyIds
       .map((id) => getYaraneDocType(id))
       .filter((t): t is YaraneDocType => !!t);
@@ -1260,6 +1314,9 @@ export function YaraneWizard() {
     } else if (!canDownloadDiskette || !trId) {
       return;
     }
+    if (format === "moheb-xlsx" || format === "moheb-csv") {
+      setExportPartSize(mohebPartSize);
+    }
     setPendingExport({
       format,
       ibnScope,
@@ -1310,7 +1367,14 @@ export function YaraneWizard() {
     } else if (!canDownloadDiskette || !trId) {
       return;
     }
-    const size = Math.max(0, Math.floor(opts?.partSize ?? exportPartSize) || 0);
+    const size = Math.max(
+      0,
+      Math.floor(
+        format === "moheb-xlsx" || format === "moheb-csv"
+          ? mohebPartSize
+          : (opts?.partSize ?? exportPartSize),
+      ) || 0,
+    );
     if (size <= 0) {
       setError("برای دانلود باید اندازه پارتیشن را وارد کنید");
       return;
@@ -1385,30 +1449,25 @@ export function YaraneWizard() {
   }
 
   async function approve() {
-    if (!trId) return;
+    if (!trId) return false;
     if (!sayahChecked) {
       setError("قبل از تایید باید تطبیق شبا (سیاح) ذخیره شده باشد");
       setStep("sayahMatch");
-      return;
+      return false;
     }
     const data = await post("approve", {
       trId,
       sayahGateOk: true,
     });
-    if (!data) return;
+    if (!data) return false;
     const k2 = data.result?.key2 != null ? String(data.result.key2) : null;
     if (k2) setKey2(k2);
     setApproved(true);
     setZihesabApproved(false);
     setWrittenToMain(true);
     setPaySource("live");
-    const pending = Number(data.result?.mohebLivePending || 0);
-    setMsg(
-      pending > 0
-        ? `${data.result?.message || "تایید شد"} — ${pending.toLocaleString("fa-IR")} ردیف به‌خاطر تطبیق غیریکتا در جدول اصلی ماند`
-        : data.result?.message || data.message || `تراکنش #${trId} تایید شد`,
-    );
-    setStep("zihesab");
+    setMsg("حواله بانکی در محب زده شد");
+    return true;
   }
 
   async function approveZihesab() {
@@ -1455,8 +1514,8 @@ export function YaraneWizard() {
   async function cancelTxn() {
     if (!trId || !labOk || cancelBusy) return;
     const warn = approved
-      ? `تراکنش #${trId} تایید شده است.\n\nلغو ایمن:\n۱) پاک شدن Key2/Key3\n۲) حذف ردیف‌های محاسبه (live + پیش‌نویس)\n۳) حذف هدر تراکنش\n\nاین کار برگشت‌پذیر نیست.`
-      : `لغو و حذف پیش‌نویس #${trId}؟\n\n۱) پاک شدن محاسبه پیش‌نویس\n۲) حذف ردیف‌های محاسبه\n۳) حذف هدر تراکنش\n\nبرگشت‌پذیر نیست.`;
+      ? `تراکنش #${trId} تایید شده است.\n\nلغو ایمن:\n۱) پاک شدن Key2/Key3\n۲) حذف ردیف‌های جدول اصلی و پیش‌نویس\n۳) حذف برگشتی محب، سیاح، پارتیشن و تایید ذی‌حساب\n۴) حذف هدر تراکنش\n\nاین کار برگشت‌پذیر نیست.`
+      : `لغو و حذف پیش‌نویس #${trId}؟\n\n۱) پاک شدن محاسبه پیش‌نویس\n۲) حذف ردیف‌های پیش‌نویس و جدول اصلی\n۳) حذف برگشتی محب، سیاح، پارتیشن و تایید ذی‌حساب\n۴) حذف هدر تراکنش\n\nبرگشت‌پذیر نیست.`;
     if (!window.confirm(warn)) return;
     if (
       !window.confirm(`تایید نهایی: تراکنش #${trId} برای همیشه حذف شود؟`)
@@ -1852,19 +1911,34 @@ export function YaraneWizard() {
                   return;
                 }
                 if (!selectedTypes.length) return;
-                if (selectedTypes.length === 1) {
-                  setTitle(
-                    defaultYaraneTxnTitle(selectedTypes[0]!.shortFa, date),
-                  );
-                } else {
-                  setTitle(
-                    defaultYaraneTxnTitle(
-                      `چند محل تأمین (${selectedTypes.length})`,
-                      date,
-                    ),
-                  );
-                }
-                setCreateConfirmOpen(true);
+                void (async () => {
+                  setBusy(true);
+                  try {
+                    const blocked = await findOpenSupply(selectedSupplyIds);
+                    if (blocked) {
+                      setOpenSupplyTxn(blocked);
+                      return;
+                    }
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "بررسی تراکنش باز ناموفق بود");
+                    return;
+                  } finally {
+                    setBusy(false);
+                  }
+                  if (selectedTypes.length === 1) {
+                    setTitle(
+                      defaultYaraneTxnTitle(selectedTypes[0]!.shortFa, date),
+                    );
+                  } else {
+                    setTitle(
+                      defaultYaraneTxnTitle(
+                        `چند محل تأمین (${selectedTypes.length})`,
+                        date,
+                      ),
+                    );
+                  }
+                  setCreateConfirmOpen(true);
+                })();
               }}
             >
               {busy && !trId ? <LoadingSpinner size="sm" inline /> : null}
@@ -1978,16 +2052,6 @@ export function YaraneWizard() {
       {step === "calculate" ? (
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">محاسبه پیش‌نویس</h2>
-          {calcDraft ? (
-            <p className="text-sm text-[var(--ink-soft)] leading-7 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2">
-              حالت پیش‌نویس فعال است
-              {paySource === "draft"
-                ? " — ردیف‌ها در Draft تا تایید نگه داشته می‌شوند."
-                : paySource === "live"
-                  ? " — این تراکنش از قبل ردیف live دارد؛ محاسبه مجدد بدون نوشتن (dry-run) است."
-                  : " — محاسبه در جدول پیش‌نویس نوشته می‌شود و با تایید ارتقا می‌یابد."}
-            </p>
-          ) : null}
           <div className="grid sm:grid-cols-3 gap-3 text-sm">
             <div className="rounded-xl border border-[var(--line)] p-3">
               <div className="text-xs text-[var(--ink-soft)]">شناسه تراکنش</div>
@@ -2099,33 +2163,6 @@ export function YaraneWizard() {
                 توقف
               </button>
             ) : null}
-            {showDraftDownloadBtn ? (
-              <button
-                type="button"
-                className={`btn btn-ghost${!canDownloadDraftAccess ? " opacity-50" : ""}`}
-                disabled={exportBusy}
-                aria-disabled={!canDownloadDraftAccess}
-                title={
-                  canDownloadDraftAccess
-                    ? "دانلود دیسکت از جدول پیش‌نویس"
-                    : "دسترسی «دانلود پیش‌نویس» ندارید"
-                }
-                onClick={() => openExportModal({ draft: true })}
-              >
-                {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
-                دانلود پیش‌نویس
-              </button>
-            ) : approved || paySource === "live" ? (
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={!canDownloadDiskette || exportBusy}
-                onClick={() => openExportModal()}
-              >
-                {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
-                دانلود
-              </button>
-            ) : null}
             {payedRows > 0 ? (
               <button
                 type="button"
@@ -2220,33 +2257,6 @@ export function YaraneWizard() {
             >
               بروزرسانی خلاصه
             </button>
-            {showDraftDownloadBtn ? (
-              <button
-                type="button"
-                className={`btn btn-primary${!canDownloadDraftAccess ? " opacity-50" : ""}`}
-                disabled={exportBusy}
-                aria-disabled={!canDownloadDraftAccess}
-                title={
-                  canDownloadDraftAccess
-                    ? "دانلود دیسکت از جدول پیش‌نویس"
-                    : "دسترسی «دانلود پیش‌نویس» ندارید"
-                }
-                onClick={() => openExportModal({ draft: true })}
-              >
-                {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
-                دانلود پیش‌نویس
-              </button>
-            ) : canDownloadDiskette ? (
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={exportBusy}
-                onClick={() => openExportModal()}
-              >
-                {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
-                دانلود
-              </button>
-            ) : null}
             {selectedSupplyIds.includes(2) ||
             Number(supplyLocationId) === 2 ||
             supplyBreakdown.some((r) => r.Id === 2) ? (
@@ -2492,10 +2502,7 @@ export function YaraneWizard() {
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">لیست پرداخت</h2>
           <p className="text-sm text-[var(--ink-soft)] leading-7">
-            لیست افراد محاسبه‌شده را بروزرسانی کنید.
-            {paySource === "draft"
-              ? " در حالت پیش‌نویس با دسترسی ACL «دانلود پیش‌نویس» می‌توانید فایل بگیرید؛ دیسکت نهایی پس از تایید."
-              : " دانلود کامل دیسکت در مرحله بعد از تایید انجام می‌شود."}
+            لیست افراد محاسبه‌شده را بروزرسانی کنید. دانلود دیسکت از مرحله سامانه محب انجام می‌شود.
           </p>
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn btn-ghost" onClick={() => setStep("report")}>
@@ -2527,46 +2534,6 @@ export function YaraneWizard() {
             >
               مغایرت شبا
             </button>
-            {showDraftDownloadBtn ? (
-              <button
-                type="button"
-                className={`btn ${listActionActive === "download" ? "btn-primary" : "btn-ghost"}${!canDownloadDraftAccess ? " opacity-50" : ""}`}
-                disabled={exportBusy}
-                aria-disabled={!canDownloadDraftAccess}
-                title={
-                  canDownloadDraftAccess
-                    ? "دانلود دیسکت از جدول پیش‌نویس"
-                    : "دسترسی «دانلود پیش‌نویس» ندارید"
-                }
-                onClick={() => {
-                  setListActionActive("download");
-                  openExportModal({ draft: true });
-                }}
-              >
-                {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
-                دانلود پیش‌نویس
-              </button>
-            ) : (
-              <button
-                type="button"
-                className={`btn ${listActionActive === "download" ? "btn-primary" : "btn-ghost"}`}
-                disabled={!canDownloadDiskette || exportBusy}
-                title={
-                  !canDownloadDisketteAccess
-                    ? "دانلود دیسکت در دسترسی شما فعال نیست"
-                    : canDownloadDiskette
-                      ? "انتخاب قالب فایل"
-                      : "پس از محاسبه و وجود ردیف پرداخت فعال می‌شود"
-                }
-                onClick={() => {
-                  setListActionActive("download");
-                  openExportModal();
-                }}
-              >
-                {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
-                دانلود
-              </button>
-            )}
             <button
               type="button"
               className="btn btn-ghost"
@@ -2655,6 +2622,15 @@ export function YaraneWizard() {
         </div>
       ) : null}
 
+      <OpenSupplyTxnModal
+        open={openSupplyTxn}
+        onClose={() => setOpenSupplyTxn(null)}
+        onOpen={(href) => {
+          setOpenSupplyTxn(null);
+          router.push(href);
+        }}
+      />
+
       {createConfirmOpen ? (
         <div
           className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
@@ -2716,120 +2692,27 @@ export function YaraneWizard() {
         </div>
       ) : null}
 
-      {exportModalOpen ? (
-        <div
-          className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/40 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="yarane-export-title"
-          onClick={() => !exportBusy && setExportModalOpen(false)}
-        >
-          <div
-            className="panel w-full max-w-lg max-h-[85vh] overflow-hidden flex flex-col"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3 shrink-0 px-5 pt-5 pb-3">
-              <div>
-                <h3
-                  id="yarane-export-title"
-                  className="font-[family-name:var(--font-display)] text-xl"
-                >
-                  {exportFromDraft
-                    ? "دانلود پیش‌نویس یارانه"
-                    : "دانلود یارانه"}
-                </h3>
-                <p className="text-xs text-[var(--ink-soft)] mt-1">
-                  تراکنش #{trId}
-                  {exportFromDraft ? " · از جدول پیش‌نویس" : ""}
-                  {listTotal > 0
-                    ? ` · حدود ${listTotal.toLocaleString("fa-IR")} ردیف`
-                    : payedRows > 0
-                      ? ` · حدود ${payedRows.toLocaleString("fa-IR")} ردیف`
-                      : ""}
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-ghost text-sm"
-                disabled={exportBusy}
-                onClick={() => setExportModalOpen(false)}
-              >
-                بستن
-              </button>
-            </div>
-
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 space-y-4">
-            <div className="rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3 text-xs space-y-1.5">
-              <p className="leading-6">
-                {exportFromDraft
-                  ? "در حالت پیش‌نویس، قالب محب برای ارسال به سامانه محب انتخاب شده است."
-                  : exportAdvice.reasonFa}
-              </p>
-              <p className="text-[var(--ink-soft)]">
-                پیشنهاد:{" "}
-                <strong>
-                  {exportFromDraft
-                    ? "فرمت محب"
-                    : YARANE_EXPORT_FORMATS.find(
-                        (f) => f.id === exportAdvice.format,
-                      )?.labelFa || exportAdvice.format}
-                </strong>
-                {" · "}
-                زمان تقریبی: {exportAdvice.etaFa}
-              </p>
-              <p className="text-[var(--ink-soft)] leading-5">
-                {exportAdvice.waitTipFa}
-              </p>
-              <button
-                type="button"
-                className="btn btn-ghost text-xs"
-                onClick={() =>
-                  setExportFormat(exportFromDraft ? "moheb-xlsx" : exportAdvice.format)
-                }
-              >
-                اعمال پیشنهاد قالب
-              </button>
-            </div>
-
-            <label className="block space-y-1 text-sm">
-              <span className="font-semibold">قالب فایل</span>
-              <select
-                className="w-full rounded-lg border border-[var(--line)] bg-transparent px-3 py-2 text-sm"
-                value={exportFormat}
-                onChange={(e) => setExportFormat(e.target.value as YaraneExportFormat)}
-              >
-                {YARANE_EXPORT_FORMATS.filter(
-                  (f) =>
-                    !(exportFromDraft && f.id === "financial-doc") &&
-                    (f.id !== "night-care-report" ||
-                      calcSupplyIds.includes(2)),
-                ).map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.labelFa}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              type="button"
-              className="btn btn-primary w-full justify-center"
-              disabled={
-                exportBusy ||
-                (exportFromDraft ? !canDownloadDraftAccess : !canDownloadDiskette)
-              }
-              onClick={() =>
-                requestDiskettePartition(exportFormat, "all", {
-                  draft: exportFromDraft,
-                  nationScope: "all",
-                })
-              }
-            >
-              {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
-              {exportFromDraft ? "دانلود پیش‌نویس" : "دانلود"}
-            </button>
-            </div>
-          </div>
-        </div>
+      {trId ? (
+        <YaraneDisketteDownloadDialog
+          open={exportModalOpen}
+          trId={trId}
+          payedRowsHint={listTotal || payedRows}
+          fromDraft={exportFromDraft}
+          nightCareAvailable={calcSupplyIds.includes(2)}
+          canDownload={
+            exportFromDraft ? canDownloadDraftAccess : canDownloadDiskette
+          }
+          onClose={() => setExportModalOpen(false)}
+          onBusy={setExportBusy}
+          onMessage={(message) => {
+            setMsg(message);
+            if (message) setError(null);
+          }}
+          onError={(message) => {
+            setError(message);
+            if (message) setMsg(null);
+          }}
+        />
       ) : null}
 
       <DiskettePartitionDialog
@@ -2850,7 +2733,14 @@ export function YaraneWizard() {
             ? exportRows
             : exportRows || listTotal || payedRows
         }
-        partSize={exportPartSize}
+        partSize={
+          pendingExport?.format === "moheb-xlsx" || pendingExport?.format === "moheb-csv"
+            ? mohebPartSize
+            : exportPartSize
+        }
+        sizeLocked={
+          pendingExport?.format === "moheb-xlsx" || pendingExport?.format === "moheb-csv"
+        }
         busy={exportBusy}
         error={error}
         onPartSize={setExportPartSize}
@@ -2863,7 +2753,10 @@ export function YaraneWizard() {
           void startDisketteDownload(pendingExport.format, pendingExport.ibnScope, {
             draft: pendingExport.draft,
             nationScope: pendingExport.nationScope,
-            partSize: exportPartSize,
+            partSize:
+              pendingExport.format === "moheb-xlsx" || pendingExport.format === "moheb-csv"
+                ? mohebPartSize
+                : exportPartSize,
           });
         }}
       />
@@ -3036,7 +2929,7 @@ export function YaraneWizard() {
         <div className="panel p-5 space-y-4">
           <h2 className="font-[family-name:var(--font-display)] text-2xl">دیسکت بانک</h2>
           <p className="text-sm text-[var(--ink-soft)] leading-7">
-            دانلود دیسکت پیش‌نویس یارانه برای بررسی در سامانه محب. پس از محب، تایید انجام می‌شود.
+            دانلود دیسکت از مرحله سامانه محب انجام می‌شود.
           </p>
           <div className="flex flex-wrap gap-2">
             <button
@@ -3045,19 +2938,6 @@ export function YaraneWizard() {
               onClick={() => goToStep("payList")}
             >
               قبلی
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={!canDownloadDiskette || exportBusy}
-              onClick={() =>
-                openExportModal(
-                  !approved && paySource === "draft" ? { draft: true } : undefined,
-                )
-              }
-            >
-              {exportBusy ? <LoadingSpinner size="sm" inline /> : null}
-              {!approved && paySource === "draft" ? "دانلود پیش‌نویس" : "دانلود"}
             </button>
             <button
               type="button"
@@ -3087,13 +2967,16 @@ export function YaraneWizard() {
           <MohebReturnStep
             family="yarane"
             trId={trId}
-            confirmLabel={approved ? "ادامه به تایید ذی‌حساب" : "نوشتن در جدول اصلی"}
-            confirmBlocked={busy || !trId || (!approved && !canApproveAccess)}
+            confirmLabel="ادامه"
+            confirmBlocked={busy || !trId}
             confirmWritesToMain={!approved}
             requirePartitionRecheck={!approved}
             deferLiveExclude
+            havalehSent={approved || writtenToMain}
+            sendBlocked={busy || !trId || !canApproveAccess}
+            onSendHavaleh={() => approve()}
             onPrev={() => goToStep("report")}
-            onNext={() => (approved ? goToStep("zihesab") : void approve())}
+            onNext={() => goToStep("zihesab")}
             onPaymentRowsChanged={refreshPaymentRowsFromServer}
             downloadButton={
               showDraftDownloadBtn || canDownloadDiskette ? (

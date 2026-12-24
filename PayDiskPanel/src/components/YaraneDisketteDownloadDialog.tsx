@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { DiskettePartitionDialog } from "@/components/DiskettePartitionDialog";
+import { LoadingSpinner } from "@/components/LoadingSpinner";
 import { downloadUrlAsFile } from "@/lib/browser-download";
+import { suggestMostamariExport } from "@/lib/mostamari/export-formats";
 import {
   YARANE_EXPORT_FORMATS,
-  YARANE_EXPORT_IBN_SCOPES,
   type YaraneExportFormat,
-  type YaraneExportIbnScope,
 } from "@/lib/yarane/export-formats";
 
 type Props = {
@@ -15,124 +15,173 @@ type Props = {
   trId: number;
   payedRowsHint?: number;
   canDownload: boolean;
+  /** Draft diskette, same window as «دانلود پیش‌نویس». */
+  fromDraft?: boolean;
+  nightCareAvailable?: boolean;
   onClose: () => void;
+  onBusy?: (busy: boolean) => void;
   onMessage?: (message: string | null) => void;
   onError?: (message: string | null) => void;
 };
 
-/** Same diskette prompt as the یارانه wizard step. */
+function isMohebFormat(format: YaraneExportFormat) {
+  return format === "moheb-xlsx" || format === "moheb-csv";
+}
+
+/** Same diskette window as the یارانه «ارسال نامه» step. */
 export function YaraneDisketteDownloadDialog(props: Props) {
-  const { open, trId, payedRowsHint = 0, canDownload, onClose, onMessage, onError } =
-    props;
+  const {
+    open,
+    trId,
+    payedRowsHint = 0,
+    canDownload,
+    fromDraft = false,
+    nightCareAvailable,
+    onClose,
+    onBusy,
+    onMessage,
+    onError,
+  } = props;
   const [format, setFormat] = useState<YaraneExportFormat>("moheb-xlsx");
   const [busy, setBusy] = useState(false);
   const [partSize, setPartSize] = useState(19500);
+  const [mohebPartSize, setMohebPartSize] = useState(19500);
   const [partitionOpen, setPartitionOpen] = useState(false);
-  const [pendingIbn, setPendingIbn] = useState<YaraneExportIbnScope | null>(null);
   const [rows, setRows] = useState(payedRowsHint);
   const [localError, setLocalError] = useState<string | null>(null);
-  const [nightCareAvailable, setNightCareAvailable] = useState(false);
+  const [nightCare, setNightCare] = useState(!!nightCareAvailable);
+
+  const advice = useMemo(() => suggestMostamariExport(rows || payedRowsHint), [rows, payedRowsHint]);
+
+  useEffect(() => {
+    onBusy?.(busy);
+  }, [busy, onBusy]);
 
   useEffect(() => {
     if (!open) return;
     setPartitionOpen(false);
-    setPendingIbn(null);
     setBusy(false);
     setLocalError(null);
     setRows(payedRowsHint);
     setFormat("moheb-xlsx");
-    setNightCareAvailable(false);
-
-    if (!trId || !canDownload) return;
+    setNightCare(!!nightCareAvailable);
     let active = true;
-    void fetch(
-      `/api/wizard/yarane/export?trId=${trId}&format=night-care-report&available=1`,
-    )
-      .then(async (res) => {
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.ok) {
-          throw new Error(data.message || "بررسی قالب شبانه‌روزی انجام نشد");
+    void fetch("/api/settings/moheb-part-size")
+      .then((res) => res.json().catch(() => ({})))
+      .then((data) => {
+        const size = Math.floor(Number(data?.partSize) || 0);
+        if (active && size > 0) {
+          setMohebPartSize(size);
+          setPartSize(size);
         }
-        if (active) setNightCareAvailable(data.available === true);
       })
-      .catch((err) => {
-        if (!active) return;
-        const msg = err instanceof Error ? err.message : String(err);
-        setLocalError(msg);
+      .catch(() => {
+        /* keep default */
       });
+    if (trId) {
+      void fetch(
+        `/api/wizard/yarane/export?trId=${trId}&format=moheb-xlsx&ibn=all&nation=all&estimate=1`,
+      )
+        .then((res) => res.json().catch(() => ({})))
+        .then((data) => {
+          if (active && data?.ok) setRows(Number(data.rows || 0));
+        })
+        .catch(() => {
+          /* keep hint */
+        });
+    }
+    if (trId && nightCareAvailable == null) {
+      void fetch(
+        `/api/wizard/yarane/export?trId=${trId}&format=night-care-report&available=1`,
+      )
+        .then(async (res) => {
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) return;
+          if (active) setNightCare(data.available === true);
+        })
+        .catch(() => {
+          /* hide night-care if the check fails */
+        });
+    }
     return () => {
       active = false;
     };
-  }, [open, trId, payedRowsHint, canDownload]);
+  }, [open, trId, payedRowsHint, nightCareAvailable]);
 
   if (!open || !trId) return null;
 
-  async function refreshEstimate(ibnScope: YaraneExportIbnScope) {
-    try {
-      const res = await fetch(
-        `/api/wizard/yarane/export?trId=${trId}&format=${encodeURIComponent(format)}&ibn=${encodeURIComponent(ibnScope)}&estimate=1`,
-      );
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.ok) setRows(Number(data.rows || 0));
-    } catch {
-      /* keep hint */
-    }
-  }
-
-  function requestDownload(ibnScope: YaraneExportIbnScope) {
+  function requestDownload() {
     if (!canDownload || !trId || busy) return;
-    setPendingIbn(ibnScope);
-    setPartitionOpen(true);
     setLocalError(null);
-    void refreshEstimate(ibnScope);
+    setPartitionOpen(true);
+    const estimateFormat = format;
+    void fetch(
+      `/api/wizard/yarane/export?trId=${trId}&format=${encodeURIComponent(estimateFormat)}&ibn=all&nation=all&estimate=1`,
+    )
+      .then((res) => res.json().catch(() => ({})))
+      .then((data) => {
+        if (data?.ok) setRows(Number(data.rows || 0));
+      })
+      .catch(() => {
+        /* keep hint */
+      });
   }
 
-  async function startDownload(ibnScope: YaraneExportIbnScope, size: number) {
+  async function startDownload(size: number) {
     if (!canDownload || !trId || busy) return;
-    if (size <= 0) {
+    const lockedSize = isMohebFormat(format) ? mohebPartSize : size;
+    if (lockedSize <= 0) {
       const msg = "برای دانلود باید اندازه پارتیشن را وارد کنید";
       setLocalError(msg);
       onError?.(msg);
       return;
     }
-    const scopeLabel =
-      YARANE_EXPORT_IBN_SCOPES.find((s) => s.id === ibnScope)?.labelFa ||
-      ibnScope;
+    if (fromDraft && format === "financial-doc") {
+      const msg = "سند مالی فقط پس از تایید از جدول live";
+      setLocalError(msg);
+      onError?.(msg);
+      return;
+    }
     const fmtLabel =
       YARANE_EXPORT_FORMATS.find((f) => f.id === format)?.labelFa || format;
-    const ext =
-      YARANE_EXPORT_FORMATS.find((f) => f.id === format)?.ext || "csv";
+    const ext = YARANE_EXPORT_FORMATS.find((f) => f.id === format)?.ext || "csv";
+    const isBudget = format === "budget-form";
+    const isNightCare = format === "night-care-report";
     onError?.(null);
     setBusy(true);
     onMessage?.(
-      `دانلود دیسکت یارانه «${fmtLabel}» (${scopeLabel}) شروع شد…`,
+      fromDraft
+        ? `دانلود پیش‌نویس «${fmtLabel}» شروع شد…`
+        : `دانلود دیسکت یارانه «${fmtLabel}» شروع شد…`,
     );
-    const totalRows =
-      format === "night-care-report"
-        ? Math.max(0, rows)
-        : Math.max(0, rows || payedRowsHint || 0);
-    const split = !totalRows || totalRows > size;
+    const totalRows = Math.max(0, rows || payedRowsHint || 0);
+    const split = !totalRows || totalRows > lockedSize;
     const parts = split
-      ? Math.max(1, Math.ceil(Math.max(totalRows, 1) / size))
+      ? Math.max(1, Math.ceil(Math.max(totalRows, 1) / lockedSize))
       : 1;
-    const base = `/api/wizard/yarane/export?trId=${trId}&format=${encodeURIComponent(format)}&ibn=${encodeURIComponent(ibnScope)}`;
+    const base = `/api/wizard/yarane/export?trId=${trId}&format=${encodeURIComponent(format)}&ibn=all&nation=all`;
     const url = split
-      ? `${base}&bundle=zip&partSize=${size}${totalRows > 0 ? `&parts=${parts}` : ""}`
-      : `${base}&partSize=${size}&part=1&parts=1`;
+      ? `${base}&bundle=zip&partSize=${lockedSize}${totalRows > 0 ? `&parts=${parts}` : ""}`
+      : `${base}&partSize=${lockedSize}&part=1&parts=1`;
     const fallback = split
       ? `yarane-${format}-${trId}-parts.zip`
-      : format === "night-care-report"
+      : isNightCare
         ? `yarane-night-care-${trId}.${ext}`
-        : format === "kalabarg"
-          ? `yarane-kalabarg-${trId}.${ext}`
-        : `yarane-diskette-${trId}.${ext}`;
+        : isBudget
+          ? `yarane-budget-form-${trId}.${ext}`
+          : format === "kalabarg"
+            ? `yarane-kalabarg-${trId}.${ext}`
+            : fromDraft
+              ? `yarane-draft-${trId}.${ext}`
+              : `yarane-diskette-${trId}.${ext}`;
     try {
       await downloadUrlAsFile(url, fallback);
       setPartitionOpen(false);
-      setPendingIbn(null);
       onClose();
       onMessage?.(
-        `دانلود دیسکت یارانه «${fmtLabel}» تمام شد — ${fallback}`,
+        fromDraft
+          ? `دانلود پیش‌نویس تمام شد — ${fallback}`
+          : `دانلود دیسکت یارانه «${fmtLabel}» تمام شد — ${fallback}`,
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -144,138 +193,129 @@ export function YaraneDisketteDownloadDialog(props: Props) {
     }
   }
 
+  const formats = YARANE_EXPORT_FORMATS.filter(
+    (item) =>
+      !(fromDraft && item.id === "financial-doc") &&
+      (item.id !== "night-care-report" || nightCare),
+  );
+  const activePartSize = isMohebFormat(format) ? mohebPartSize : partSize;
+
   return (
     <>
       {!partitionOpen ? (
         <div
-          className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
+          className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/40 p-4"
           role="dialog"
           aria-modal="true"
-          aria-labelledby="yarane-list-export-title"
-          onClick={onClose}
+          aria-labelledby="yarane-export-title"
+          onClick={() => !busy && onClose()}
         >
           <div
-            className="w-full max-w-lg max-h-[85vh] overflow-hidden rounded-2xl bg-white shadow-xl border border-[var(--line)] flex flex-col"
+            className="panel w-full max-w-lg max-h-[85vh] overflow-hidden flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-4 py-3 border-b border-[var(--line)] flex items-start justify-between gap-3">
+            <div className="flex items-start justify-between gap-3 shrink-0 px-5 pt-5 pb-3">
               <div>
-                <h2
-                  id="yarane-list-export-title"
-                  className="font-semibold text-lg"
+                <h3
+                  id="yarane-export-title"
+                  className="font-[family-name:var(--font-display)] text-xl"
                 >
-                  دانلود دیسکت یارانه
-                </h2>
+                  {fromDraft ? "دانلود پیش‌نویس یارانه" : "دانلود یارانه"}
+                </h3>
                 <p className="text-xs text-[var(--ink-soft)] mt-1">
                   تراکنش #{trId}
-                  {payedRowsHint > 0
-                    ? ` · حدود ${payedRowsHint.toLocaleString("fa-IR")} ردیف`
-                    : ""}
+                  {fromDraft ? " · از جدول پیش‌نویس" : ""}
+                  {rows > 0
+                    ? ` · حدود ${rows.toLocaleString("fa-IR")} ردیف`
+                    : payedRowsHint > 0
+                      ? ` · حدود ${payedRowsHint.toLocaleString("fa-IR")} ردیف`
+                      : ""}
                 </p>
               </div>
-              <button type="button" className="btn btn-ghost text-xs" onClick={onClose}>
+              <button
+                type="button"
+                className="btn btn-ghost text-sm"
+                disabled={busy}
+                onClick={onClose}
+              >
                 بستن
               </button>
             </div>
 
-            <div className="p-4 overflow-y-auto min-h-0 flex-1 space-y-4 text-sm">
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 space-y-4">
               {localError ? (
-                <p className="text-sm text-red-700" role="alert">
+                <p className="text-sm text-[var(--bad)]" role="alert">
                   {localError}
                 </p>
               ) : null}
-              <fieldset className="space-y-2">
-                <legend className="font-semibold text-sm mb-1">قالب فایل</legend>
-                {YARANE_EXPORT_FORMATS.filter(
-                  (f) =>
-                    f.id !== "night-care-report" || nightCareAvailable,
-                ).map((f) => (
-                  <label
-                    key={f.id}
-                    className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 cursor-pointer ${
-                      format === f.id
-                        ? "border-[var(--accent)] bg-[var(--paper)]"
-                        : "border-[var(--line)]"
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name={`yarane-list-export-format-${trId}`}
-                      className="mt-1"
-                      checked={format === f.id}
-                      onChange={() => {
-                        setFormat(f.id);
-                        setRows(
-                          f.id === "night-care-report" ? 0 : payedRowsHint,
-                        );
-                      }}
-                    />
-                    <span className="min-w-0">
-                      <span className="font-medium">{f.labelFa}</span>
-                      <span className="block text-xs text-[var(--ink-soft)] leading-5 mt-0.5">
-                        {f.hintFa}
-                      </span>
-                    </span>
-                  </label>
-                ))}
-              </fieldset>
-
-              <div className="space-y-2">
-                <p className="font-semibold text-sm">دانلود بر اساس شبا (مرکز)</p>
-                <p className="text-xs text-[var(--ink-soft)] leading-5">
-                  پس از انتخاب محدوده، اندازه پارتیشن را وارد کنید. فایل با پسوند
-                  درست ذخیره می‌شود.
+              <div className="rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3 text-xs space-y-1.5">
+                <p className="leading-6">
+                  {fromDraft
+                    ? "در حالت پیش‌نویس، قالب محب برای ارسال به سامانه محب انتخاب شده است."
+                    : advice.reasonFa}
                 </p>
+                <p className="text-[var(--ink-soft)]">
+                  پیشنهاد:{" "}
+                  <strong>
+                    {fromDraft
+                      ? "فرمت محب"
+                      : YARANE_EXPORT_FORMATS.find((item) => item.id === advice.format)
+                          ?.labelFa || advice.format}
+                  </strong>
+                  {" · "}
+                  زمان تقریبی: {advice.etaFa}
+                </p>
+                <p className="text-[var(--ink-soft)] leading-5">{advice.waitTipFa}</p>
+                <button
+                  type="button"
+                  className="btn btn-ghost text-xs"
+                  onClick={() => setFormat(fromDraft ? "moheb-xlsx" : advice.format)}
+                >
+                  اعمال پیشنهاد قالب
+                </button>
               </div>
-            </div>
 
-            <div className="px-4 py-3 border-t border-[var(--line)] flex flex-col gap-2">
-              <div className="flex flex-wrap gap-2">
-                {YARANE_EXPORT_IBN_SCOPES.map((scope) => (
-                  <button
-                    key={scope.id}
-                    type="button"
-                    className="btn btn-primary text-xs inline-flex items-center gap-1.5 flex-1 min-w-[8rem] justify-center"
-                    disabled={!canDownload || busy}
-                    title={scope.hintFa}
-                    onClick={() => requestDownload(scope.id)}
-                  >
-                    {scope.labelFa}
-                  </button>
-                ))}
-              </div>
+              <label className="block space-y-1 text-sm">
+                <span className="font-semibold">قالب فایل</span>
+                <select
+                  className="w-full rounded-lg border border-[var(--line)] bg-transparent px-3 py-2 text-sm"
+                  value={format}
+                  onChange={(e) => setFormat(e.target.value as YaraneExportFormat)}
+                >
+                  {formats.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.labelFa}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <button
                 type="button"
-                className="btn btn-ghost text-xs self-end"
-                disabled={busy}
-                onClick={onClose}
+                className="btn btn-primary w-full justify-center"
+                disabled={busy || !canDownload}
+                onClick={requestDownload}
               >
-                انصراف
+                {busy ? <LoadingSpinner size="sm" inline /> : null}
+                {fromDraft ? "دانلود پیش‌نویس" : "دانلود"}
               </button>
             </div>
           </div>
         </div>
       ) : null}
       <DiskettePartitionDialog
-        open={partitionOpen && !!pendingIbn}
+        open={partitionOpen}
         titleId="yarane-list-partition-title"
         subtitle={
-          YARANE_EXPORT_IBN_SCOPES.find((s) => s.id === pendingIbn)?.labelFa
+          YARANE_EXPORT_FORMATS.find((item) => item.id === format)?.labelFa
         }
-        rows={
-          format === "night-care-report" ? rows : rows || payedRowsHint
-        }
-        partSize={partSize}
+        rows={rows || payedRowsHint}
+        partSize={activePartSize}
+        sizeLocked={isMohebFormat(format)}
         busy={busy}
         error={localError}
         onPartSize={setPartSize}
-        onBack={() => {
-          setPartitionOpen(false);
-          setPendingIbn(null);
-        }}
-        onConfirm={() => {
-          if (pendingIbn) void startDownload(pendingIbn, partSize);
-        }}
+        onBack={() => setPartitionOpen(false)}
+        onConfirm={() => void startDownload(activePartSize)}
       />
     </>
   );

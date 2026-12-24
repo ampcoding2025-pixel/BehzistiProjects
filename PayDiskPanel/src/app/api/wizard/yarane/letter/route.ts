@@ -4,6 +4,7 @@ import { ensureActiveTarget } from "@/lib/db/pool";
 import { buildYaraneLetterDocx } from "@/lib/lab/yarane-letter-docx";
 import { isZihesabApproved } from "@/lib/lab/zihesab-approval";
 import { yaraneTransactionWrittenToMain } from "@/lib/lab/yarane-schedule";
+import { recordTrxStep, stepAccessDenied } from "@/lib/lab/trx-steps";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -17,6 +18,14 @@ export async function GET(req: Request) {
   }
   await ensureActiveTarget();
   const trId = Number(new URL(req.url).searchParams.get("trId") || 0);
+  const denied = await stepAccessDenied({
+    username: user.username,
+    role: user.role,
+    family: "yarane",
+    stepId: "letterSend",
+    mode: "read",
+  });
+  if (denied) return forbidden(denied);
   if (!Number.isFinite(trId) || trId <= 0) {
     return Response.json({ ok: false, message: "trId نامعتبر" }, { status: 400 });
   }
@@ -35,6 +44,14 @@ export async function GET(req: Request) {
         { status: 400 },
       );
     }
+    await recordTrxStep({
+      family: "yarane",
+      transactionId: trId,
+      stepId: "letterSend",
+      kind: "read",
+      actionName: "letter",
+      actor: user.username,
+    });
     const buf = await buildYaraneLetterDocx(trId);
     const filename = `yarane-letter-${trId}.docx`;
     return new Response(new Uint8Array(buf), {

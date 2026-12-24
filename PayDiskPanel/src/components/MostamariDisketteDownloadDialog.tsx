@@ -1,16 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { UiSelect } from "@/components/UiSelect";
 import { DiskettePartitionDialog } from "@/components/DiskettePartitionDialog";
+import { LoadingSpinner } from "@/components/LoadingSpinner";
 import { downloadUrlAsFile } from "@/lib/browser-download";
 import {
   MOSTAMARI_EXPORT_FORMATS,
-  MOSTAMARI_EXPORT_IBN_SCOPES,
-  MOSTAMARI_EXPORT_NATION_SCOPES,
+  suggestMostamariExport,
   type MostamariExportFormat,
-  type MostamariExportIbnScope,
-  type MostamariExportNationScope,
 } from "@/lib/mostamari/export-formats";
 
 type Props = {
@@ -36,8 +33,9 @@ function isMst131500(typeId?: string | null, kyCode?: string | null) {
 }
 
 /**
- * Shared diskette download prompt (format + nationality + شبا scope + partition)
+ * Shared diskette download prompt (format + partition)
  * used by the mostamari stepper and the approved-transactions list.
+ * Downloads always include every nationality and every sheba scope.
  */
 export function MostamariDisketteDownloadDialog(props: Props) {
   const {
@@ -57,15 +55,10 @@ export function MostamariDisketteDownloadDialog(props: Props) {
   const [format, setFormat] = useState<MostamariExportFormat | "armaghan-txt">(
     "moheb-xlsx",
   );
-  const [nationScope, setNationScope] =
-    useState<MostamariExportNationScope>("all");
   const [partSize, setPartSize] = useState(19500);
   const [est, setEst] = useState<{ rows: number; sizeFa: string } | null>(null);
   const [estBusy, setEstBusy] = useState(false);
   const [partitionOpen, setPartitionOpen] = useState(false);
-  const [pendingIbn, setPendingIbn] = useState<MostamariExportIbnScope | null>(
-    null,
-  );
   const [mohebBusy, setMohebBusy] = useState(false);
   const [mohebApproved, setMohebApproved] = useState(false);
   const [hadafBusy, setHadafBusy] = useState(false);
@@ -74,19 +67,16 @@ export function MostamariDisketteDownloadDialog(props: Props) {
   const [downloadBusy, setDownloadBusy] = useState(false);
 
   async function refreshEstimate(
-    scope: MostamariExportIbnScope = "all",
     formatOverride?: MostamariExportFormat | "armaghan-txt",
-    nationOverride?: MostamariExportNationScope,
   ) {
     if (!trId) return;
     const kind = formatOverride ?? format;
-    const nation = nationOverride ?? nationScope;
     setEstBusy(true);
     try {
       const res = await fetch(
         kind === "armaghan-txt"
-          ? `/api/wizard/mostamari/bank-export?trId=${trId}&ibn=${encodeURIComponent(scope)}&estimate=1`
-          : `/api/wizard/mostamari/export?trId=${trId}&format=${encodeURIComponent(kind)}&ibn=${encodeURIComponent(scope)}&nation=${encodeURIComponent(nation)}&estimate=1`,
+          ? `/api/wizard/mostamari/bank-export?trId=${trId}&ibn=all&estimate=1`
+          : `/api/wizard/mostamari/export?trId=${trId}&format=${encodeURIComponent(kind)}&ibn=all&nation=all&estimate=1`,
       );
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.ok) {
@@ -105,14 +95,22 @@ export function MostamariDisketteDownloadDialog(props: Props) {
   useEffect(() => {
     if (!open || !trId) return;
     setPartitionOpen(false);
-    setPendingIbn(null);
     setMohebBusy(false);
     setMohebApproved(false);
     setHadafBusy(false);
     setHadafOk(false);
     setLocalBanner(null);
     setDownloadBusy(false);
-    void refreshEstimate("all");
+    void refreshEstimate();
+    void fetch("/api/settings/moheb-part-size")
+      .then((res) => res.json().catch(() => ({})))
+      .then((data) => {
+        const size = Math.floor(Number(data?.partSize) || 0);
+        if (size > 0) setPartSize(size);
+      })
+      .catch(() => {
+        /* keep default */
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refresh when dialog opens / trId changes
   }, [open, trId]);
 
@@ -181,24 +179,14 @@ export function MostamariDisketteDownloadDialog(props: Props) {
     }
   }
 
-  function requestDownload(ibnScope: MostamariExportIbnScope) {
+  function requestDownload() {
     if (!trId || !canDownload) return;
-    setPendingIbn(ibnScope);
     setPartitionOpen(true);
-    void refreshEstimate(ibnScope);
+    void refreshEstimate();
   }
 
-  async function confirmDownload(
-    ibnScope: MostamariExportIbnScope,
-    partSizeOverride?: number,
-  ) {
+  async function confirmDownload(partSizeOverride?: number) {
     if (!trId || !canDownload) return;
-    const scopeLabel =
-      MOSTAMARI_EXPORT_IBN_SCOPES.find((s) => s.id === ibnScope)?.labelFa ||
-      ibnScope;
-    const nationLabel =
-      MOSTAMARI_EXPORT_NATION_SCOPES.find((s) => s.id === nationScope)
-        ?.labelFa || nationScope;
     const kind = format;
     const fmtLabel =
       kind === "armaghan-txt"
@@ -211,7 +199,13 @@ export function MostamariDisketteDownloadDialog(props: Props) {
     const totalRows = Math.max(0, est?.rows || payedRowsHint || 0);
     const size = Math.max(
       0,
-      Math.floor(partSizeOverride != null ? partSizeOverride : partSize) || 0,
+      Math.floor(
+        format === "moheb-xlsx" || format === "moheb-csv"
+          ? partSize
+          : partSizeOverride != null
+            ? partSizeOverride
+            : partSize,
+      ) || 0,
     );
     if (size <= 0) {
       const msg = "برای دانلود باید اندازه پارتیشن را وارد کنید";
@@ -244,20 +238,20 @@ export function MostamariDisketteDownloadDialog(props: Props) {
             : `mostamari-paylist-${trId}`;
 
     onMessage?.(
-      `دانلود «${fmtLabel}» شروع شد (${scopeLabel} · ${nationLabel})${sizeNote}${partNote}…`,
+      `دانلود «${fmtLabel}» شروع شد${sizeNote}${partNote}…`,
     );
 
     try {
       if (kind === "armaghan-txt") {
         if (!split) {
           await downloadUrlAsFile(
-            `/api/wizard/mostamari/bank-export?trId=${trId}&ibn=${encodeURIComponent(ibnScope)}&partSize=${size}&part=1&parts=1`,
+            `/api/wizard/mostamari/bank-export?trId=${trId}&ibn=all&partSize=${size}&part=1&parts=1`,
             `${baseName}.txt`,
           );
         } else {
           const partsQs = totalRows > 0 ? `&parts=${parts}` : "";
           await downloadUrlAsFile(
-            `/api/wizard/mostamari/bank-export?trId=${trId}&ibn=${encodeURIComponent(ibnScope)}&bundle=zip&partSize=${size}${partsQs}`,
+            `/api/wizard/mostamari/bank-export?trId=${trId}&ibn=all&bundle=zip&partSize=${size}${partsQs}`,
             `${baseName}-parts.zip`,
           );
         }
@@ -275,7 +269,7 @@ export function MostamariDisketteDownloadDialog(props: Props) {
           );
         }
       } else {
-        const baseQs = `trId=${trId}&format=${encodeURIComponent(kind)}&ibn=${encodeURIComponent(ibnScope)}&nation=${encodeURIComponent(nationScope)}`;
+        const baseQs = `trId=${trId}&format=${encodeURIComponent(kind)}&ibn=all&nation=all`;
         if (!split) {
           await downloadUrlAsFile(
             `/api/wizard/mostamari/export?${baseQs}&partSize=${size}&part=1&parts=1`,
@@ -291,7 +285,6 @@ export function MostamariDisketteDownloadDialog(props: Props) {
         }
       }
       setPartitionOpen(false);
-      setPendingIbn(null);
       onMessage?.(`دانلود «${fmtLabel}» انجام شد`);
       onClose();
     } catch (err) {
@@ -310,24 +303,24 @@ export function MostamariDisketteDownloadDialog(props: Props) {
     <>
       {!partitionOpen ? (
         <div
-          className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
+          className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/40 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="mostamari-bank-export-title"
           onClick={onClose}
         >
           <div
-            className="w-full max-w-lg max-h-[85vh] overflow-hidden rounded-2xl bg-white shadow-xl border border-[var(--line)] flex flex-col"
+            className="panel w-full max-w-lg max-h-[85vh] overflow-hidden flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-4 py-3 border-b border-[var(--line)] flex items-start justify-between gap-3">
+            <div className="flex items-start justify-between gap-3 shrink-0 px-5 pt-5 pb-3">
               <div>
-                <h2
+                <h3
                   id="mostamari-bank-export-title"
-                  className="font-semibold text-lg"
+                  className="font-[family-name:var(--font-display)] text-xl"
                 >
                   دانلود دیسکت
-                </h2>
+                </h3>
                 <p className="text-xs text-[var(--ink-soft)] mt-1">
                   تراکنش #{trId}
                   {estBusy
@@ -341,134 +334,65 @@ export function MostamariDisketteDownloadDialog(props: Props) {
               </div>
               <button
                 type="button"
-                className="btn btn-ghost text-xs"
+                className="btn btn-ghost text-sm"
                 onClick={onClose}
               >
                 بستن
               </button>
             </div>
 
-            <div className="p-4 overflow-y-auto min-h-0 flex-1 space-y-4 text-sm">
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 space-y-4 text-sm">
               {localBanner ? (
                 <div className="rounded-lg border border-[var(--bad)]/30 bg-[#fde6e9]/50 px-3 py-2 text-xs leading-5">
                   {localBanner}
                 </div>
               ) : null}
-              <fieldset className="space-y-2">
-                <legend className="font-semibold text-sm mb-1">قالب فایل</legend>
-                <p className="text-xs text-[var(--ink-soft)] leading-5 mb-1">
-                  «فرم گزارش» جدول افراد با استان/شبا/مبلغ است. خروجی محب هم CSV و هم Excel دارد؛ در Excel شناسه گیرنده به‌صورت متن ذخیره می‌شود تا صفرهای ابتدایی حفظ شوند. TSV معمولاً برای لیست کامل سریع‌تر است.
+              <div className="rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3 text-xs space-y-1.5">
+                <p className="leading-6">{suggestMostamariExport(est?.rows || payedRowsHint).reasonFa}</p>
+                <p className="text-[var(--ink-soft)]">
+                  پیشنهاد:{" "}
+                  <strong>
+                    {MOSTAMARI_EXPORT_FORMATS.find(
+                      (item) => item.id === suggestMostamariExport(est?.rows || payedRowsHint).format,
+                    )?.labelFa || "فرمت محب"}
+                  </strong>
+                  {" · "}
+                  زمان تقریبی: {suggestMostamariExport(est?.rows || payedRowsHint).etaFa}
                 </p>
-                {MOSTAMARI_EXPORT_FORMATS.map((f) => (
-                  <label
-                    key={f.id}
-                    className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 cursor-pointer ${
-                      format === f.id
-                        ? "border-[var(--accent)] bg-[var(--paper)]"
-                        : "border-[var(--line)]"
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name={`mostamari-bank-export-format-${trId}`}
-                      className="mt-1"
-                      checked={format === f.id}
-                      onChange={() => {
-                        setFormat(f.id);
-                        void refreshEstimate("all", f.id);
-                      }}
-                    />
-                    <span className="min-w-0">
-                      <span className="font-medium">
-                        {f.labelFa}
-                        {f.id === "tsv" ? (
-                          <span className="ms-2 text-[10px] text-[var(--accent)]">
-                            سریع‌تر
-                          </span>
-                        ) : null}
-                        {f.id === "moheb-csv" || f.id === "moheb-xlsx" ? (
-                          <span className="ms-2 text-[10px] text-[var(--accent)]">
-                            قالب محب
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="block text-xs text-[var(--ink-soft)] leading-5 mt-0.5">
-                        {f.hintFa}
-                      </span>
-                    </span>
-                  </label>
-                ))}
-                <label
-                  className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 cursor-pointer ${
-                    format === "armaghan-txt"
-                      ? "border-[var(--accent)] bg-[var(--paper)]"
-                      : "border-[var(--line)]"
-                  }`}
+                <p className="text-[var(--ink-soft)] leading-5">
+                  {suggestMostamariExport(est?.rows || payedRowsHint).waitTipFa}
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-ghost text-xs"
+                  onClick={() => {
+                    const next = suggestMostamariExport(est?.rows || payedRowsHint).format;
+                    setFormat(next);
+                    void refreshEstimate(next);
+                  }}
                 >
-                  <input
-                    type="radio"
-                    name={`mostamari-bank-export-format-${trId}`}
-                    className="mt-1"
-                    checked={format === "armaghan-txt"}
-                    onChange={() => {
-                      setFormat("armaghan-txt");
-                      void refreshEstimate("all", "armaghan-txt");
-                    }}
-                  />
-                  <span className="min-w-0">
-                    <span className="font-medium">متن بانک (.txt)</span>
-                    <span className="block text-xs text-[var(--ink-soft)] leading-5 mt-0.5">
-                      فایل ثابت‌عرض برای تحویل بانک
-                    </span>
-                  </span>
-                </label>
-              </fieldset>
-
-              {format === "person-report" ? (
-                <div className="space-y-2">
-                  <p className="font-semibold text-sm">فرم گزارش</p>
-                  <p className="text-xs text-[var(--ink-soft)] leading-5">
-                    خروجی اکسل: همه افراد در یک جدول، به‌همراه خلاصه محل تأمین
-                    شامل تعداد، مبلغ هر نفر و جمع مبلغ برای بررسی محاسبه.
-                    فیلتر شبا/ملیت اعمال نمی‌شود.
-                  </p>
-                </div>
-              ) : (
-                <>
-                  <div className="space-y-2">
-                    <p className="font-semibold text-sm">ملیت دریافت‌کننده</p>
-                    <p className="text-xs text-[var(--ink-soft)] leading-5">
-                      فیلتر بر اساس ایرانی بودن شخص در لیست پرداخت.
-                    </p>
-                    <UiSelect
-                      value={nationScope}
-                      onChange={(v) => {
-                        const next = (
-                          v === "iranian" || v === "non-iranian" || v === "all"
-                            ? v
-                            : "iranian"
-                        ) as MostamariExportNationScope;
-                        setNationScope(next);
-                        void refreshEstimate("all", undefined, next);
-                      }}
-                      options={MOSTAMARI_EXPORT_NATION_SCOPES.map((s) => ({
-                        value: s.id,
-                        label: s.labelFa,
-                      }))}
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <p className="font-semibold text-sm">دانلود بر اساس شبا</p>
-                    <p className="text-xs text-[var(--ink-soft)] leading-5">
-                      {format === "moheb-csv" || format === "moheb-xlsx"
-                        ? "خروجی محب: شناسه واریز، مبلغ، واحد مجری، حقیقی بودن، تاریخ تولد، کد ملی گیرنده/صاحب حساب، شبا مقصد."
-                        : "همه ستون‌ها حفظ می‌شوند."}{" "}
-                      پس از انتخاب محدوده شبا، اندازه پارتیشن را وارد کنید.
-                    </p>
-                  </div>
-                </>
-              )}
+                  اعمال پیشنهاد قالب
+                </button>
+              </div>
+              <label className="block space-y-1 text-sm">
+                <span className="font-semibold">قالب فایل</span>
+                <select
+                  className="w-full rounded-lg border border-[var(--line)] bg-transparent px-3 py-2 text-sm"
+                  value={format}
+                  onChange={(e) => {
+                    const next = e.target.value as MostamariExportFormat | "armaghan-txt";
+                    setFormat(next);
+                    void refreshEstimate(next);
+                  }}
+                >
+                  {MOSTAMARI_EXPORT_FORMATS.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.labelFa}
+                    </option>
+                  ))}
+                  <option value="armaghan-txt">متن بانک (.txt)</option>
+                </select>
+              </label>
 
               {showOrgExtras ? (
                 <div className="space-y-3 rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3">
@@ -523,41 +447,15 @@ export function MostamariDisketteDownloadDialog(props: Props) {
                   </div>
                 </div>
               ) : null}
-            </div>
 
-            <div className="px-4 py-3 border-t border-[var(--line)] flex flex-col gap-2 shrink-0">
-              {format === "person-report" ? (
-                <button
-                  type="button"
-                  className="btn btn-primary text-xs w-full justify-center"
-                  disabled={!canDownload || mohebBusy || hadafBusy || downloadBusy}
-                  onClick={() => requestDownload("all")}
-                >
-                  {downloadBusy ? "در حال دانلود…" : "دانلود فرم گزارش (اکسل)"}
-                </button>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {MOSTAMARI_EXPORT_IBN_SCOPES.map((scope) => (
-                    <button
-                      key={scope.id}
-                      type="button"
-                      className="btn btn-primary text-xs inline-flex items-center gap-1.5 flex-1 min-w-[8rem] justify-center"
-                      disabled={!canDownload || mohebBusy || hadafBusy || downloadBusy}
-                      title={scope.hintFa}
-                      onClick={() => requestDownload(scope.id)}
-                    >
-                      {scope.labelFa}
-                    </button>
-                  ))}
-                </div>
-              )}
               <button
                 type="button"
-                className="btn btn-ghost text-xs self-end"
-                disabled={mohebBusy || hadafBusy}
-                onClick={onClose}
+                className="btn btn-primary w-full justify-center"
+                disabled={!canDownload || mohebBusy || hadafBusy || downloadBusy}
+                onClick={requestDownload}
               >
-                انصراف
+                {downloadBusy ? <LoadingSpinner size="sm" inline /> : null}
+                دانلود
               </button>
             </div>
           </div>
@@ -565,23 +463,21 @@ export function MostamariDisketteDownloadDialog(props: Props) {
       ) : null}
 
       <DiskettePartitionDialog
-        open={partitionOpen && !!pendingIbn}
+        open={partitionOpen}
         titleId="mostamari-partition-title"
         subtitle={
-          MOSTAMARI_EXPORT_IBN_SCOPES.find((s) => s.id === pendingIbn)?.labelFa
+          format === "armaghan-txt"
+            ? "متن بانک (.txt)"
+            : MOSTAMARI_EXPORT_FORMATS.find((item) => item.id === format)?.labelFa
         }
         rows={est?.rows || payedRowsHint || 0}
         partSize={partSize}
+        sizeLocked={format === "moheb-xlsx" || format === "moheb-csv"}
         busy={downloadBusy || !canDownload}
         error={localBanner}
         onPartSize={setPartSize}
-        onBack={() => {
-          setPartitionOpen(false);
-          setPendingIbn(null);
-        }}
-        onConfirm={() => {
-          if (pendingIbn) void confirmDownload(pendingIbn, partSize);
-        }}
+        onBack={() => setPartitionOpen(false)}
+        onConfirm={() => void confirmDownload(partSize)}
       />
     </>
   );

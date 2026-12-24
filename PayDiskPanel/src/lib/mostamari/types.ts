@@ -27,6 +27,7 @@ export type MostamariTypeId =
  * Pipelines below pick which apply per transaction type.
  */
 export type MostamariStepId =
+  | "family"
   | "type"
   | "define"
   | "shebaPreprocess"
@@ -40,6 +41,9 @@ export type MostamariStepId =
   | "moheb"
   | "finalApprove"
   | "approve"
+  | "zihesab"
+  | "letterSend"
+  | "readyPay"
   | "postPay";
 
 export type MostamariStepDef = {
@@ -56,9 +60,14 @@ export type MostamariStepDef = {
 };
 
 export const MOSTAMARI_STEP_CATALOG: Record<MostamariStepId, MostamariStepDef> = {
+  family: {
+    id: "family",
+    label: "خانواده دیسکت",
+    labelEn: "Disk family",
+  },
   type: {
     id: "type",
-    label: "نوع",
+    label: "محل تأمین اعتبار",
     labelEn: "Type",
   },
   define: {
@@ -78,12 +87,12 @@ export const MOSTAMARI_STEP_CATALOG: Record<MostamariStepId, MostamariStepDef> =
   },
   calculate: {
     id: "calculate",
-    label: "محاسبه",
+    label: "محاسبه پیش‌نویس",
     labelEn: "Calculate",
   },
   report: {
     id: "report",
-    label: "پیش‌نویس گزارش مبلغ",
+    label: "گزارش پیش‌نویس",
     labelEn: "Draft money report",
   },
   ibn: {
@@ -123,13 +132,45 @@ export const MOSTAMARI_STEP_CATALOG: Record<MostamariStepId, MostamariStepDef> =
     label: "ارسال نامه",
     labelEn: "Letter send",
   },
+  zihesab: {
+    id: "zihesab",
+    label: "تایید ذی‌حساب",
+    labelEn: "Treasurer approval",
+  },
+  letterSend: {
+    id: "letterSend",
+    label: "ارسال نامه",
+    labelEn: "Letter send",
+  },
+  readyPay: {
+    id: "readyPay",
+    label: "آماده پرداخت",
+    labelEn: "Ready to pay",
+  },
   postPay: {
     id: "postPay",
-    label: "پس از پرداخت",
+    label: "آماده پرداخت",
     labelEn: "Post-pay",
     optional: true,
   },
 };
+
+/** Yarane-like order. Duplicate-sheba review stays only where one account can pay several people. */
+export function mostamariPipelineIds(withIbn: boolean): MostamariStepId[] {
+  return [
+    "family",
+    "type",
+    "shebaPreprocess",
+    "sayahMatch",
+    "calculate",
+    "report",
+    ...(withIbn ? (["ibn"] as MostamariStepId[]) : []),
+    "moheb",
+    "zihesab",
+    "letterSend",
+    "readyPay",
+  ];
+}
 
 export type MostamariTypeDef = {
   id: MostamariTypeId;
@@ -170,18 +211,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     ky: MOSTAMARI_KY_BY_TYPE["mst-base"],
     proc: "CalculateTransaction",
     supplyLocationId: null,
-    pipeline: [
-      "type",
-      "define",
-      "shebaPreprocess",
-      "sayahMatch",
-      "calculate",
-      "report",
-      "payList",
-      "moheb",
-      "approve",
-      "postPay",
-    ],
+    pipeline: mostamariPipelineIds(false),
     note: "مستمری پایه؛ در صورت نیاز با افزایش هم‌تراز شود.",
   },
   {
@@ -191,17 +221,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     ky: MOSTAMARI_KY_BY_TYPE["mst-hadafmandi"],
     proc: "CalculateHadafmandi",
     supplyLocationId: null,
-    pipeline: [
-      "type",
-      "define",
-      "shebaPreprocess",
-      "sayahMatch",
-      "calculate",
-      "report",
-      "moheb",
-      "approve",
-      "postPay",
-    ],
+    pipeline: mostamariPipelineIds(false),
     note: "در ۱۴۰۴ اغلب با مستمری تجمیع؛ برای سقف بودجه ممکن است دو تراکنش و کنسل یکی لازم باشد.",
   },
   {
@@ -211,19 +231,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     ky: MOSTAMARI_KY_BY_TYPE["mst-hagh-family"],
     proc: "CalculateHaghParastariFamily",
     supplyLocationId: 40,
-    pipeline: [
-      "type",
-      "define",
-      "shebaPreprocess",
-      "sayahMatch",
-      "calculate",
-      "report",
-      "ibn",
-      "payList",
-      "moheb",
-      "approve",
-      "postPay",
-    ],
+    pipeline: mostamariPipelineIds(true),
     note: "همان مسیر تعریف؛ قبل از لیست، شباهای تکراری را بررسی کنید.",
   },
   {
@@ -233,19 +241,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     ky: MOSTAMARI_KY_BY_TYPE["mst-hagh-spinal"],
     proc: "CalculateHaghParastari",
     supplyLocationId: 37,
-    pipeline: [
-      "type",
-      "define",
-      "shebaPreprocess",
-      "sayahMatch",
-      "calculate",
-      "report",
-      "ibn",
-      "payList",
-      "moheb",
-      "approve",
-      "postPay",
-    ],
+    pipeline: mostamariPipelineIds(true),
     note: "همان مسیر تعریف؛ قبل از لیست، شباهای تکراری را بررسی کنید.",
   },
   {
@@ -255,19 +251,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     ky: MOSTAMARI_KY_BY_TYPE["mst-emdad"],
     proc: "CalculateEmdad",
     supplyLocationId: 8,
-    pipeline: [
-      "type",
-      "define",
-      "shebaPreprocess",
-      "sayahMatch",
-      "calculate",
-      "report",
-      "ibn",
-      "payList",
-      "moheb",
-      "approve",
-      "postPay",
-    ],
+    pipeline: mostamariPipelineIds(true),
     note: "همان مسیر تعریف؛ شبا تکراری و به‌روزرسانی شبای مددجویان جدید.",
   },
   {
@@ -277,19 +261,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     ky: MOSTAMARI_KY_BY_TYPE["mst-negahdari-bio"],
     proc: "CalculateNegahdariBio",
     supplyLocationId: 51,
-    pipeline: [
-      "type",
-      "define",
-      "shebaPreprocess",
-      "sayahMatch",
-      "calculate",
-      "report",
-      "ibn",
-      "payList",
-      "moheb",
-      "approve",
-      "postPay",
-    ],
+    pipeline: mostamariPipelineIds(true),
     note: "ContinusPaymentSupplyLocationId=51",
   },
   {
@@ -299,19 +271,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     ky: MOSTAMARI_KY_BY_TYPE["mst-negahdari-jad"],
     proc: "CalculateNegahdariJad",
     supplyLocationId: 52,
-    pipeline: [
-      "type",
-      "define",
-      "shebaPreprocess",
-      "sayahMatch",
-      "calculate",
-      "report",
-      "ibn",
-      "payList",
-      "moheb",
-      "approve",
-      "postPay",
-    ],
+    pipeline: mostamariPipelineIds(true),
     note: "ContinusPaymentSupplyLocationId=52",
   },
   {
@@ -322,19 +282,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     ky: MOSTAMARI_KY_BY_TYPE["mst-negahdari-jaygozin"],
     proc: "CalculateNegahdariJaygozin",
     supplyLocationId: 53,
-    pipeline: [
-      "type",
-      "define",
-      "shebaPreprocess",
-      "sayahMatch",
-      "calculate",
-      "report",
-      "ibn",
-      "payList",
-      "moheb",
-      "approve",
-      "postPay",
-    ],
+    pipeline: mostamariPipelineIds(true),
     note: "ContinusPaymentSupplyLocationId=53",
   },
   {
@@ -344,19 +292,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     ky: MOSTAMARI_KY_BY_TYPE["mst-made27"],
     proc: "CalculateMade27",
     supplyLocationId: 39,
-    pipeline: [
-      "type",
-      "define",
-      "shebaPreprocess",
-      "sayahMatch",
-      "calculate",
-      "report",
-      "ibn",
-      "payList",
-      "moheb",
-      "approve",
-      "postPay",
-    ],
+    pipeline: mostamariPipelineIds(true),
     note: "ContinusPaymentSupplyLocationId=39 · Ky=MADE27",
   },
   {
@@ -366,19 +302,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     ky: MOSTAMARI_KY_BY_TYPE["mst-lavazem"],
     proc: "CalculateLavazembehdashti",
     supplyLocationId: 41,
-    pipeline: [
-      "type",
-      "define",
-      "shebaPreprocess",
-      "sayahMatch",
-      "calculate",
-      "report",
-      "ibn",
-      "payList",
-      "moheb",
-      "approve",
-      "postPay",
-    ],
+    pipeline: mostamariPipelineIds(true),
     note: "ContinusPaymentSupplyLocationId=41 · Ky=Behdashti",
   },
   {
@@ -388,19 +312,7 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     ky: MOSTAMARI_KY_BY_TYPE["mst-hagh-hessi"],
     proc: "CalculateHaghParastariHessi",
     supplyLocationId: 43,
-    pipeline: [
-      "type",
-      "define",
-      "shebaPreprocess",
-      "sayahMatch",
-      "calculate",
-      "report",
-      "ibn",
-      "payList",
-      "moheb",
-      "approve",
-      "postPay",
-    ],
+    pipeline: mostamariPipelineIds(true),
     note: "ContinusPaymentSupplyLocationId=43 · Ky=Mst_H_PRSTRI",
   },
   {
@@ -410,25 +322,13 @@ export const MOSTAMARI_TYPES: MostamariTypeDef[] = [
     ky: MOSTAMARI_KY_BY_TYPE["mst-hagh-otism"],
     proc: "CalculateHaghParastariOtism",
     supplyLocationId: 54,
-    pipeline: [
-      "type",
-      "define",
-      "shebaPreprocess",
-      "sayahMatch",
-      "calculate",
-      "report",
-      "ibn",
-      "payList",
-      "moheb",
-      "approve",
-      "postPay",
-    ],
+    pipeline: mostamariPipelineIds(true),
     note: "ContinusPaymentSupplyLocationId=54 · Ky=Mst_O_PARASTARI",
   },
 ];
 
 /** Fallback stepper before a type is chosen. */
-export const MOSTAMARI_STEPS_UNTIL_TYPE: MostamariStepId[] = ["type", "define"];
+export const MOSTAMARI_STEPS_UNTIL_TYPE: MostamariStepId[] = ["family", "type"];
 
 export function getMostamariType(id: string | null | undefined) {
   return MOSTAMARI_TYPES.find((t) => t.id === id) || null;
@@ -569,7 +469,11 @@ export function inferMostamariType(opts: {
 /** Old stepper ids that were removed from the pipeline. */
 export function normalizeMostamariStep(raw: string | null | undefined): MostamariStepId | "" {
   const id = String(raw || "").trim();
-  if (id === "pairSync" || id === "bankPrep" || id === "finalApprove") return "moheb";
+  if (id === "define") return "type";
+  if (id === "payList" || id === "pairSync") return "report";
+  if (id === "bankPrep" || id === "finalApprove") return "moheb";
+  if (id === "approve") return "letterSend";
+  if (id === "postPay") return "readyPay";
   if ((MOSTAMARI_STEP_CATALOG as Record<string, unknown>)[id]) return id as MostamariStepId;
   return "";
 }
@@ -580,7 +484,8 @@ export function inferMostamariStep(opts: {
   approved?: boolean;
   cancelled?: boolean;
 }): MostamariStepId {
-  if (opts.approved || opts.cancelled) return "postPay";
+  if (opts.cancelled) return "readyPay";
+  if (opts.approved) return "letterSend";
   if (Number(opts.payedRows) > 0) return "report";
   return "shebaPreprocess";
 }
@@ -589,7 +494,7 @@ export function pipelineForType(typeId: MostamariTypeId | "" | null | undefined)
   const t = typeId ? getMostamariType(typeId) : null;
   const ids =
     t?.pipeline ??
-    ["type", "define", "shebaPreprocess", "sayahMatch", "calculate", "report", "payList", "moheb", "approve"];
+    mostamariPipelineIds(false);
   return ids.map((id) => MOSTAMARI_STEP_CATALOG[id]);
 }
 
@@ -649,19 +554,7 @@ export function pipelineForTypes(
     ),
   ];
   if (ids.length <= 1) return pipelineForType(ids[0] || null);
-  const order: MostamariStepId[] = [
-    "type",
-    "define",
-    "shebaPreprocess",
-    "sayahMatch",
-    "calculate",
-    "report",
-    "ibn",
-    "payList",
-    "moheb",
-    "approve",
-    "postPay",
-  ];
+  const order: MostamariStepId[] = mostamariPipelineIds(true);
   const needed = new Set<MostamariStepId>();
   for (const id of ids) {
     for (const s of pipelineForType(id)) needed.add(s.id);

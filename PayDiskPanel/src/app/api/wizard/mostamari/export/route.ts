@@ -1,3 +1,4 @@
+import { NextResponse } from "next/server";
 import { getEffectiveAccess } from "@/lib/auth/access";
 import {
   forbidden,
@@ -43,6 +44,32 @@ export const maxDuration = 300;
 export async function GET(req: Request) {
   const user = await getSessionUser();
   if (!user) return unauthorized();
+  const { currentStepsFor, listUserStepGrants, mergeStepRights, recordTrxStep, stepAccessDenied, stepRightDenied } = await import("@/lib/lab/trx-steps");
+  const exportTrId = Number(new URL(req.url).searchParams.get("trId") || 0);
+  const exportStep =
+    (exportTrId > 0
+      ? (await currentStepsFor("mostamari", [exportTrId]).catch(() => new Map<number, string>())).get(exportTrId)
+      : "") || "moheb";
+  const deniedExport = await stepAccessDenied({
+    username: user.username,
+    role: user.role,
+    family: "mostamari",
+    stepId: exportStep,
+    mode: "read",
+  });
+  if (!deniedExport && exportTrId > 0) {
+    await recordTrxStep({
+      family: "mostamari",
+      transactionId: exportTrId,
+      stepId: exportStep,
+      kind: "read",
+      actionName: "export",
+      actor: user.username,
+    });
+  }
+  if (deniedExport) {
+    return NextResponse.json({ ok: false, message: deniedExport }, { status: 403 });
+  }
 
   const url = new URL(req.url);
   const trId = Number(url.searchParams.get("trId") || 0);
@@ -56,6 +83,10 @@ export async function GET(req: Request) {
   const nationScope = parseMostamariExportNationScope(
     url.searchParams.get("nation"),
   );
+  if (format === "moheb-xlsx" || format === "moheb-csv") {
+    const { loadMohebPartSize } = await import("@/lib/lab/moheb-part-size");
+    url.searchParams.set("partSize", String(await loadMohebPartSize()));
+  }
   const window = parseMostamariExportWindow(url.searchParams);
 
   if (!Number.isFinite(trId) || trId <= 0) {
@@ -79,7 +110,11 @@ export async function GET(req: Request) {
     beginMostamariExportProgress(progressId, user.username, trId);
   }
 
-  const access = await getEffectiveAccess(user.username, user.role);
+  const access = mergeStepRights(
+    await getEffectiveAccess(user.username, user.role),
+    user.role === "admin" ? [] : await listUserStepGrants(user.username).catch(() => []),
+    "mostamari",
+  );
 
   // Written to the main table → download that table. Otherwise the draft table.
   let written = false;
@@ -94,11 +129,34 @@ export async function GET(req: Request) {
       updateMostamariExportProgress(progressId, { status: "failed" });
       return forbidden("دانلود دیسکت برای این کاربر مجاز نیست");
     }
+    const deniedDiskRight = await stepRightDenied({
+      username: user.username,
+      role: user.role,
+      family: "mostamari",
+      stepId: exportStep,
+      right: "canDownloadDiskette",
+    });
+    if (deniedDiskRight) {
+      updateMostamariExportProgress(progressId, { status: "failed" });
+      return forbidden(deniedDiskRight);
+    }
   } else if (!access.canDownloadDraft) {
     updateMostamariExportProgress(progressId, { status: "failed" });
     return forbidden(
       "دانلود پیش‌نویس برای این کاربر مجاز نیست — پس از تایید یا با دسترسی «دانلود پیش‌نویس»",
     );
+  } else {
+    const deniedDraftRight = await stepRightDenied({
+      username: user.username,
+      role: user.role,
+      family: "mostamari",
+      stepId: exportStep,
+      right: "canDownloadDraft",
+    });
+    if (deniedDraftRight) {
+      updateMostamariExportProgress(progressId, { status: "failed" });
+      return forbidden(deniedDraftRight);
+    }
   }
 
   const tableOpts = { preferDraft: !written };

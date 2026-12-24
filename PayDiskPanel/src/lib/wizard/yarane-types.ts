@@ -50,7 +50,7 @@ export function isKnownYaraneSupply(supplyLocationId: number) {
 /**
  * Yarane pipeline:
  * preprocess → Sayah → draft calc → report → سامانه محب → تایید ذی‌حساب → ارسال نامه → آماده پرداخت
- * Diskette download stays available on every step after calculation.
+ * Diskette download starts at سامانه محب and stays available after that.
  */
 export const WIZARD_STEPS = [
   { id: "family", label: "خانواده دیسکت", optional: false },

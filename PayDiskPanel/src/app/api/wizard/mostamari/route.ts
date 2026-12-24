@@ -5,6 +5,17 @@ import {
   filterMostamariTypesByAccess,
   getEffectiveAccess,
 } from "@/lib/auth/access";
+import {
+  currentStepsFor,
+  familyRightDenied,
+  listUserStepGrants,
+  markTrxDeleted,
+  mergeStepRights,
+  recordTrxStep,
+  refreshTrxStepStatus,
+  stepAccessDenied,
+  stepRightDenied,
+} from "@/lib/lab/trx-steps";
 import { compareMostamariCalculation } from "@/lib/armaghan/mostamari-compare";
 import { compareMostamariDraftVsLive } from "@/lib/armaghan/mostamari-draft-compare";
 import { assertNewSpVsSavedPeer } from "@/lib/armaghan/mostamari-sp-assert";
@@ -41,9 +52,20 @@ import {
 } from "@/lib/db/pool";
 import {
   MOSTAMARI_TYPES,
+  getMostamariType,
+  mostamariSupplyIdsForType,
   pipelineForType,
   type MostamariTypeId,
 } from "@/lib/mostamari/types";
+import {
+  findOpenSupplyTransaction,
+  openSupplyMessage,
+} from "@/lib/lab/open-supply-txn";
+import {
+  approveZihesab,
+  isZihesabApproved,
+  markZihesabPending,
+} from "@/lib/lab/zihesab-approval";
 
 async function meta() {
   return {
@@ -73,7 +95,11 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const trId = Number(url.searchParams.get("trId") || 0);
   const action = (url.searchParams.get("action") || "").toLowerCase();
-  const access = await getEffectiveAccess(user.username, user.role);
+  const access = mergeStepRights(
+    await getEffectiveAccess(user.username, user.role),
+    user.role === "admin" ? [] : await listUserStepGrants(user.username).catch(() => []),
+    "mostamari",
+  );
   const allowedTypes = filterMostamariTypesByAccess(MOSTAMARI_TYPES, access);
   const accessPayload = {
     role: access.role,
@@ -83,6 +109,7 @@ export async function GET(req: Request) {
     canDownloadDiskette: access.canDownloadDiskette,
     canDownloadDraft: access.canDownloadDraft,
     canObserve: access.canObserve,
+    canCancel: access.canCancel,
   };
 
   try {
@@ -97,11 +124,67 @@ export async function GET(req: Request) {
       });
     }
 
+    if (action === "open-supply") {
+      const typeIds = [
+        ...new Set(
+          (url.searchParams.get("typeIds") || url.searchParams.get("typeId") || "")
+            .split(",")
+            .map((x) => x.trim())
+            .filter((x): x is MostamariTypeId => !!getMostamariType(x) && canUseMostamari(access, x as MostamariTypeId)),
+        ),
+      ];
+      const supplyIds = [
+        ...new Set(typeIds.flatMap((typeId) => mostamariSupplyIdsForType(typeId))),
+      ];
+      const open = await findOpenSupplyTransaction("mostamari", supplyIds);
+      return NextResponse.json({
+        ok: true,
+        ...(await meta()),
+        open,
+        message: open ? openSupplyMessage(open) : "",
+      });
+    }
+
     if (action === "ibn-dup") {
       const data = await mostamariIbnDuplicates(
         Number(url.searchParams.get("limit") || 50),
       );
       return NextResponse.json({ ...data, ...(await meta()), ok: true });
+    }
+
+    if (trId > 0) {
+      const stored = (await currentStepsFor("mostamari", [trId]).catch(() => new Map<number, string>())).get(trId) || "";
+      if (stored) {
+        const deniedOpen = await stepAccessDenied({
+          username: user.username,
+          role: user.role,
+          family: "mostamari",
+          stepId: stored,
+          mode: "read",
+        });
+        if (deniedOpen) {
+          return NextResponse.json({ ok: false, message: deniedOpen }, { status: 403 });
+        }
+      }
+    }
+
+    if (trId > 0 && action === "zihesab-owners") {
+      const deniedOwners = await stepAccessDenied({
+        username: user.username,
+        role: user.role,
+        family: "mostamari",
+        stepId: "zihesab",
+        mode: "read",
+      });
+      if (deniedOwners) {
+        return NextResponse.json({ ok: false, message: deniedOwners }, { status: 403 });
+      }
+      return NextResponse.json({
+        ok: true,
+        ...(await meta()),
+        owners: [],
+        contacts: [],
+      });
     }
 
     if (trId > 0 && action === "review") {
@@ -231,6 +314,26 @@ export async function GET(req: Request) {
 
     if (trId > 0) {
       const data = await getMostamariTransaction(trId);
+      const currentStep = await refreshTrxStepStatus("mostamari", trId, user.username);
+      const zihesabApproved = await isZihesabApproved("mostamari", trId).catch(() => true);
+      const denied = await stepAccessDenied({
+        username: user.username,
+        role: user.role,
+        family: "mostamari",
+        stepId: currentStep || "report",
+        mode: "read",
+      });
+      if (denied) {
+        return NextResponse.json({ ok: false, message: denied }, { status: 403 });
+      }
+      await recordTrxStep({
+        family: "mostamari",
+        transactionId: trId,
+        stepId: currentStep || "report",
+        kind: "read",
+        actionName: "open",
+        actor: user.username,
+      });
       const typeId = (data.header.typeId ||
         url.searchParams.get("typeId") ||
         "") as MostamariTypeId | "";
@@ -240,6 +343,8 @@ export async function GET(req: Request) {
         types: allowedTypes,
         access: accessPayload,
         pipeline: pipelineForType(typeId || null),
+        currentStep,
+        zihesabApproved,
         ok: true,
       });
     }
@@ -266,7 +371,11 @@ export async function POST(req: Request) {
   if (!user) return unauthorized();
 
   await ensureActiveTarget();
-  const access = await getEffectiveAccess(user.username, user.role);
+  const access = mergeStepRights(
+    await getEffectiveAccess(user.username, user.role),
+    user.role === "admin" ? [] : await listUserStepGrants(user.username).catch(() => []),
+    "mostamari",
+  );
 
   const body = (await req.json().catch(() => null)) as {
     action?: string;
@@ -278,6 +387,7 @@ export async function POST(req: Request) {
     description?: string;
     yearMonth?: string;
     cancelled?: boolean;
+    deleteHeader?: boolean;
     reason?: string;
     notes?: string;
     rows?: Array<{
@@ -380,6 +490,16 @@ export async function POST(req: Request) {
           { status: 403 },
         );
       }
+      const deniedCreateRight = await stepRightDenied({
+        username: user.username,
+        role: user.role,
+        family: "mostamari",
+        stepId: "type",
+        right: "canCreate",
+      });
+      if (deniedCreateRight) {
+        return NextResponse.json({ ok: false, message: deniedCreateRight }, { status: 403 });
+      }
       const typeId = body?.typeId as MostamariTypeId | undefined;
       if (typeId && !canUseMostamari(access, typeId)) {
         return forbiddenType();
@@ -401,6 +521,35 @@ export async function POST(req: Request) {
           return forbiddenType();
         }
       }
+      const deniedCreate = await stepAccessDenied({
+        username: user.username,
+        role: user.role,
+        family: "mostamari",
+        stepId: "type",
+        mode: "write",
+      });
+      if (deniedCreate) {
+        return NextResponse.json({ ok: false, message: deniedCreate }, { status: 403 });
+      }
+      const openSupplyIds = [
+        ...new Set(
+          (createTypeIds.length ? createTypeIds : typeId ? [typeId] : []).flatMap((id) =>
+            mostamariSupplyIdsForType(id),
+          ),
+        ),
+      ];
+      const openSupply = await findOpenSupplyTransaction("mostamari", openSupplyIds);
+      if (openSupply) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "open-supply",
+            message: openSupplyMessage(openSupply),
+            open: openSupply,
+          },
+          { status: 409 },
+        );
+      }
       const result = await labCreateMostamariTransaction({
         title: String(body?.title || ""),
         date: String(body?.date || ""),
@@ -409,6 +558,18 @@ export async function POST(req: Request) {
         typeId: typeId || createTypeIds[0] || null,
         typeIds: createTypeIds.length ? createTypeIds : null,
       });
+      const createdId = Number((result as { trId?: number; id?: number }).trId || (result as { id?: number }).id || 0);
+      if (createdId > 0) {
+        await recordTrxStep({
+          family: "mostamari",
+          transactionId: createdId,
+          stepId: "type",
+          kind: "create",
+          actionName: "create",
+          actor: user.username,
+        });
+        await refreshTrxStepStatus("mostamari", createdId, user.username);
+      }
       return NextResponse.json({ ...result, ok: true });
     }
 
@@ -448,24 +609,54 @@ export async function POST(req: Request) {
           { status: 409 },
         );
       }
+      const deniedCalc = await stepAccessDenied({
+        username: user.username,
+        role: user.role,
+        family: "mostamari",
+        stepId: "calculate",
+        mode: "write",
+      });
+      if (deniedCalc) {
+        return NextResponse.json({ ok: false, message: deniedCalc }, { status: 403 });
+      }
       const result = await labCalculateMostamari(
         trId,
         typeIds.length === 1 ? typeIds[0]! : typeIds,
       );
+      await recordTrxStep({
+        family: "mostamari",
+        transactionId: trId,
+        stepId: "calculate",
+        kind: "update",
+        actionName: "calculate",
+        actor: user.username,
+      });
+      await refreshTrxStepStatus("mostamari", trId, user.username);
       return NextResponse.json({ ...result, ok: true });
     }
 
     if (action === "cancel-delete") {
-      if (!access.canCreate && !access.canApprove) {
+      if (!access.canCreate && !access.canApprove && !access.canCancel) {
         return NextResponse.json(
           { ok: false, message: "لغو تراکنش برای این کاربر مجاز نیست" },
           { status: 403 },
         );
       }
-      const result = await labCancelMostamariTransaction(Number(body?.trId || 0), {
+      const deniedCancelRight = await familyRightDenied({
+        username: user.username,
+        role: user.role,
+        family: "mostamari",
+        right: "canCancel",
+      });
+      if (deniedCancelRight) {
+        return NextResponse.json({ ok: false, message: deniedCancelRight }, { status: 403 });
+      }
+      const cancelId = Number(body?.trId || 0);
+      const result = await labCancelMostamariTransaction(cancelId, {
         deleteHeader: body?.deleteHeader !== false,
       });
-      return NextResponse.json({ ...result, ok: true, ...meta() });
+      await markTrxDeleted("mostamari", cancelId, user.username);
+      return NextResponse.json({ ...result, ok: true, ...(await meta()) });
     }
 
     if (action === "approve" || action === "cancel") {
@@ -484,14 +675,88 @@ export async function POST(req: Request) {
           { status: 403 },
         );
       }
+      if (action === "approve") {
+        const deniedApproveRight = await stepRightDenied({
+          username: user.username,
+          role: user.role,
+          family: "mostamari",
+          stepId: "moheb",
+          right: "canApprove",
+        });
+        if (deniedApproveRight) {
+          return NextResponse.json({ ok: false, message: deniedApproveRight }, { status: 403 });
+        }
+      }
+      const approveId = Number(body?.trId || 0);
+      if (action === "approve") {
+        const deniedApprove = await stepAccessDenied({
+          username: user.username,
+          role: user.role,
+          family: "mostamari",
+          stepId: "moheb",
+          mode: "write",
+        });
+        if (deniedApprove) {
+          return NextResponse.json({ ok: false, message: deniedApprove }, { status: 403 });
+        }
+      }
       const result = await labApproveMostamari({
-        trId: Number(body?.trId || 0),
+        trId: approveId,
         typeId: typeIdRaw as MostamariTypeId | "cancelled",
         yearMonth: String(body?.yearMonth || ""),
         username: user.username,
         cancelled: action === "cancel" || !!body?.cancelled,
       });
+      if (action === "cancel" || body?.cancelled) {
+        await markTrxDeleted("mostamari", approveId, user.username);
+      } else {
+        await recordTrxStep({
+          family: "mostamari",
+          transactionId: approveId,
+          stepId: "moheb",
+          kind: "update",
+          actionName: "approve",
+          actor: user.username,
+        });
+        await markZihesabPending("mostamari", approveId, user.username);
+        await refreshTrxStepStatus("mostamari", approveId, user.username);
+      }
       return NextResponse.json({ ...result, ok: true });
+    }
+
+    if (action === "zihesab-approve") {
+      if (!access.canApprove) {
+        return NextResponse.json(
+          { ok: false, message: "تایید ذی‌حساب برای این کاربر مجاز نیست" },
+          { status: 403 },
+        );
+      }
+      const deniedZihesabRight = await stepRightDenied({
+        username: user.username,
+        role: user.role,
+        family: "mostamari",
+        stepId: "zihesab",
+        right: "canApprove",
+      });
+      if (deniedZihesabRight) {
+        return NextResponse.json({ ok: false, message: deniedZihesabRight }, { status: 403 });
+      }
+      const zihesabId = Number(body?.trId || 0);
+      await approveZihesab("mostamari", zihesabId, user.username);
+      await recordTrxStep({
+        family: "mostamari",
+        transactionId: zihesabId,
+        stepId: "zihesab",
+        kind: "update",
+        actionName: "zihesab-approve",
+        actor: user.username,
+      });
+      await refreshTrxStepStatus("mostamari", zihesabId, user.username);
+      return NextResponse.json({
+        ok: true,
+        ...(await meta()),
+        message: "تایید ذی‌حساب ثبت شد",
+      });
     }
 
     return NextResponse.json(

@@ -8,6 +8,8 @@ type Props = {
   partSize: number;
   busy?: boolean;
   error?: string | null;
+  /** Moheb downloads use the admin default; the number cannot be edited here. */
+  sizeLocked?: boolean;
   onPartSize: (size: number) => void;
   onBack: () => void;
   onConfirm: () => void;
@@ -23,6 +25,7 @@ export function DiskettePartitionDialog(props: Props) {
     partSize,
     busy,
     error,
+    sizeLocked = false,
     onPartSize,
     onBack,
     onConfirm,
@@ -68,9 +71,9 @@ export function DiskettePartitionDialog(props: Props) {
             </div>
           ) : null}
           <p className="text-xs text-[var(--ink-soft)] leading-5">
-            اندازه پارتیشن باید بزرگ‌تر از صفر باشد. پیش‌فرض ۱۹٬۵۰۰ است چون محب
-            حداکثر ۲۰٬۰۰۰ ردیف می‌پذیرد. اگر تعداد ردیف از این اندازه بیشتر باشد،
-            فایل‌ها در یک ZIP تقسیم می‌شوند.
+            {sizeLocked
+              ? `اندازه پارتیشن محب ${size.toLocaleString("fa-IR")} ردیف است و در دانلود قابل تغییر نیست. فقط ادمین می‌تواند این پیش‌فرض را عوض کند.`
+              : "اندازه پارتیشن باید بزرگ‌تر از صفر باشد. پیش‌فرض ۱۹٬۵۰۰ است چون محب حداکثر ۲۰٬۰۰۰ ردیف می‌پذیرد. اگر تعداد ردیف از این اندازه بیشتر باشد، فایل‌ها در یک ZIP تقسیم می‌شوند."}
           </p>
           <label className="flex flex-wrap items-center gap-2">
             <span className="text-[var(--ink-soft)]">اندازه پارتیشن</span>
@@ -80,6 +83,8 @@ export function DiskettePartitionDialog(props: Props) {
               step={1000}
               className="w-32 rounded-lg border border-[var(--line)] px-2 py-1.5 bg-white"
               value={partSize || ""}
+              readOnly={sizeLocked}
+              disabled={sizeLocked}
               onChange={(e) =>
                 onPartSize(Math.max(0, Math.floor(Number(e.target.value) || 0)))
               }

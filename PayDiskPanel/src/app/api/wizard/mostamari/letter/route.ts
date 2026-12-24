@@ -2,6 +2,7 @@ import { getEffectiveAccess } from "@/lib/auth/access";
 import { forbidden, getSessionUser, unauthorized } from "@/lib/auth/http";
 import { ensureActiveTarget } from "@/lib/db/pool";
 import { buildMostamariLetterDocx } from "@/lib/lab/mostamari-letter-docx";
+import { isZihesabApproved } from "@/lib/lab/zihesab-approval";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -19,6 +20,13 @@ export async function GET(req: Request) {
     return Response.json({ ok: false, message: "trId نامعتبر" }, { status: 400 });
   }
   try {
+    const zihesabApproved = await isZihesabApproved("mostamari", trId);
+    if (!zihesabApproved) {
+      return Response.json(
+        { ok: false, message: "ابتدا تایید ذی‌حساب را انجام دهید" },
+        { status: 400 },
+      );
+    }
     const buf = await buildMostamariLetterDocx(trId);
     const filename = `mostamari-letter-${trId}.docx`;
     return new Response(new Uint8Array(buf), {

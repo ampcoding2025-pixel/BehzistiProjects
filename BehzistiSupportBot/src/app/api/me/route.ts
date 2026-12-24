@@ -8,6 +8,7 @@ import {
   upsertSsoDirectoryUser,
 } from "@/lib/sso/directory";
 import { getRoutingStore } from "@/lib/routing";
+import { syncApprovedUsersIntoRouting } from "@/lib/approved-agent-sync";
 import { buildOperatorContext, findAgentForUser } from "@/lib/operator-authz";
 import { accessForRole, roleShareGrantsAccess } from "@/lib/roles";
 import { clampToPlatformAdmin } from "@/lib/platform-admin";
@@ -84,6 +85,12 @@ export async function GET(req: Request) {
   let directory = await getSsoDirectoryUser(ssoAclKey(user));
   if (!directory) {
     directory = await upsertSsoDirectoryUser(user);
+  }
+
+  if (directory.approvalStatus === "approved") {
+    await syncApprovedUsersIntoRouting().catch((err) => {
+      console.error("[api/me] approved agent sync failed", err);
+    });
   }
 
   const routing = await getRoutingStore();
@@ -257,9 +264,9 @@ export async function GET(req: Request) {
     ? clampToPlatformAdmin(agent.role, identityKeys)
     : null;
   const effectiveRole =
-    safeAgentRole ||
-    safeDirectoryRole ||
-    null;
+    directory.approvalStatus === "approved" && safeDirectoryRole
+      ? safeDirectoryRole
+      : safeAgentRole || safeDirectoryRole || null;
   const effectiveAccess = effectiveRole
     ? accessForRole(effectiveRole)
     : op.access;

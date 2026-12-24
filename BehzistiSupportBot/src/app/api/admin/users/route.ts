@@ -12,12 +12,18 @@ import {
   getRoutingStore,
   upsertAgent,
 } from "@/lib/routing";
+import {
+  provisionApprovedUserAgent,
+  syncApprovedUsersIntoRouting,
+} from "@/lib/approved-agent-sync";
 import { getUserOrgNodes } from "@/lib/dept-hierarchy";
 import { listAuthSessions } from "@/lib/sso/auth-session";
 import {
   approveSsoUser,
+  getSsoDirectoryUser,
   listSsoDirectoryUsers,
   rejectSsoUser,
+  ssoAclKey,
   upsertSsoDirectoryUser,
 } from "@/lib/sso/directory";
 import { accessForRole, normalizeRole } from "@/lib/roles";
@@ -54,6 +60,8 @@ export async function GET(req: Request) {
       );
     }
 
+    await syncApprovedUsersIntoRouting();
+
     // Sync missing local users only (avoid rewriting every SSO session on each load).
     try {
       const { listLocalUsersPublic } = await import("@/lib/local-auth/users");
@@ -79,11 +87,15 @@ export async function GET(req: Request) {
       console.warn("[admin/users] local sync skipped", syncErr);
     }
 
-    const [directory, sessions, aclStore] = await Promise.all([
+    const [directory, sessions, aclStore, routingAfterSync] = await Promise.all([
       listSsoDirectoryUsers(),
       listAuthSessions().catch(() => []),
       getCategoryAclStore(),
+      getRoutingStore(),
     ]);
+    routing.agents = routingAfterSync.agents;
+    routing.teams = routingAfterSync.teams;
+    routing.departments = routingAfterSync.departments;
 
     function aclEnforcedFor(candidates: Array<string | undefined | null>): boolean {
       const map = aclStore.aclEnforced || {};
@@ -100,9 +112,13 @@ export async function GET(req: Request) {
     const users = directory.map((d) => {
       const session = sessions.find(
         (s) =>
-          s.user.id === d.id ||
-          s.user.userName === d.userName ||
-          s.user.personalCode === d.personalCode,
+          Boolean(d.id && s.user.id === d.id) ||
+          Boolean(d.userName && s.user.userName && s.user.userName === d.userName) ||
+          Boolean(
+            d.personalCode &&
+              s.user.personalCode &&
+              s.user.personalCode === d.personalCode,
+          ),
       );
       const agent = session
         ? findAgentForUser(session.user, routing.agents)
@@ -263,6 +279,15 @@ export async function POST(req: Request) {
       agent = next.agents.find((a) => a.id === agent!.id) || agent;
     }
 
+    const directoryUser = await getSsoDirectoryUser(ssoAclKey(session.user));
+    if (directoryUser) {
+      await approveSsoUser(directoryUser.key, {
+        role,
+        departmentId: agent.departmentId,
+        by: auth.session?.user.displayName || auth.session?.user.email,
+      });
+    }
+
     await writeAudit({
       action: "admin.user_role",
       actorId: auth.session?.user.id,
@@ -298,20 +323,27 @@ export async function POST(req: Request) {
       directory.requestedDepartmentId ||
       routing.departments[0]?.id ||
       "";
-    const team =
-      routing.teams.find((t) => t.departmentId === dept) || routing.teams[0];
-    // Always provision a LiveAgent row so approved users get shell access + playground layout.
-    if (team) {
-      await upsertAgent({
-        id: directory.key,
-        name: directory.displayName,
-        departmentId: dept || team.departmentId,
-        teamId: team.id,
-        email: directory.email || `${directory.key}@behzisti.local`,
-        online: true,
-        role: safeRole,
-        access: accessForRole(safeRole),
-      });
+    try {
+      await provisionApprovedUserAgent(directory, safeRole, dept);
+    } catch (provisionErr) {
+      const detail =
+        provisionErr instanceof Error ? provisionErr.message : "agent_provision_failed";
+      await writeAudit({
+        action: "admin.user_approve",
+        actorId: auth.session?.user.id,
+        actorName: auth.session?.user.displayName,
+        resourceType: "sso_user",
+        resourceId: directory.key,
+        outcome: "error",
+        detail,
+        meta: { role: safeRole, departmentId: dept },
+      }).catch(() => undefined);
+      return withCors(
+        NextResponse.json(
+          { error: "AGENT_PROVISION_FAILED", detail },
+          { status: 500 },
+        ),
+      );
     }
     await writeAudit({
       action: "admin.user_approve",
@@ -320,7 +352,7 @@ export async function POST(req: Request) {
       resourceType: "sso_user",
       resourceId: directory.key,
       outcome: "ok",
-      meta: { role, departmentId: dept },
+      meta: { role: safeRole, departmentId: dept },
     }).catch(() => undefined);
     return withCors(NextResponse.json({ ok: true, directory }));
   }

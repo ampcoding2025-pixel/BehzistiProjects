@@ -12,6 +12,7 @@ import {
   listSsoDirectoryUsers,
   upsertSsoDirectoryUser,
 } from "@/lib/sso/directory";
+import { syncApprovedUsersIntoRouting } from "@/lib/approved-agent-sync";
 import { listAuthSessions } from "@/lib/sso/auth-session";
 
 export const runtime = "nodejs";
@@ -31,6 +32,7 @@ export async function GET(req: Request) {
     await upsertSsoDirectoryUser(s.user).catch(() => undefined);
   }
 
+  await syncApprovedUsersIntoRouting().catch(() => undefined);
   const store = await getCategoryAclStore();
   const directory = await listSsoDirectoryUsers();
   const routing = await getRoutingStore();
@@ -58,7 +60,11 @@ export async function GET(req: Request) {
         personalCode: u.personalCode,
         lastLoginAt: u.lastLoginAt,
         loginCount: u.loginCount,
-        role: roleForKey(u.key) || roleForKey(u.userName || "") || "viewer",
+        role:
+          roleForKey(u.key) ||
+          roleForKey(u.userName || "") ||
+          u.assignedRole ||
+          "viewer",
       })),
     }),
   );

@@ -117,8 +117,8 @@ export function UserApprovals() {
       for (const row of list) {
         const key = row.user?.key;
         if (!key) continue;
-        roles[key] = (row.agent?.role ||
-          row.assignedRole ||
+        roles[key] = (row.assignedRole ||
+          row.agent?.role ||
           row.requestedRole ||
           "viewer") as AgentRole;
         depts[key] =

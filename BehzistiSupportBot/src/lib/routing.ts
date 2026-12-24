@@ -1,6 +1,8 @@
-import { mkdir, readFile, rename, writeFile } from "fs/promises";
+import { mkdir, readFile, stat } from "fs/promises";
 import path from "path";
 import { randomUUID } from "crypto";
+import { AsyncLocalStorage } from "async_hooks";
+import { writeFileAtomic } from "./persist/atomic";
 import type {
   AgentRole,
   BusinessHours,
@@ -54,6 +56,25 @@ function withRole(
 
 const RUNTIME = path.join(process.cwd(), "data", "runtime");
 const ROUTING_FILE = path.join(RUNTIME, "routing.json");
+
+const routingLock = new AsyncLocalStorage<boolean>();
+let routingChain: Promise<void> = Promise.resolve();
+
+/** Serialize routing reads/writes so a stale snapshot cannot wipe a newer grant. */
+export async function withRoutingLock<T>(fn: () => Promise<T>): Promise<T> {
+  if (routingLock.getStore()) return fn();
+  let release!: () => void;
+  const previous = routingChain;
+  routingChain = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
+  try {
+    return await routingLock.run(true, fn);
+  } finally {
+    release();
+  }
+}
 
 export type RoutingStore = {
   settings: RoutingSettings;
@@ -394,56 +415,119 @@ function normalizeStore(parsed: Partial<RoutingStore>): RoutingStore {
   };
 }
 
-async function ensureRouting(): Promise<RoutingStore> {
-  await mkdir(RUNTIME, { recursive: true });
+async function routingFileExists(): Promise<boolean> {
   try {
-    const raw = await readFile(ROUTING_FILE, "utf8");
-    const parsed = JSON.parse(raw) as Partial<RoutingStore>;
-    const normalized = normalizeStore(parsed);
-    // Persist migration when role/access were missing.
-    await atomicWrite(ROUTING_FILE, normalized);
-    return normalized;
+    await stat(ROUTING_FILE);
+    return true;
   } catch {
-    await atomicWrite(ROUTING_FILE, DEFAULT_STORE);
-    return structuredClone(DEFAULT_STORE);
+    return false;
   }
 }
 
-async function atomicWrite(file: string, data: RoutingStore) {
+async function ensureRouting(): Promise<RoutingStore> {
+  if (!routingLock.getStore()) {
+    return withRoutingLock(() => loadRoutingUnlocked());
+  }
+  return loadRoutingUnlocked();
+}
+
+async function loadRoutingUnlocked(): Promise<RoutingStore> {
   await mkdir(RUNTIME, { recursive: true });
-  const tmp = path.join(RUNTIME, `routing-${randomUUID()}.tmp`);
-  await writeFile(tmp, JSON.stringify(data, null, 2), "utf8");
-  await rename(tmp, file);
+  const exists = await routingFileExists();
+  if (!exists) {
+    const seed = structuredClone(DEFAULT_STORE);
+    await saveRouting(seed);
+    return seed;
+  }
+
+  let raw = "";
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      raw = await readFile(ROUTING_FILE, "utf8");
+      const parsed = JSON.parse(raw) as Partial<RoutingStore>;
+      const normalized = normalizeStore(parsed);
+      const next = JSON.stringify(normalized, null, 2);
+      // Rewrite only when migration actually changed the store. Writing on every
+      // read raced with role grants and dropped newly approved agents.
+      if (next !== raw.trimEnd()) {
+        await saveRouting(normalized);
+      }
+      return normalized;
+    } catch (err) {
+      lastError = err;
+      await new Promise((resolve) => setTimeout(resolve, 20 * (attempt + 1)));
+    }
+  }
+
+  console.error("[routing] failed to read routing.json; refusing to reset store", lastError);
+  throw lastError instanceof Error ? lastError : new Error("ROUTING_READ_FAILED");
 }
 
 async function saveRouting(store: RoutingStore) {
-  await atomicWrite(ROUTING_FILE, store);
+  if (!routingLock.getStore()) {
+    throw new Error("ROUTING_LOCK_REQUIRED");
+  }
+  await writeFileAtomic(ROUTING_FILE, JSON.stringify(store, null, 2));
 }
 
 export async function getRoutingStore(): Promise<RoutingStore> {
   return ensureRouting();
 }
 
+/**
+ * Return a team that belongs to the department, creating a default team when
+ * the department has none (for example the organization department).
+ */
+export async function ensureTeamForDepartment(
+  departmentId: string,
+): Promise<{ store: RoutingStore; team: Team; departmentId: string }> {
+  return withRoutingLock(async () => {
+    const store = await loadRoutingUnlocked();
+    const department =
+      store.departments.find((d) => d.id === departmentId) || store.departments[0];
+    if (!department) throw new Error("DEPARTMENT_NOT_FOUND");
+    let team = store.teams.find((t) => t.departmentId === department.id);
+    if (!team) {
+      team = {
+        id: randomUUID(),
+        departmentId: department.id,
+        name: "تیم پیش‌فرض",
+        adminIds: [],
+        memberIds: [],
+      };
+      store.teams.push(team);
+      await saveRouting(store);
+    }
+    return { store, team, departmentId: department.id };
+  });
+}
+
 export async function getDistributionMode(): Promise<DistributionMode> {
-  const store = await ensureRouting();
+  const store = await getRoutingStore();
   return store.settings.distributionMode;
 }
 
 export async function setDistributionMode(mode: DistributionMode): Promise<RoutingStore> {
+  return withRoutingLock(async () => {
   const store = await ensureRouting();
   store.settings.distributionMode = normalizeDistributionMode(mode);
   await saveRouting(store);
   return store;
+  });
 }
 
 export async function setMaxOpenChatsPerAgent(max: number): Promise<RoutingStore> {
+  return withRoutingLock(async () => {
   const store = await ensureRouting();
   store.settings.maxOpenChatsPerAgent = normalizeMaxOpenChats(max);
   await saveRouting(store);
   return store;
+  });
 }
 
 export async function setBusinessHours(hours: BusinessHours): Promise<RoutingStore> {
+  return withRoutingLock(async () => {
   const store = await ensureRouting();
   store.settings.businessHours = {
     ...DEFAULT_BUSINESS_HOURS,
@@ -455,11 +539,13 @@ export async function setBusinessHours(hours: BusinessHours): Promise<RoutingSto
   };
   await saveRouting(store);
   return store;
+  });
 }
 
 export async function upsertDepartment(
   input: Partial<Department> & { name: string },
 ): Promise<RoutingStore> {
+  return withRoutingLock(async () => {
   const store = await ensureRouting();
   const memberIds = Array.isArray(input.memberIds)
     ? [...new Set(input.memberIds.filter(Boolean))]
@@ -502,6 +588,7 @@ export async function upsertDepartment(
   }
   await saveRouting(store);
   return store;
+  });
 }
 
 /**
@@ -514,6 +601,7 @@ export async function assignUserToOrgLevel(input: {
   departmentId: string;
   orgNodeId: string | null;
 }): Promise<RoutingStore> {
+  return withRoutingLock(async () => {
   const store = await ensureRouting();
   const idx = store.departments.findIndex((d) => d.id === input.departmentId);
   if (idx < 0) throw new Error("DEPARTMENT_NOT_FOUND");
@@ -548,12 +636,14 @@ export async function assignUserToOrgLevel(input: {
   };
   await saveRouting(store);
   return store;
+  });
 }
 
 export async function setDepartmentOrgTree(
   departmentId: string,
   orgTree: Department["orgTree"],
 ): Promise<RoutingStore> {
+  return withRoutingLock(async () => {
   const store = await ensureRouting();
   const idx = store.departments.findIndex((d) => d.id === departmentId);
   if (idx < 0) throw new Error("DEPARTMENT_NOT_FOUND");
@@ -582,11 +672,13 @@ export async function setDepartmentOrgTree(
   };
   await saveRouting(store);
   return store;
+  });
 }
 
 export async function upsertTeam(
   input: Partial<Team> & { name: string; departmentId: string },
 ): Promise<RoutingStore> {
+  return withRoutingLock(async () => {
   const store = await ensureRouting();
   if (!store.departments.some((d) => d.id === input.departmentId)) {
     throw new Error("DEPARTMENT_NOT_FOUND");
@@ -618,6 +710,7 @@ export async function upsertTeam(
   }
   await saveRouting(store);
   return store;
+  });
 }
 
 export async function upsertAgent(
@@ -633,6 +726,7 @@ export async function upsertAgent(
     deleted?: boolean;
   },
 ): Promise<RoutingStore> {
+  return withRoutingLock(async () => {
   const store = await ensureRouting();
   const team = store.teams.find((t) => t.id === input.teamId);
   if (!team || team.departmentId !== input.departmentId) {
@@ -693,9 +787,11 @@ export async function upsertAgent(
   }
   await saveRouting(store);
   return store;
+  });
 }
 
 export async function setAgentDeleted(agentId: string, deleted: boolean): Promise<RoutingStore> {
+  return withRoutingLock(async () => {
   const store = await ensureRouting();
   const agent = store.agents.find((a) => a.id === agentId);
   if (!agent) throw new Error("AGENT_NOT_FOUND");
@@ -703,15 +799,18 @@ export async function setAgentDeleted(agentId: string, deleted: boolean): Promis
   if (deleted) agent.online = false;
   await saveRouting(store);
   return store;
+  });
 }
 
 export async function setAgentOnline(agentId: string, online: boolean): Promise<RoutingStore> {
+  return withRoutingLock(async () => {
   const store = await ensureRouting();
   const agent = store.agents.find((a) => a.id === agentId);
   if (!agent) throw new Error("AGENT_NOT_FOUND");
   agent.online = online;
   await saveRouting(store);
   return store;
+  });
 }
 
 export function resolveOrgLabels(
@@ -734,7 +833,7 @@ export async function pickAutomaticAgent(args: {
   departmentName?: string;
   teamName?: string;
 } | null> {
-  const store = await ensureRouting();
+  const store = await getRoutingStore();
   const sessions = await listSessions();
   const loadByAgent = new Map<string, number>();
   for (const s of sessions) {

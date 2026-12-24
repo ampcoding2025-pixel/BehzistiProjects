@@ -7,7 +7,7 @@ import type {
   MemberAccess,
 } from "./types";
 import type { AuthSessionRecord, AuthUser } from "./sso/types";
-import { getRoutingStore, upsertAgent } from "./routing";
+import { ensureTeamForDepartment, getRoutingStore, upsertAgent } from "./routing";
 import { accessForRole } from "./roles";
 
 export type OperatorContext = {
@@ -73,11 +73,10 @@ export async function ensureAgentForSsoUser(
 
   const dept =
     store.departments.find((d) => !d.id.startsWith("tmp")) || store.departments[0];
-  const team =
-    store.teams.find((t) => t.departmentId === dept?.id) || store.teams[0];
-  if (!dept || !team) {
+  if (!dept) {
     throw new Error("NO_DEPARTMENT_OR_TEAM");
   }
+  const { team, departmentId } = await ensureTeamForDepartment(dept.id);
 
   const agentId =
     (user.personalCode || user.userName || user.nationalCode || user.id || "").trim() ||
@@ -86,7 +85,7 @@ export async function ensureAgentForSsoUser(
   const next = await upsertAgent({
     id: agentId,
     name: user.displayName || agentId,
-    departmentId: dept.id,
+    departmentId,
     teamId: team.id,
     email: user.email || `${agentId}@behzisti.local`,
     online: true,

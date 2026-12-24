@@ -1192,6 +1192,26 @@ export async function listAppSettings() {
   return rs.recordset as Array<Record<string, unknown>>;
 }
 
+export async function setAppSetting(
+  key: string,
+  value: string,
+  actor?: string,
+) {
+  await ensurePanelAuthSchema();
+  const pool = await getAppPool();
+  const sql = await getAppSql();
+  const req = pool.request();
+  req.input("key", sql.NVarChar, key);
+  req.input("val", sql.NVarChar, JSON.stringify(value));
+  req.input("by", sql.NVarChar, actor || null);
+  await req.query(`
+    MERGE dbo.AppSetting AS t
+    USING (SELECT @key AS [Key]) AS s ON t.[Key] = s.[Key]
+    WHEN MATCHED THEN UPDATE SET ValueJson = @val, UpdatedAt = SYSUTCDATETIME(), UpdatedBy = @by
+    WHEN NOT MATCHED THEN INSERT ([Key], ValueJson, UpdatedBy) VALUES (@key, @val, @by);
+  `);
+}
+
 export async function getAppSetting(key: string): Promise<string | null> {
   try {
     await ensurePanelAuthSchema();

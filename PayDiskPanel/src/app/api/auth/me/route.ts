@@ -11,6 +11,7 @@ import {
   refreshPanelUsersCache,
 } from "@/lib/auth/panel-store";
 import { isLiveMode } from "@/lib/worker/whitelist";
+import { assignedStepFor, listUserStepGrants, mergeStepRights } from "@/lib/lab/trx-steps";
 
 export async function GET() {
   const user = await getSessionUser();
@@ -40,7 +41,15 @@ export async function GET() {
     /* keep session fields */
   }
 
-  const access = await getEffectiveAccess(user.username, user.role);
+  const baseAccess = await getEffectiveAccess(user.username, user.role);
+  const [assignedYaraneStep, assignedMostamariStep, stepGrants] = await Promise.all([
+    assignedStepFor(user.username, user.role, "yarane").catch(() => ""),
+    assignedStepFor(user.username, user.role, "mostamari").catch(() => ""),
+    user.role === "admin"
+      ? Promise.resolve([])
+      : listUserStepGrants(user.username).catch(() => []),
+  ]);
+  const access = mergeStepRights(baseAccess, stepGrants);
   return NextResponse.json({
     ok: true,
     user: {
@@ -58,8 +67,12 @@ export async function GET() {
       canDownloadDiskette: access.canDownloadDiskette,
       canDownloadDraft: access.canDownloadDraft,
       canObserve: access.canObserve,
+      canCancel: access.canCancel,
       canSeeSettings: canSeeSettings(user.role),
       canSeeTransactions: canSeeTransactions(access),
+      assignedYaraneStep,
+      assignedMostamariStep,
+      stepGrants,
     },
     workerMode: isLiveMode() ? "LIVE" : "dry-run",
   });

@@ -4,6 +4,130 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { LoadingBlock, LoadingSpinner } from "@/components/LoadingSpinner";
 import type { DiskFamily } from "@/lib/types";
+import {
+  MOSTAMARI_STEP_DEFS,
+  STEP_RIGHTS,
+  YARANE_STEP_DEFS,
+  type StepDef,
+  type StepRightId,
+} from "@/lib/wizard/step-actions";
+
+type StepGrant = {
+  family: DiskFamily;
+  stepId: string;
+  canRead: boolean;
+  canWrite: boolean;
+  canCreate?: boolean;
+  canApprove?: boolean;
+  canDownloadDiskette?: boolean;
+  canDownloadDraft?: boolean;
+  canObserve?: boolean;
+  canCancel?: boolean;
+};
+
+function blankStepGrant(family: DiskFamily, stepId: string): StepGrant {
+  return {
+    family,
+    stepId,
+    canRead: false,
+    canWrite: false,
+    canCreate: false,
+    canApprove: false,
+    canDownloadDiskette: false,
+    canDownloadDraft: false,
+    canObserve: false,
+    canCancel: false,
+  };
+}
+
+function grantIsActive(grant: StepGrant) {
+  return !!(
+    grant.canRead ||
+    grant.canWrite ||
+    grant.canCreate ||
+    grant.canApprove ||
+    grant.canDownloadDiskette ||
+    grant.canDownloadDraft ||
+    grant.canObserve ||
+    grant.canCancel
+  );
+}
+
+function stepNeedsWrite(step: StepDef) {
+  return (
+    step.actions.some((action) => action.mode === "write") ||
+    step.rights.some(
+      (right) =>
+        right === "canCreate" || right === "canApprove" || right === "canCancel",
+    )
+  );
+}
+
+function stepGrantComplete(step: StepDef, grant: StepGrant | undefined) {
+  if (!grant || !grantIsActive(grant)) return false;
+  if (!(grant.canRead || grant.canWrite)) return false;
+  if (stepNeedsWrite(step) && !grant.canWrite) return false;
+  return step.rights.every((right) => !!grant[right]);
+}
+
+function fullStepGrant(family: DiskFamily, step: StepDef): StepGrant {
+  const next = blankStepGrant(family, step.id);
+  next.canRead = true;
+  next.canWrite = stepNeedsWrite(step);
+  for (const right of step.rights) next[right] = true;
+  return next;
+}
+
+function applyGrantField(
+  family: DiskFamily,
+  stepId: string,
+  current: StepGrant | undefined,
+  field: "canRead" | "canWrite" | StepRightId,
+  value: boolean,
+): StepGrant | null {
+  const nextGrant: StepGrant = {
+    ...blankStepGrant(family, stepId),
+    ...current,
+    [field]: value,
+  };
+  if (field !== "canRead" && value) nextGrant.canRead = true;
+  if (
+    (field === "canWrite" ||
+      field === "canCreate" ||
+      field === "canApprove" ||
+      field === "canCancel") &&
+    value
+  ) {
+    nextGrant.canWrite = true;
+  }
+  if (field === "canWrite" && !value) {
+    nextGrant.canCreate = false;
+    nextGrant.canApprove = false;
+    nextGrant.canCancel = false;
+  }
+  if (field === "canRead" && !value) {
+    nextGrant.canWrite = false;
+    nextGrant.canCreate = false;
+    nextGrant.canApprove = false;
+    nextGrant.canDownloadDiskette = false;
+    nextGrant.canDownloadDraft = false;
+    nextGrant.canObserve = false;
+    nextGrant.canCancel = false;
+  }
+  return grantIsActive(nextGrant) ? nextGrant : null;
+}
+
+function grantHasField(
+  grant: StepGrant | undefined,
+  field: "canRead" | "canWrite" | StepRightId,
+) {
+  if (!grant) return false;
+  if (field === "canRead") {
+    return !!(grant.canRead || grant.canWrite || grantIsActive(grant));
+  }
+  if (field === "canWrite") return !!grant.canWrite;
+  return !!grant[field];
+}
 
 type DbUserHit = {
   id: number;
@@ -45,6 +169,7 @@ type AccessRow = {
   canDownloadDraft: boolean;
   canObserve: boolean;
   canCancel: boolean;
+  stepGrants?: StepGrant[];
 };
 
 function sameUser(a: string, b: string) {
@@ -70,6 +195,7 @@ function blankRow(hit: DbUserHit): AccessRow {
     canDownloadDraft: false,
     canObserve: false,
     canCancel: false,
+    stepGrants: [],
   };
 }
 
@@ -85,6 +211,12 @@ export function AccessSettingsPanel() {
   const [rows, setRows] = useState<AccessRow[]>([]);
   const [preselectDone, setPreselectDone] = useState(false);
 
+  const [localUsername, setLocalUsername] = useState("");
+  const [localDisplayName, setLocalDisplayName] = useState("");
+  const [localPassword, setLocalPassword] = useState("");
+  const [localAdmin, setLocalAdmin] = useState(true);
+  const [localBusy, setLocalBusy] = useState(false);
+
   const [userQ, setUserQ] = useState("");
   const [userHits, setUserHits] = useState<DbUserHit[]>([]);
   const [userSearching, setUserSearching] = useState(false);
@@ -98,7 +230,6 @@ export function AccessSettingsPanel() {
   const [typeQ, setTypeQ] = useState("");
   const [typeOptions, setTypeOptions] = useState<AccessTypeRef[]>([]);
   const [typeLoading, setTypeLoading] = useState(false);
-  const [removingKey, setRemovingKey] = useState<string | null>(null);
   /** Last grants loaded or saved from App DB, so a local-only grant is not written on remove. */
   const [savedRows, setSavedRows] = useState<AccessRow[]>([]);
 
@@ -127,6 +258,7 @@ export function AccessSettingsPanel() {
           canDownloadDraft: !!u.canDownloadDraft,
           canObserve: !!u.canObserve,
           canCancel: !!u.canCancel,
+          stepGrants: Array.isArray(u.stepGrants) ? u.stepGrants : [],
         }));
       setRows(loaded);
       setSavedRows(loaded);
@@ -340,6 +472,7 @@ export function AccessSettingsPanel() {
           canDownloadDraft: !!u.canDownloadDraft,
           canObserve: !!u.canObserve,
           canCancel: !!u.canCancel,
+          stepGrants: Array.isArray(u.stepGrants) ? u.stepGrants : [],
         };
         if (i < 0) return [...prev, row];
         const next = [...prev];
@@ -461,18 +594,96 @@ export function AccessSettingsPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot from URL
   }, [loading, rows, searchParams, preselectDone]);
 
-  function setFlag(
-    field:
-      | "canCreate"
-      | "canApprove"
-      | "canDownloadDiskette"
-      | "canDownloadDraft"
-      | "canObserve"
-      | "canCancel",
+  function setStepGrant(
+    family: DiskFamily,
+    stepId: string,
+    field: "canRead" | "canWrite" | StepRightId,
     value: boolean,
   ) {
-    if (!selectedUser || !canEdit) return;
-    upsertSelected(selectedUser, (row) => ({ ...row, [field]: value }));
+    if (!selectedUser || !canEdit || selectedUser.isAdmin) return;
+    upsertSelected(selectedUser, (row) => {
+      const grants = [...(row.stepGrants || [])];
+      const index = grants.findIndex(
+        (grant) => grant.family === family && grant.stepId === stepId,
+      );
+      const currentGrant = index >= 0 ? grants[index]! : undefined;
+      const nextGrant = applyGrantField(
+        family,
+        stepId,
+        currentGrant,
+        field,
+        value,
+      );
+      if (!nextGrant) {
+        if (index >= 0) grants.splice(index, 1);
+      } else if (index >= 0) {
+        grants[index] = nextGrant;
+      } else {
+        grants.push(nextGrant);
+      }
+      const nextRow = { ...row, stepGrants: grants };
+      if (field === "canCreate" && value) nextRow.canCreate = true;
+      if (field === "canApprove" && value) nextRow.canApprove = true;
+      if (field === "canDownloadDiskette" && value) nextRow.canDownloadDiskette = true;
+      if (field === "canDownloadDraft" && value) nextRow.canDownloadDraft = true;
+      if (field === "canObserve" && value) nextRow.canObserve = true;
+      if (field === "canCancel" && value) nextRow.canCancel = true;
+      return nextRow;
+    });
+  }
+
+  function setColumnAction(
+    family: DiskFamily,
+    steps: readonly StepDef[],
+    field: "canRead" | "canWrite" | StepRightId,
+    value: boolean,
+  ) {
+    if (!selectedUser || !canEdit || selectedUser.isAdmin) return;
+    upsertSelected(selectedUser, (row) => {
+      const grants = [...(row.stepGrants || [])];
+      for (const step of steps) {
+        if (field !== "canRead" && field !== "canWrite" && !step.rights.includes(field)) {
+          continue;
+        }
+        const index = grants.findIndex(
+          (grant) => grant.family === family && grant.stepId === step.id,
+        );
+        const nextGrant = applyGrantField(
+          family,
+          step.id,
+          index >= 0 ? grants[index] : undefined,
+          field,
+          value,
+        );
+        if (!nextGrant) {
+          if (index >= 0) grants.splice(index, 1);
+        } else if (index >= 0) {
+          grants[index] = nextGrant;
+        } else {
+          grants.push(nextGrant);
+        }
+      }
+      const nextRow = { ...row, stepGrants: grants };
+      if (value && field !== "canRead" && field !== "canWrite") {
+        nextRow[field] = true;
+      }
+      return nextRow;
+    });
+  }
+
+  function setStepAll(family: DiskFamily, step: StepDef, value: boolean) {
+    if (!selectedUser || !canEdit || selectedUser.isAdmin) return;
+    upsertSelected(selectedUser, (row) => {
+      const grants = [...(row.stepGrants || [])].filter(
+        (grant) => !(grant.family === family && grant.stepId === step.id),
+      );
+      if (value) grants.push(fullStepGrant(family, step));
+      const nextRow = { ...row, stepGrants: grants };
+      if (value) {
+        for (const right of step.rights) nextRow[right] = true;
+      }
+      return nextRow;
+    });
   }
 
   async function setDbAdmin(isAdmin: boolean) {
@@ -501,7 +712,7 @@ export function AccessSettingsPanel() {
       setMsg(
         isAdmin
           ? "کاربر ادمین پنل شد"
-          : "ادمین پنل برداشته شد — می‌توانید ایجاد/تایید/دیسکت را تنظیم کنید",
+          : "ادمین پنل برداشته شد — دسترسی مراحل را تنظیم کنید",
       );
       await loadPanelAdmins();
     } catch {
@@ -576,125 +787,11 @@ export function AccessSettingsPanel() {
     return holdersByGrant.get(grantKey(ref)) || [];
   }
 
-  function dropGrantLocally(username: string, ref: AccessTypeRef) {
-    const key = grantKey(ref);
-    setRows((prev) =>
-      prev.map((row) =>
-        sameUser(row.username, username)
-          ? {
-              ...row,
-              typeRefs: row.typeRefs.filter((t) => grantKey(t) !== key),
-            }
-          : row,
-      ),
-    );
-  }
-
-  async function removeHolderGrant(holder: GrantHolder, ref: AccessTypeRef) {
-    if (!canEdit || removingKey) return;
-    const who =
-      holder.displayName &&
-      holder.displayName.toLowerCase() !== holder.username.toLowerCase()
-        ? `${holder.displayName} (${holder.username})`
-        : holder.username;
-    if (
-      !window.confirm(
-        `دسترسی «${ref.label || ref.typeId}» از «${who}» برداشته شود؟`,
-      )
-    ) {
-      return;
-    }
-    const busyKey = `${holder.username}:${grantKey(ref)}`;
-    setRemovingKey(busyKey);
-    setError(null);
-    setMsg(null);
-    const savedHolder = savedRows.find((r) => sameUser(r.username, holder.username));
-    const savedHasGrant = !!savedHolder?.typeRefs.some(
-      (t) => grantKey(t) === grantKey(ref),
-    );
-    if (!savedHasGrant) {
-      dropGrantLocally(holder.username, ref);
-      setMsg(`دسترسی «${ref.label || ref.typeId}» از «${who}» برداشته شد`);
-      setRemovingKey(null);
-      return;
-    }
-    try {
-      const res = await fetch("/api/settings/access", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          removeGrant: {
-            username: holder.username,
-            family: ref.family,
-            typeId: ref.typeId,
-          },
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) {
-        setError(data.message || "برداشتن دسترسی ناموفق");
-        return;
-      }
-      if (Array.isArray(data.users)) {
-        const mappedSaved = data.users.map((u: AccessRow) => ({
-          ...u,
-          typeRefs: Array.isArray(u.typeRefs) ? u.typeRefs : [],
-          canCreate: !!u.canCreate,
-          canApprove: !!u.canApprove,
-          canDownloadDiskette: u.canDownloadDiskette !== false,
-          canDownloadDraft: !!u.canDownloadDraft,
-          canObserve: !!u.canObserve,
-          canCancel: !!u.canCancel,
-        }));
-        setSavedRows(mappedSaved);
-        setRows((prev) => {
-          const mapped = data.users.map((u: AccessRow) => ({
-            ...u,
-            typeRefs: Array.isArray(u.typeRefs) ? u.typeRefs : [],
-            canCreate: !!u.canCreate,
-            canApprove: !!u.canApprove,
-            canDownloadDiskette: u.canDownloadDiskette !== false,
-            canDownloadDraft: !!u.canDownloadDraft,
-            canObserve: !!u.canObserve,
-            canCancel: !!u.canCancel,
-          }));
-          const selected = selectedUser
-            ? prev.find((r) => sameUser(r.username, selectedUser.username))
-            : null;
-          if (!selected) return mapped;
-          const i = mapped.findIndex((r: AccessRow) =>
-            sameUser(r.username, selected.username),
-          );
-          if (i < 0) return [...mapped, selected];
-          const next = [...mapped];
-          next[i] = { ...next[i]!, ...selected, typeRefs: selected.typeRefs };
-          return next;
-        });
-      }
-      dropGrantLocally(holder.username, ref);
-      setMsg(`دسترسی «${ref.label || ref.typeId}» از «${who}» برداشته شد`);
-    } catch {
-      setError("خطای شبکه در برداشتن دسترسی");
-    } finally {
-      setRemovingKey(null);
-    }
-  }
-
   const grantedForFamily = useMemo(() => {
     if (selectedUser?.isAdmin) return typeOptions;
     if (!current) return [];
     return current.typeRefs.filter((t) => t.family === family);
   }, [current, family, selectedUser?.isAdmin, typeOptions]);
-
-  const grantedHolderRows = useMemo(() => {
-    if (!current || selectedUser?.isAdmin) return [];
-    return current.typeRefs.map((ref) => ({
-      ref,
-      holders: holdersByGrant.get(grantKey(ref)) || [],
-    }));
-  }, [current, holdersByGrant, selectedUser?.isAdmin]);
-
-  const grantedConflicts = grantedHolderRows.filter((r) => r.holders.length > 0);
 
   const grantSummary = useMemo(() => {
     if (selectedUser?.isAdmin) return "همه انواع (ادمین)";
@@ -773,6 +870,7 @@ export function AccessSettingsPanel() {
         canDownloadDraft: !!target.canDownloadDraft,
         canObserve: !!target.canObserve,
         canCancel: !!target.canCancel,
+        stepGrants: Array.isArray(target.stepGrants) ? target.stepGrants : [],
       };
       const server = Array.isArray(data.users) ? data.users : [];
       const mapped = server.map((u: AccessRow) => ({
@@ -784,6 +882,7 @@ export function AccessSettingsPanel() {
         canDownloadDraft: !!u.canDownloadDraft,
         canObserve: !!u.canObserve,
         canCancel: !!u.canCancel,
+        stepGrants: Array.isArray(u.stepGrants) ? u.stepGrants : [],
       }));
       const mergeSaved = (prev: AccessRow[]) => {
         const base = mapped.length ? mapped : prev;
@@ -835,6 +934,87 @@ export function AccessSettingsPanel() {
       </div>
 
       <div className="panel p-4 space-y-4">
+        <div className="field">
+          <label htmlFor="acl-local-user">کاربر محلی پنل، بدون حساب ارمغان</label>
+          <p className="text-xs text-[var(--ink-soft)] leading-6">
+            اگر کاربر در دیتابیس ستاد نیست، همین‌جا در دیتابیس پنل ساخته می‌شود و با رمز محلی وارد می‌شود.
+          </p>
+          <div className="mt-2 grid gap-2 md:grid-cols-3">
+            <input
+              id="acl-local-user"
+              value={localUsername}
+              onChange={(e) => setLocalUsername(e.target.value)}
+              placeholder="نام کاربری"
+              autoComplete="off"
+              disabled={!canManageAdmins || localBusy}
+            />
+            <input
+              value={localDisplayName}
+              onChange={(e) => setLocalDisplayName(e.target.value)}
+              placeholder="نام نمایشی"
+              autoComplete="off"
+              disabled={!canManageAdmins || localBusy}
+            />
+            <input
+              type="password"
+              value={localPassword}
+              onChange={(e) => setLocalPassword(e.target.value)}
+              placeholder="رمز محلی"
+              autoComplete="new-password"
+              disabled={!canManageAdmins || localBusy}
+            />
+          </div>
+          <label className="acl-check mt-2 text-sm">
+            <input
+              type="checkbox"
+              checked={localAdmin}
+              onChange={(e) => setLocalAdmin(e.target.checked)}
+              disabled={!canManageAdmins || localBusy}
+            />
+            <span>ادمین پنل</span>
+          </label>
+          <div className="mt-2">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!canManageAdmins || localBusy}
+              onClick={() => {
+                void (async () => {
+                  setLocalBusy(true);
+                  setError(null);
+                  setMsg(null);
+                  try {
+                    const res = await fetch("/api/settings/users/local", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        username: localUsername,
+                        displayName: localDisplayName,
+                        password: localPassword,
+                        role: localAdmin ? "admin" : "operator",
+                      }),
+                    });
+                    const data = await res.json().catch(() => null);
+                    if (!res.ok || !data?.ok) {
+                      setError(data?.message || "ساخت کاربر محلی ناموفق بود");
+                      return;
+                    }
+                    setMsg(data.message || "کاربر محلی ذخیره شد");
+                    setLocalPassword("");
+                  } catch {
+                    setError("خطای شبکه در ساخت کاربر محلی");
+                  } finally {
+                    setLocalBusy(false);
+                  }
+                })();
+              }}
+            >
+              {localBusy ? <LoadingSpinner size="sm" inline /> : null}
+              ذخیره کاربر محلی
+            </button>
+          </div>
+        </div>
+
         <div className="field">
           <label htmlFor="acl-user-q">۱. جستجوی کاربر در دیتابیس</label>
           <input
@@ -891,128 +1071,20 @@ export function AccessSettingsPanel() {
                     : ""}
                 </span>
               </div>
-              <div className="flex flex-wrap gap-3 text-xs items-center">
-                <label className="inline-flex items-center gap-2" title="اجازه ساخت تراکنش جدید در ویزارد">
-                  <input
-                    type="checkbox"
-                    checked={
-                      selectedUser.isAdmin
-                        ? true
-                        : current
-                          ? !!current.canCreate
-                          : true
-                    }
-                    disabled={!canEdit || selectedUser.isAdmin}
-                    onChange={(e) => setFlag("canCreate", e.target.checked)}
-                  />
-                  ایجاد
-                </label>
-                <label className="inline-flex items-center gap-2" title="اجازه تایید نهایی تراکنش در ویزارد">
-                  <input
-                    type="checkbox"
-                    checked={
-                      selectedUser.isAdmin
-                        ? true
-                        : current
-                          ? !!current.canApprove
-                          : true
-                    }
-                    disabled={!canEdit || selectedUser.isAdmin}
-                    onChange={(e) => setFlag("canApprove", e.target.checked)}
-                  />
-                  تایید
-                </label>
+              {canManageAdmins ? (
                 <label
-                  className="inline-flex items-center gap-2"
-                  title="اجازه دانلود دیسکت بانک / یارانه (بدون نیاز به ایجاد یا تایید)"
+                  className="acl-check text-xs"
+                  title="ادمین پنل دیسکت (نه ادمین HQ ارمغان)"
                 >
                   <input
                     type="checkbox"
-                    checked={
-                      selectedUser.isAdmin
-                        ? true
-                        : current
-                          ? current.canDownloadDiskette !== false
-                          : true
-                    }
-                    disabled={!canEdit || selectedUser.isAdmin}
-                    onChange={(e) =>
-                      setFlag("canDownloadDiskette", e.target.checked)
-                    }
+                    checked={!!selectedUser.isAdmin}
+                    disabled={adminBusy}
+                    onChange={(e) => void setDbAdmin(e.target.checked)}
                   />
-                  دانلود دیسکت
+                  <span>ادمین پنل</span>
                 </label>
-                <label
-                  className="inline-flex items-center gap-2"
-                  title="اجازه دانلود دیسکت قبل از تایید (پیش‌نویس) و فایل برگشتی بانک"
-                >
-                  <input
-                    type="checkbox"
-                    checked={
-                      selectedUser.isAdmin
-                        ? true
-                        : current
-                          ? !!current.canDownloadDraft
-                          : false
-                    }
-                    disabled={!canEdit || selectedUser.isAdmin}
-                    onChange={(e) =>
-                      setFlag("canDownloadDraft", e.target.checked)
-                    }
-                  />
-                  دانلود پیش‌نویس
-                </label>
-                <label
-                  className="inline-flex items-center gap-2"
-                  title="مشاهده همه تراکنش‌ها (بدون محدودیت نوع)"
-                >
-                  <input
-                    type="checkbox"
-                    checked={
-                      selectedUser.isAdmin
-                        ? true
-                        : current
-                          ? !!current.canObserve
-                          : false
-                    }
-                    disabled={!canEdit || selectedUser.isAdmin}
-                    onChange={(e) => setFlag("canObserve", e.target.checked)}
-                  />
-                  مشاهده
-                </label>
-                <label
-                  className="inline-flex items-center gap-2"
-                  title="لغو و حذف پیش‌نویس یارانه قبل از تایید. بعد از نوشتن در جدول اصلی فقط ادمین می‌تواند لغو کند."
-                >
-                  <input
-                    type="checkbox"
-                    checked={
-                      selectedUser.isAdmin
-                        ? true
-                        : current
-                          ? !!current.canCancel
-                          : false
-                    }
-                    disabled={!canEdit || selectedUser.isAdmin}
-                    onChange={(e) => setFlag("canCancel", e.target.checked)}
-                  />
-                  لغو پیش‌نویس
-                </label>
-                {canManageAdmins ? (
-                  <label
-                    className="inline-flex items-center gap-2"
-                    title="ادمین پنل دیسکت (نه ادمین HQ ارمغان)"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={!!selectedUser.isAdmin}
-                      disabled={adminBusy}
-                      onChange={(e) => void setDbAdmin(e.target.checked)}
-                    />
-                    ادمین پنل
-                  </label>
-                ) : null}
-              </div>
+              ) : null}
             </div>
             {selectedUser.isAdmin ? (
               <div className="text-xs rounded-lg bg-[#e8f6f4] text-[var(--brand)] px-3 py-2 leading-6">
@@ -1034,47 +1106,165 @@ export function AccessSettingsPanel() {
                 دستی وارد کنید.
               </p>
             </div>
-          </div>
-        ) : null}
-
-        {selectedUser && current ? (
-          <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-2)] px-3 py-3 space-y-2">
-            <div className="text-sm font-semibold">دسترسی‌های ذخیره‌شده</div>
-            {selectedUser.isAdmin ? (
-              <p className="text-xs text-[var(--ink-soft)] leading-6">
-                ادمین پنل — همه انواع بدون محدودیت.
-              </p>
-            ) : current.typeRefs.length === 0 ? (
-              <p className="text-xs text-[var(--ink-soft)] leading-6">
-                هنوز نوعی برای این کاربر ذخیره نشده (یا در تب پایین انتخاب و ذخیره
-                کنید).
-              </p>
-            ) : (
-              <ul className="flex flex-wrap gap-2">
-                {current.typeRefs.map((t) => (
-                  <li
-                    key={`${t.family}:${t.typeId}`}
-                    title={t.description || t.label || t.typeId}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--brand)]/30 bg-[#e8f6f4] px-2.5 py-1.5 text-xs"
-                  >
-                    <span className="text-[10px] text-[var(--ink-soft)]">
-                      {t.family === "mostamari" ? "مستمری" : "یارانه"}
-                    </span>
-                    <span>{t.label || t.typeId}</span>
-                    {canEdit ? (
-                      <button
-                        type="button"
-                        className="text-[var(--bad)] ms-1"
-                        title="حذف از لیست (بعد ذخیره کنید)"
-                        onClick={() => toggleType(t)}
-                      >
-                        ×
-                      </button>
-                    ) : null}
-                  </li>
+            {!selectedUser.isAdmin ? (
+              <div className="space-y-3">
+                <div className="text-sm font-semibold">دسترسی مراحل</div>
+                <p className="text-[11px] text-[var(--ink-soft)] leading-5">
+                  اگر هیچ مرحله‌ای انتخاب نشود، دسترسی مرحله محدود نمی‌شود. تیک کنار هر مرحله همه اقدام‌های همان مرحله را می‌دهد. تیک بالای هر ستون همان اقدام را در همه مراحل می‌دهد یا برمی‌دارد. در هر مرحله فقط حق‌هایی که همان مرحله دارد قابل واگذاری است. فیلتر وضعیت لیست روی مرحلهٔ واگذارشده قرار می‌گیرد.
+                </p>
+                {(
+                  [
+                    ["yarane", "یارانه", YARANE_STEP_DEFS],
+                    ["mostamari", "مستمری", MOSTAMARI_STEP_DEFS],
+                  ] as const
+                ).map(([family, title, steps]) => (
+                  <div key={family} className="rounded-lg border border-[var(--line)] px-3 py-2 overflow-x-auto">
+                    <div className="text-xs font-semibold mb-2">{title}</div>
+                    <table className="w-full text-xs border-collapse">
+                      <thead>
+                        <tr className="text-[var(--ink-soft)]">
+                          <th className="text-right font-semibold py-1 pe-2">مرحله</th>
+                          {(
+                            [
+                              ["canRead", "خواندن", steps],
+                              ["canWrite", "نوشتن", steps],
+                              ...STEP_RIGHTS.map((right) => [
+                                right.id,
+                                right.label,
+                                steps.filter((step) => step.rights.includes(right.id)),
+                              ]),
+                            ] as Array<
+                              [
+                                "canRead" | "canWrite" | StepRightId,
+                                string,
+                                readonly StepDef[],
+                              ]
+                            >
+                          ).map(([field, label, applicable]) => {
+                            const checkedCount = applicable.filter((step) =>
+                              grantHasField(
+                                (current?.stepGrants || []).find(
+                                  (item) =>
+                                    item.family === family && item.stepId === step.id,
+                                ),
+                                field,
+                              ),
+                            ).length;
+                            const allOn =
+                              applicable.length > 0 && checkedCount === applicable.length;
+                            const partial = checkedCount > 0 && !allOn;
+                            return (
+                              <th
+                                key={field}
+                                className="font-semibold py-1 px-1 whitespace-nowrap"
+                              >
+                                <div className="flex flex-col items-center gap-0.5">
+                                  <input
+                                    type="checkbox"
+                                    checked={allOn}
+                                    ref={(el) => {
+                                      if (el) el.indeterminate = partial;
+                                    }}
+                                    disabled={!canEdit || applicable.length === 0}
+                                    onChange={(e) =>
+                                      setColumnAction(
+                                        family,
+                                        steps,
+                                        field,
+                                        e.target.checked,
+                                      )
+                                    }
+                                    aria-label={`${label} همه مراحل ${title}`}
+                                    title={
+                                      field === "canWrite"
+                                        ? "اگر برداشته شود، نوشتن در هیچ مرحله‌ای مجاز نیست"
+                                        : `${label} در همه مراحل`
+                                    }
+                                  />
+                                  <span>{label}</span>
+                                </div>
+                              </th>
+                            );
+                          })}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {steps.map((step) => {
+                          const grant = (current?.stepGrants || []).find(
+                            (item) => item.family === family && item.stepId === step.id,
+                          );
+                          const allOn = stepGrantComplete(step, grant);
+                          const partial = !!grant && grantIsActive(grant) && !allOn;
+                          return (
+                            <tr key={step.id} className="border-t border-[var(--line)]">
+                              <td className="py-1.5 pe-2 whitespace-nowrap">
+                                <label className="inline-flex items-center gap-1.5">
+                                  <input
+                                    type="checkbox"
+                                    checked={allOn}
+                                    ref={(el) => {
+                                      if (el) el.indeterminate = partial;
+                                    }}
+                                    disabled={!canEdit}
+                                    onChange={(e) =>
+                                      setStepAll(family, step, e.target.checked)
+                                    }
+                                    aria-label={`همه اقدام‌های ${step.label}`}
+                                  />
+                                  <span>{step.label}</span>
+                                </label>
+                              </td>
+                              <td className="text-center py-1.5">
+                                <input
+                                  type="checkbox"
+                                  checked={!!grant?.canRead || !!grant?.canWrite || grantIsActive(grant || blankStepGrant(family, step.id))}
+                                  disabled={!canEdit}
+                                  onChange={(e) =>
+                                    setStepGrant(family, step.id, "canRead", e.target.checked)
+                                  }
+                                  aria-label={`خواندن ${step.label}`}
+                                />
+                              </td>
+                              <td className="text-center py-1.5">
+                                <input
+                                  type="checkbox"
+                                  checked={!!grant?.canWrite}
+                                  disabled={!canEdit}
+                                  onChange={(e) =>
+                                    setStepGrant(family, step.id, "canWrite", e.target.checked)
+                                  }
+                                  aria-label={`نوشتن ${step.label}`}
+                                />
+                              </td>
+                              {STEP_RIGHTS.map((right) => {
+                                const applies = step.rights.includes(right.id);
+                                return (
+                                  <td key={right.id} className="text-center py-1.5">
+                                    {applies ? (
+                                      <input
+                                        type="checkbox"
+                                        checked={!!grant?.[right.id]}
+                                        disabled={!canEdit}
+                                        onChange={(e) =>
+                                          setStepGrant(family, step.id, right.id, e.target.checked)
+                                        }
+                                        aria-label={`${right.label} ${step.label}`}
+                                      />
+                                    ) : (
+                                      <span className="text-[var(--ink-soft)]">—</span>
+                                    )}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                 ))}
-              </ul>
-            )}
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -1223,87 +1413,6 @@ export function AccessSettingsPanel() {
                 })
               )}
             </div>
-
-            {selectedUser && !selectedUser.isAdmin ? (
-              <div className="rounded-xl border border-[var(--line)] px-3 py-3 space-y-2">
-                <div className="text-sm font-semibold">
-                  کاربران دیگر با همین دسترسی
-                </div>
-                {!current?.typeRefs.length ? (
-                  <p className="text-xs text-[var(--ink-soft)] leading-6">
-                    با انتخاب هر محل تأمین، اگر کاربر دیگری همان دسترسی را داشته
-                    باشد اینجا نشان داده می‌شود. می‌توانید دسترسی را نگه دارید یا
-                    بردارید.
-                  </p>
-                ) : grantedConflicts.length === 0 ? (
-                  <p className="text-xs text-[var(--ink-soft)] leading-6">
-                    هیچ کاربر دیگری دسترسی محل‌های انتخاب‌شده را ندارد.
-                  </p>
-                ) : (
-                  <>
-                    <p className="text-xs text-[var(--ink-soft)] leading-6">
-                      این محل‌ها هم‌اکنون نزد کاربر دیگری هم هست. می‌توانید همین
-                      دسترسی را برای این کاربر هم بگذارید یا آن را بردارید.
-                    </p>
-                    <ul className="space-y-2">
-                      {grantedConflicts.map(({ ref, holders }) => (
-                        <li
-                          key={grantKey(ref)}
-                          className="rounded-lg bg-[#fff1db] px-3 py-2 text-xs leading-6"
-                        >
-                          <div className="font-semibold">
-                            {ref.family === "mostamari" ? "مستمری" : "یارانه"} ·{" "}
-                            {ref.label || ref.typeId}
-                          </div>
-                          <ul className="mt-1 space-y-1">
-                            {holders.map((h) => {
-                              const who =
-                                h.displayName &&
-                                h.displayName.toLowerCase() !==
-                                  h.username.toLowerCase()
-                                  ? `${h.displayName} (${h.username})`
-                                  : h.username;
-                              const busy =
-                                removingKey === `${h.username}:${grantKey(ref)}`;
-                              return (
-                                <li
-                                  key={h.username}
-                                  className="flex flex-wrap items-center justify-between gap-2"
-                                >
-                                  <span>نزد {who}</span>
-                                  {canEdit ? (
-                                    <button
-                                      type="button"
-                                      className="btn btn-ghost text-xs py-1 px-2 text-[var(--bad)]"
-                                      disabled={!!removingKey || saving}
-                                      onClick={() => void removeHolderGrant(h, ref)}
-                                    >
-                                      {busy ? "…" : "برداشتن دسترسی"}
-                                    </button>
-                                  ) : null}
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                )}
-                {current?.typeRefs.length && grantedConflicts.length === 0 ? (
-                  <ul className="flex flex-wrap gap-1.5">
-                    {grantedHolderRows.map(({ ref }) => (
-                      <li
-                        key={grantKey(ref)}
-                        className="rounded-lg border border-[var(--line)] px-2 py-1 text-[11px]"
-                      >
-                        {ref.label || ref.typeId}
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-              </div>
-            ) : null}
 
             {canEdit ? (
               <button

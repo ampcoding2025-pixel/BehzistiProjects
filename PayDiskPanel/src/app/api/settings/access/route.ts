@@ -17,6 +17,12 @@ import {
   findPanelUser,
   listUserGrants,
 } from "@/lib/auth/panel-store";
+import {
+  listUserStepGrants,
+  replaceUserStepGrants,
+  type StepGrant,
+} from "@/lib/lab/trx-steps";
+import { MOSTAMARI_STEP_DEFS, YARANE_STEP_DEFS } from "@/lib/wizard/step-actions";
 import type { DiskFamily } from "@/lib/types";
 
 export async function GET(req: Request) {
@@ -54,6 +60,7 @@ export async function GET(req: Request) {
         canDownloadDraft: panel ? !!panel.canDownloadDraft : false,
         canObserve: panel ? !!panel.canObserve : false,
         canCancel: panel ? !!panel.canCancel : false,
+        stepGrants: await listUserStepGrants(forUsername).catch(() => []),
         panelRole: panel?.role || "operator",
         isPanelAdmin: panel?.role === "admin",
         isEnabled: panel ? panel.isEnabled !== false : true,
@@ -64,6 +71,8 @@ export async function GET(req: Request) {
         typeQ,
       ),
       family: family === "mostamari" ? "mostamari" : "yarane",
+      yaraneSteps: YARANE_STEP_DEFS,
+      mostamariSteps: MOSTAMARI_STEP_DEFS,
     });
   }
 
@@ -103,6 +112,8 @@ export async function GET(req: Request) {
       typeQ,
     ),
     family: family === "mostamari" ? "mostamari" : "yarane",
+    yaraneSteps: YARANE_STEP_DEFS,
+    mostamariSteps: MOSTAMARI_STEP_DEFS,
   });
 }
 
@@ -116,7 +127,7 @@ export async function PUT(req: Request) {
   const body = (await req.json().catch(() => null)) as {
     enforced?: boolean;
     /** When set, only this user is written (preferred — works on any HQ DB). */
-    user?: UserSupplyAccess;
+    user?: UserSupplyAccess & { stepGrants?: StepGrant[] };
     users?: UserSupplyAccess[];
     /** PayDiskPanel admin role for this user (not HQ IsAdministrator). */
     panelAdmin?: boolean;
@@ -158,6 +169,23 @@ export async function PUT(req: Request) {
         body.enforced !== false,
         { panelAdmin: !!body.panelAdmin },
       );
+      if (Array.isArray(body.user.stepGrants)) {
+        await replaceUserStepGrants(
+          String(body.user.username).trim(),
+          body.user.stepGrants.map((grant) => ({
+            family: grant.family === "mostamari" ? "mostamari" : "yarane",
+            stepId: String(grant.stepId || ""),
+          canRead: !!grant.canRead || !!grant.canWrite || !!grant.canCreate || !!grant.canApprove || !!grant.canDownloadDiskette || !!grant.canDownloadDraft || !!grant.canObserve || !!grant.canCancel,
+          canWrite: !!grant.canWrite || !!grant.canCreate || !!grant.canApprove || !!grant.canCancel,
+          canCreate: !!grant.canCreate,
+          canApprove: !!grant.canApprove,
+          canDownloadDiskette: !!grant.canDownloadDiskette,
+          canDownloadDraft: !!grant.canDownloadDraft,
+          canObserve: !!grant.canObserve,
+          canCancel: !!grant.canCancel,
+        })),
+        );
+      }
     } else if (Array.isArray(body.users)) {
       const users = body.users
         .filter((u) => String(u.username || "").trim())

@@ -110,9 +110,16 @@ table.data th {
   word-break: normal;
 }
 
+.moheb-grid table.data td:first-child,
+.moheb-grid table.data th:first-child {
+  white-space: nowrap;
+  min-width: 5.5rem;
+}
+
 .moheb-grid table.data td:last-child,
 .moheb-grid table.data th:last-child,
-.moheb-grid table.data .moheb-error {
+.moheb-grid table.data .moheb-error,
+.moheb-grid table.data .moheb-note {
   white-space: normal;
   min-width: 16rem;
   max-width: 28rem;
@@ -267,7 +274,7 @@ table.data .col-actions {
   font-weight: 600;
 }
 
-.field input,
+.field input:not([type="checkbox"]):not([type="radio"]),
 .field select,
 .field textarea,
 .ui-input,
@@ -310,6 +317,26 @@ table.data .col-actions {
   color: var(--ink);
   background: white;
   padding: 0.4rem 0.5rem;
+}
+
+.field input[type="checkbox"],
+.field input[type="radio"] {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  padding: 0;
+  flex: 0 0 auto;
+  accent-color: var(--brand);
+}
+
+.acl-check {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 0.4rem;
+  width: fit-content;
+  max-width: 100%;
+  white-space: nowrap;
 }
 
 .field input:focus,

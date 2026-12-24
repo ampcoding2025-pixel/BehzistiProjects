@@ -14,6 +14,11 @@ import {
   clearMohebPartitionRecheck,
   loadDiskettePartition,
 } from "@/lib/lab/diskette-partition";
+import {
+  recordTrxStep,
+  refreshTrxStepStatus,
+  stepAccessDenied,
+} from "@/lib/lab/trx-steps";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -37,14 +42,35 @@ export async function GET(req: Request) {
       { status: 400 },
     );
   }
+  const deniedRead = await stepAccessDenied({
+    username: user.username,
+    role: user.role,
+    family,
+    stepId: "moheb",
+    mode: "read",
+  });
+  if (deniedRead) {
+    return NextResponse.json({ ok: false, message: deniedRead }, { status: 403 });
+  }
   try {
     const summary = url.searchParams.get("summary") !== "0";
     const state = await getMohebReturnState(family, trId, { summary });
+    await recordTrxStep({
+      family,
+      transactionId: trId,
+      stepId: "moheb",
+      kind: "read",
+      actionName: "state",
+      actor: user.username,
+    });
     const access = await getEffectiveAccess(user.username, user.role);
     const partition = await loadDiskettePartition(family, trId).catch(() => null);
+    const { loadMohebPartSize } = await import("@/lib/lab/moheb-part-size");
+    const partSizeDefault = await loadMohebPartSize();
     return NextResponse.json({
       ...state,
       partition,
+      partSizeDefault,
       canManageReturns: user.role === "admin" || access.canApprove,
     });
   } catch (err) {
@@ -85,6 +111,16 @@ export async function POST(req: Request) {
           { ok: false, message: "family و trId لازم است" },
           { status: 400 },
         );
+      }
+      const deniedWrite = await stepAccessDenied({
+        username: user.username,
+        role: user.role,
+        family,
+        stepId: "moheb",
+        mode: "write",
+      });
+      if (deniedWrite) {
+        return NextResponse.json({ ok: false, message: deniedWrite }, { status: 403 });
       }
       if (body.action === "exclude-requested-shebas") {
         if (user.role !== "admin" || family !== "yarane" || trId !== 889) {
@@ -131,6 +167,16 @@ export async function POST(req: Request) {
           decision,
           actor: user.username,
         });
+        await recordTrxStep({
+          family,
+          transactionId: trId,
+          stepId: "moheb",
+          kind: "update",
+          actionName: "return-row",
+          actor: user.username,
+          detail: { returnId, decision },
+        });
+        await refreshTrxStepStatus(family, trId, user.username);
         const state = await getMohebReturnState(family, trId);
         return NextResponse.json({ ...state, ...result, ok: true });
       }
@@ -189,6 +235,16 @@ export async function POST(req: Request) {
         { status: 400 },
       );
     }
+    const deniedUpload = await stepAccessDenied({
+      username: user.username,
+      role: user.role,
+      family,
+      stepId: "moheb",
+      mode: save ? "write" : "read",
+    });
+    if (deniedUpload) {
+      return NextResponse.json({ ok: false, message: deniedUpload }, { status: 403 });
+    }
     const state = await applyMohebErrorFile({
       family,
       trId,
@@ -200,6 +256,17 @@ export async function POST(req: Request) {
       nationScope,
       save,
     });
+    if (save) {
+      await recordTrxStep({
+        family,
+        transactionId: trId,
+        stepId: "moheb",
+        kind: "update",
+        actionName: "upload",
+        actor: user.username,
+      });
+      await refreshTrxStepStatus(family, trId, user.username);
+    }
     const partition = await loadDiskettePartition(family, trId).catch(() => null);
     return NextResponse.json({ ...state, partition });
   } catch (err) {

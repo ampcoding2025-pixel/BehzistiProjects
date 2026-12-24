@@ -27,11 +27,11 @@ type MohebRow = {
   resolveStatus?: string;
   resolveNote?: string;
   province?: string;
+  centerId?: string;
   tel?: string;
   address?: string;
   email?: string;
   reviewStep?: string;
-  centerId?: string;
 };
 
 type SayahErrorRow = {
@@ -102,6 +102,18 @@ type DiskettePartitionState = {
 function mohebDetermined(row: MohebRow) {
   if (row.decisionStatus === "approved" || row.decisionStatus === "removed") return true;
   return !row.matched && row.resolveStatus === "resolved";
+}
+
+function mohebStatusLabel(row: MohebRow, writtenToMain: boolean) {
+  if (row.decisionStatus === "approved") {
+    if (!row.matched) return "رفع شد و خطای محب نگه داشته شد";
+    return writtenToMain
+      ? "رفع شد و به جدول اصلی افزوده شد"
+      : "رفع شد و به جدول اصلی افزوده می‌شود";
+  }
+  if (row.decisionStatus === "removed") return "از پرداخت حذف شد";
+  if (!row.matched && row.resolveStatus === "resolved") return "رفع شد";
+  return "تعیین نشده";
 }
 
 type MohebPaySummary = {
@@ -185,22 +197,6 @@ function matchFa(value: boolean | null | undefined) {
   return "ارسال نشد";
 }
 
-function SourceMark({ on, label }: { on: boolean; label: string }) {
-  return (
-    <span
-      className={`inline-flex h-6 w-6 items-center justify-center rounded border text-sm font-semibold ${
-        on
-          ? "border-[var(--brand)] bg-[#e8f6f4] text-[var(--brand)]"
-          : "border-[var(--bad)] text-[var(--bad)]"
-      }`}
-      title={on ? `${label} دارد` : `${label} ندارد`}
-      aria-label={on ? `${label} دارد` : `${label} ندارد`}
-    >
-      {on ? "✓" : "✕"}
-    </span>
-  );
-}
-
 function ApproveIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -213,15 +209,6 @@ function RemoveIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M3 6h18M8 6V4h8v2m2 0-.8 14H6.8L6 6m4 4v6m4-6v6" />
-    </svg>
-  );
-}
-
-function CommentIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6.5A7.5 7.5 0 1 1 20 11.5Z" />
-      <path d="M8 11h8M8 14h5" />
     </svg>
   );
 }
@@ -239,6 +226,9 @@ export function MohebReturnStep({
   deferLiveExclude = false,
   confirmWritesToMain = false,
   requirePartitionRecheck = false,
+  havalehSent = false,
+  sendBlocked = false,
+  onSendHavaleh,
   downloadButton,
   onPaymentRowsChanged,
 }: {
@@ -257,6 +247,10 @@ export function MohebReturnStep({
   /** Yarane confirm writes the draft to the main pay table. */
   confirmWritesToMain?: boolean;
   requirePartitionRecheck?: boolean;
+  /** Draft remainder is already in the main pay table. */
+  havalehSent?: boolean;
+  sendBlocked?: boolean;
+  onSendHavaleh?: () => Promise<boolean>;
   downloadButton?: ReactNode;
   onPaymentRowsChanged?: () => Promise<void>;
 }) {
@@ -286,6 +280,11 @@ export function MohebReturnStep({
   const [paySummary, setPaySummary] = useState<MohebPaySummary | null>(null);
   const [writeConfirmOpen, setWriteConfirmOpen] = useState(false);
   const [loadingSaved, setLoadingSaved] = useState(false);
+  const [havalehDone, setHavalehDone] = useState(havalehSent);
+
+  useEffect(() => {
+    if (havalehSent) setHavalehDone(true);
+  }, [havalehSent]);
 
   useEffect(() => {
     if (!trId) return;
@@ -322,8 +321,10 @@ export function MohebReturnStep({
           const savedPart = data.partition as DiskettePartitionState;
           setPartition(savedPart);
           if (savedPart.partSize > 0) setPartSize(savedPart.partSize);
+        } else if (Number(data.partSizeDefault) > 0) {
+          setPartSize(Math.floor(Number(data.partSizeDefault)));
         }
-        setMessage(data.message || null);
+        setMessage(null);
         setLoadingSaved(false);
         const summaryRes = await fetch(
           `/api/wizard/moheb-return?family=${family}&trId=${trId}`,
@@ -353,19 +354,35 @@ export function MohebReturnStep({
   }, [family, trId]);
 
   const summary = useMemo(() => {
-    const matched = rows.filter((row) => row.matched);
-    const byProvince = new Map<string, { count: number; money: number }>();
-    for (const row of matched) {
-      const key = String(row.province || "").trim() || "بدون استان";
-      const prev = byProvince.get(key) || { count: 0, money: 0 };
-      prev.count += 1;
+    const source = (savedRows.length ? savedRows : rows).filter((row) => row.matched);
+    const byCenter = new Map<
+      string,
+      { province: string; center: string; sheba: string; contact: string; money: number }
+    >();
+    for (const row of source) {
+      const key = String(row.centerId || row.supplyOrCenter || row.sheba || row.returnId || row.rowNo);
+      const prev = byCenter.get(key) || {
+        province: String(row.province || "").trim() || "بدون استان",
+        center: String(row.supplyOrCenter || "").trim() || "—",
+        sheba: String(row.sheba || row.account || "").trim() || "—",
+        contact: contactText(row),
+        money: 0,
+      };
+      if (prev.center === "—" && row.supplyOrCenter) prev.center = row.supplyOrCenter;
+      if (prev.province === "بدون استان" && row.province) prev.province = row.province;
+      if (prev.contact === "—" && contactText(row) !== "—") prev.contact = contactText(row);
       prev.money += Number(row.money) || 0;
-      byProvince.set(key, prev);
+      byCenter.set(key, prev);
     }
+    const centers = [...byCenter.values()].sort((a, b) => {
+      const province = a.province.localeCompare(b.province, "fa");
+      return province || a.center.localeCompare(b.center, "fa");
+    });
     return {
-      provinces: [...byProvince.entries()].sort((a, b) => b[1].count - a[1].count),
+      centers,
+      money: centers.reduce((sum, item) => sum + item.money, 0),
     };
-  }, [rows]);
+  }, [rows, savedRows]);
   const canPickFiles = Boolean(trId) && !locked && !busy;
   const savedKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -401,6 +418,7 @@ export function MohebReturnStep({
   const unresolvedMoney = savedRows
     .filter((row) => !mohebDetermined(row))
     .reduce((sum, row) => sum + (Number(row.money) || 0), 0);
+  const mohebReturnMoney = savedRows.reduce((sum, row) => sum + (Number(row.money) || 0), 0);
   const sayahMohebCompare = useMemo(() => {
     const errors = mohebRows.filter((row) => row.matched);
     const prevented = fixedSayah.filter(
@@ -452,9 +470,17 @@ export function MohebReturnStep({
     if (!trId || !row.returnId || busy || locked) return;
     const prompt =
       decision === "approved"
-        ? "این برگشتی به جدول اصلی پرداخت افزوده می‌شود و در فایل دیسکت محب با قالب فعلی محاسبه خواهد شد. ادامه می‌دهید؟"
-        : "پرداخت این ردیف از جدول اصلی حذف می‌شود و وضعیت برگشتی در تاریخچه می‌ماند. ادامه می‌دهید؟";
+        ? havalehSent || havalehDone
+          ? "این ردیف رفع می‌شود و به جدول اصلی افزوده می‌شود. خطای محب نگه داشته می‌شود. ادامه می‌دهید؟"
+          : "این ردیف رفع می‌شود، در پیش‌نویس و دانلود دیسکت می‌آید و با ارسال حواله محب به جدول اصلی نوشته می‌شود. خطای محب نگه داشته می‌شود. ادامه می‌دهید؟"
+        : "این ردیف از پرداخت حذف می‌شود و خطای محب در سابقه می‌ماند. ادامه می‌دهید؟";
     if (!window.confirm(prompt)) return;
+
+    const draftNote = (commentDrafts[row.returnId] ?? row.resolveNote ?? "").trim();
+    if (draftNote !== (row.resolveNote ?? "").trim()) {
+      const savedNote = await saveReturnComment(row);
+      if (!savedNote) return;
+    }
 
     setBusy(true);
     setError(null);
@@ -510,7 +536,7 @@ export function MohebReturnStep({
 
   async function saveReturnComment(row: MohebRow) {
     const returnId = row.returnId;
-    if (!trId || !returnId || busy || savingCommentId === returnId || locked) return;
+    if (!trId || !returnId || busy || savingCommentId === returnId || locked) return false;
     const resolveNote = (commentDrafts[returnId] ?? row.resolveNote ?? "").trim();
     setSavingCommentId(returnId);
     setError(null);
@@ -537,45 +563,12 @@ export function MohebReturnStep({
         ),
       );
       setCommentDrafts((prev) => ({ ...prev, [returnId]: resolveNote }));
-      setMessage("توضیح علت برگشتی ذخیره شد");
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "ذخیره توضیح برگشتی ناموفق بود");
+      return false;
     } finally {
       setSavingCommentId(null);
-    }
-  }
-
-  async function markMohebResolved(row: MohebRow) {
-    const returnId = row.returnId;
-    if (!trId || !returnId || busy || locked) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/reports/moheb-returns", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: returnId,
-          transactionId: trId,
-          resolveStatus: "resolved",
-          resolveNote: (commentDrafts[returnId] ?? row.resolveNote ?? "").trim(),
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) {
-        throw new Error(data.message || "تعیین وضعیت ردیف محب ناموفق بود");
-      }
-      setSavedRows((prev) =>
-        prev.map((saved) =>
-          saved.returnId === returnId ? { ...saved, resolveStatus: "resolved" } : saved,
-        ),
-      );
-      setMessage("وضعیت ردیف محب تعیین شد");
-      await refreshPaySummary();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "تعیین وضعیت ردیف محب ناموفق بود");
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -655,12 +648,17 @@ export function MohebReturnStep({
   }
 
   async function requestConfirm() {
-    if (requirePartitionRecheck && partition?.recheckPending) {
-      setError("پارتیشن‌های خطادار محب باید دوباره دانلود و بدون خطا به محب برگردند");
+    if (onSendHavaleh && !havalehDone && !havalehSent) {
+      setError("ابتدا ارسال حواله محب را بزنید");
       return;
     }
-    if (!confirmWritesToMain) {
-      onNext();
+    onNext();
+  }
+
+  async function sendMohebHavaleh() {
+    if (!onSendHavaleh) return;
+    if (requirePartitionRecheck && partition?.recheckPending) {
+      setError("پارتیشن‌های خطادار محب باید دوباره دانلود و بدون خطا به محب برگردند");
       return;
     }
     setBusy(true);
@@ -672,7 +670,11 @@ export function MohebReturnStep({
         setError(`${faNum(left)} خطای محب هنوز تعیین نشده است. همه را تایید یا حذف کنید`);
         return;
       }
-      onNext();
+      const ok = await onSendHavaleh();
+      if (!ok) return;
+      setHavalehDone(true);
+      setMessage("حواله بانکی در محب زده شد");
+      await onPaymentRowsChanged?.();
     } finally {
       setBusy(false);
     }
@@ -685,15 +687,15 @@ export function MohebReturnStep({
         <h3 className="text-sm font-semibold">راهنمای کار در این مرحله</h3>
         <ol className="list-decimal pr-5 text-sm text-[var(--ink-soft)] leading-7 space-y-1">
           <li>پیش از محب، پیش‌پردازش و تطبیق سیاح را انجام دهید و خطاهای سیاح را تا حد ممکن رفع کنید. اگر این مرحله را رد کنید، همان خطاها ممکن است دوباره در برگشتی محب دیده شوند.</li>
-          <li>دیسکت همین تراکنش را با اندازه پارتیشن ۱۹٬۵۰۰ دانلود کنید. محب حداکثر ۲۰٬۰۰۰ ردیف می‌پذیرد و اندازهٔ همین دانلود ذخیره می‌شود.</li>
+          <li>دیسکت محب را با اندازه پارتیشن پیش‌فرض دانلود کنید. این عدد در دانلود قابل تغییر نیست و فقط ادمین می‌تواند پیش‌فرض را عوض کند. محب حداکثر ۲۰٬۰۰۰ ردیف می‌پذیرد و اندازهٔ همین دانلود ذخیره می‌شود.</li>
           <li>فایل خطای هر پارتیشن را با «انتخاب فایل‌های محب» بارگذاری کنید. با شماره سطر و شبا، پارتیشن ردشده پیدا می‌شود.</li>
           <li>خطاها از همان پارتیشن کنار گذاشته می‌شوند. پارتیشن‌های خطادار را دوباره دانلود کنید و به محب بفرستید. اگر محب خطایی برنگرداند، می‌توانید ادامه دهید.</li>
           <li>کارت «کاهش خطا با کمک سیاح» را ببینید: مغایرت‌های رفع‌شده سیاح اگر رفع نمی‌شد ممکن بود در برگشتی محب بیاید. درصد، سهم همین موارد از کل خطاهای احتمالی محب است.</li>
-          <li>جدول «برگشتی‌های محب» را بررسی کنید. ستون سیاح نشان می‌دهد همین ردیف قبلا در مغایرت سیاح بوده یا نه. جدول‌های بعدی مغایرت رفع‌شده و مغایرت مانده سیاح را جدا نشان می‌دهند.</li>
-          <li>برای هر ردیف خطا محب وضعیت را تعیین کنید: تایید، پرداخت را با محاسبه دیسکت محب برمی‌گرداند؛ حذف، پرداخت را کنار می‌گذارد و سابقه برگشتی را نگه می‌دارد.</li>
+          <li>جدول «برگشتی‌های محب» را بررسی کنید. ستون شرح سیاح نشان می‌دهد همین ردیف قبلا در مغایرت سیاح بوده یا نه. جدول‌های بعدی مغایرت رفع‌شده و مغایرت مانده سیاح را جدا نشان می‌دهند.</li>
+          <li>برای هر ردیف خطای محب دو اقدام هست: تایید یعنی ردیف رفع شده، در پیش‌نویس و دانلود دیسکت می‌آید و بعد به جدول اصلی نوشته می‌شود؛ حذف یعنی از پرداخت کنار می‌رود. در هر دو حالت خطای محب می‌ماند و وضعیت نشان می‌دهد ردیف به جدول اصلی رفته یا از پرداخت حذف شده است.</li>
           <li>فایل تکراری یا نامربوط آپلود نمی‌شود.</li>
           <li>اگر تراکنش قبلا در جدول اصلی نوشته شده و خطای محب هنوز در پرداخت است، «حذف خطاهای محب از دیسکت بانک تا بعدا علت دقیق مشخص شود!» را بزنید.</li>
-          <li>پس از تایید یا حذف همه خطاها، ردیف‌های مانده در جدول اصلی نوشته می‌شوند.</li>
+          <li>پس از تعیین همه خطاها، «ارسال حواله محب» ردیف‌های رفع‌شده و بقیه پیش‌نویس را در جدول اصلی می‌نویسد و ردیف‌های حذف‌شده را نمی‌نویسد.</li>
           <li>ذی‌حساب ردیف‌های کنارگذاشته و مانده را می‌بیند و تایید می‌کند. بعد از آن نامه دیسکت ساخته می‌شود.</li>
         </ol>
         {family === "mostamari" && !standalone ? (
@@ -719,7 +721,7 @@ export function MohebReturnStep({
           </p>
         ) : (
           <p className="text-xs text-[var(--ink-soft)] leading-6">
-            اندازه پارتیشن پیش‌فرض {faNum(DISKETTE_PART_SIZE)} است. پس از دانلود دیسکت، همین اندازه برای تطبیق فایل خطای محب ذخیره می‌شود.
+            اندازه پارتیشن پیش‌فرض {faNum(partSize || DISKETTE_PART_SIZE)} است و فقط ادمین آن را تغییر می‌دهد. پس از دانلود دیسکت، همین اندازه برای تطبیق فایل خطای محب ذخیره می‌شود.
           </p>
         )}
         {partition?.rejectedParts.length ? (
@@ -781,8 +783,8 @@ export function MohebReturnStep({
                 min={0}
                 className="w-full rounded-lg border border-[var(--line)] bg-transparent px-3 py-2 text-sm"
                 value={partSize}
-                disabled={busy || locked}
-                onChange={(e) => setPartSize(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+                readOnly
+                disabled
               />
             </label>
             <label className="text-xs space-y-1">
@@ -865,25 +867,66 @@ export function MohebReturnStep({
           />
         </label>
         {downloadButton}
+        {standalone || !onSendHavaleh ? null : (
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={
+            locked ||
+            busy ||
+            sendBlocked ||
+            havalehDone ||
+            havalehSent ||
+            unsavedPreview ||
+            pendingMoheb > 0 ||
+            (requirePartitionRecheck && !!partition?.recheckPending)
+          }
+          title={
+            havalehDone || havalehSent
+              ? "حواله بانکی در محب زده شد"
+              : unsavedPreview
+                ? "ذخیره برگشتی‌های محب هنوز تمام نشده است"
+                : requirePartitionRecheck && partition?.recheckPending
+                  ? "پارتیشن‌های خطادار باید دوباره به محب بروند"
+                  : pendingMoheb > 0
+                    ? "همه خطاهای محب باید تایید یا حذف شوند"
+                    : undefined
+          }
+          onClick={() => void sendMohebHavaleh()}
+        >
+          ارسال حواله محب
+        </button>
+        )}
         {standalone ? null : (
         <button
           type="button"
           className="btn btn-ghost"
-          disabled={locked || busy || unsavedPreview || confirmBlocked || pendingMoheb > 0 || (requirePartitionRecheck && !!partition?.recheckPending)}
+          disabled={
+            locked ||
+            busy ||
+            confirmBlocked ||
+            (!!onSendHavaleh && !havalehDone && !havalehSent) ||
+            (!onSendHavaleh && (unsavedPreview || pendingMoheb > 0 || (requirePartitionRecheck && !!partition?.recheckPending)))
+          }
           title={
-            unsavedPreview
-              ? "ذخیره برگشتی‌های محب هنوز تمام نشده است"
-              : requirePartitionRecheck && partition?.recheckPending
-                ? "پارتیشن‌های خطادار باید دوباره به محب بروند"
-              : pendingMoheb > 0
-                ? "همه خطاهای محب باید تایید یا حذف شوند"
-                : undefined
+            onSendHavaleh && !havalehDone && !havalehSent
+              ? "ابتدا ارسال حواله محب را بزنید"
+              : unsavedPreview
+                ? "ذخیره برگشتی‌های محب هنوز تمام نشده است"
+                : requirePartitionRecheck && partition?.recheckPending
+                  ? "پارتیشن‌های خطادار باید دوباره به محب بروند"
+                : pendingMoheb > 0
+                  ? "همه خطاهای محب باید تایید یا حذف شوند"
+                  : undefined
           }
           onClick={() => void requestConfirm()}
         >
           {confirmLabel}
         </button>
         )}
+        {havalehDone || havalehSent ? (
+          <p className="text-sm text-[var(--brand)]">حواله بانکی در محب زده شد</p>
+        ) : null}
         {livePending > 0 ? (
         <button
           type="button"
@@ -941,16 +984,8 @@ export function MohebReturnStep({
           </p>
         </div>
       ) : null}
-      {savedRows.length ? (
+      {savedRows.length || paySummary ? (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <div className="rounded-xl border border-[var(--line)] p-3">
-            <div className="text-xs text-[var(--ink-soft)]">برگشتی تعیین‌نشده</div>
-            <div className="font-semibold mt-1">{faNum(pendingMoheb)}</div>
-          </div>
-          <div className="rounded-xl border border-[var(--line)] p-3">
-            <div className="text-xs text-[var(--ink-soft)]">مبلغ برگشتی تعیین‌نشده</div>
-            <div className="font-semibold mt-1">{faNum(paySummary?.unresolvedMoney ?? unresolvedMoney)}</div>
-          </div>
           <div className="rounded-xl border border-[var(--line)] p-3">
             <div className="text-xs text-[var(--ink-soft)]">ردیف قابل پرداخت</div>
             <div className="font-semibold mt-1">{paySummary ? faNum(paySummary.payableRows) : "…"}</div>
@@ -958,6 +993,22 @@ export function MohebReturnStep({
           <div className="rounded-xl border border-[var(--line)] p-3">
             <div className="text-xs text-[var(--ink-soft)]">مبلغ قابل پرداخت</div>
             <div className="font-semibold mt-1">{paySummary ? faNum(paySummary.payableMoney) : "…"}</div>
+          </div>
+          <div className="rounded-xl border border-[var(--line)] p-3">
+            <div className="text-xs text-[var(--ink-soft)]">برگشتی محب</div>
+            <div className="font-semibold mt-1">{faNum(savedRows.length)}</div>
+          </div>
+          <div className="rounded-xl border border-[var(--line)] p-3">
+            <div className="text-xs text-[var(--ink-soft)]">مبلغ برگشتی محب</div>
+            <div className="font-semibold mt-1">{faNum(mohebReturnMoney)}</div>
+          </div>
+          <div className="rounded-xl border border-[var(--line)] p-3">
+            <div className="text-xs text-[var(--ink-soft)]">برگشتی تعیین‌نشده</div>
+            <div className="font-semibold mt-1">{faNum(pendingMoheb)}</div>
+          </div>
+          <div className="rounded-xl border border-[var(--line)] p-3">
+            <div className="text-xs text-[var(--ink-soft)]">مبلغ برگشتی تعیین‌نشده</div>
+            <div className="font-semibold mt-1">{faNum(paySummary?.unresolvedMoney ?? unresolvedMoney)}</div>
           </div>
           {savedRows.some((row) => row.matched) || fixedSayah.length ? (
             <div className="rounded-xl border border-[var(--line)] p-3">
@@ -969,25 +1020,13 @@ export function MohebReturnStep({
               <div className="text-[11px] text-[var(--ink-soft)] mt-1">
                 {faNum(paySummary?.sayahPrevented ?? sayahMohebCompare.prevented)} مغایرت سیاح رفع‌شده در برگشتی محب نیامد. اگر رفع نمی‌شد، {faNum(paySummary?.sayahPotential ?? sayahMohebCompare.potential)} مورد ممکن بود برگردد.
               </div>
-              <div className="text-[11px] text-[var(--ink-soft)] mt-1 leading-5">
-                اگر سیاح اضافه نمی‌شد، این مبلغ قابل پرداخت نبود: {paySummary ? faNum(paySummary.sayahFixedPayableMoney ?? 0) : "…"}
-              </div>
-              <div className="text-[11px] text-[var(--ink-soft)] mt-1 leading-5">
-                با رفع خطای سیاح، این مبلغ قابل پرداخت شد: {paySummary ? faNum(paySummary.sayahFixedPayableMoney ?? 0) : "…"}
-              </div>
             </div>
-          ) : null}
-          {pendingMoheb > 0 ? (
-            <p className="text-sm text-[var(--ink-soft)] leading-7 sm:col-span-2 lg:col-span-5">
-              {faNum(pendingMoheb)} برگشتی محب تعیین نشده است. این ردیف‌ها از پیش‌نویس کنار گذاشته می‌شوند
-              و تا تعیین وضعیت در پرداخت نمی‌آیند. مبلغ کنارگذاشته‌شده: {faNum(paySummary?.excludedMoney ?? 0)}.
-            </p>
           ) : null}
         </div>
       ) : null}
       {error ? <p className="text-sm text-[var(--bad)]">{error}</p> : null}
       {message ? <p className="text-sm text-[var(--brand)]">{message}</p> : null}
-      {family === "yarane" && rows.length && summary.provinces.length ? (
+      {family === "yarane" && (savedRows.length || rows.length) && summary.centers.length ? (
         <div className="rounded-xl border border-[var(--line)] p-3">
           <div className="text-xs text-[var(--ink-soft)] mb-2">جمع استان</div>
           <div className="requests-table moheb-grid w-full border border-[var(--line)] rounded-xl overflow-x-auto">
@@ -995,22 +1034,28 @@ export function MohebReturnStep({
               <thead>
                 <tr>
                   <th>استان</th>
-                  <th>تعداد مرکز</th>
+                  <th>نام مرکز</th>
+                  <th>شبا</th>
+                  <th>تماس</th>
                   <th>مبلغ</th>
                 </tr>
               </thead>
               <tbody>
-                {summary.provinces.map(([name, item]) => (
-                  <tr key={name}>
-                    <td>{name}</td>
-                    <td>{faNum(item.count)}</td>
+                {summary.centers.map((item) => (
+                  <tr key={`${item.province}-${item.center}-${item.sheba}`}>
+                    <td>{item.province}</td>
+                    <td>{item.center}</td>
+                    <td dir="ltr">{item.sheba}</td>
+                    <td>{item.contact}</td>
                     <td>{faNum(item.money)}</td>
                   </tr>
                 ))}
                 <tr>
                   <td>جمع</td>
-                  <td>{faNum(summary.provinces.reduce((sum, [, item]) => sum + item.count, 0))}</td>
-                  <td>{faNum(summary.provinces.reduce((sum, [, item]) => sum + item.money, 0))}</td>
+                  <td>{faNum(summary.centers.length)} مرکز</td>
+                  <td></td>
+                  <td></td>
+                  <td>{faNum(summary.money)}</td>
                 </tr>
               </tbody>
             </table>
@@ -1025,31 +1070,30 @@ export function MohebReturnStep({
           </h3>
         </div>
         <p className="text-xs text-[var(--ink-soft)] leading-6">
-          همه برگشتی‌های محب این تراکنش اینجا است. ستون سیاح نشان می‌دهد همین ردیف در مغایرت سیاح هم پیدا شده یا نه.
-          تایید، ردیف پرداخت را با همان محاسبات دیسکت محب به جدول اصلی برمی‌گرداند؛ حذف، پرداخت را از جدول اصلی کنار می‌گذارد و سابقه برگشتی را نگه می‌دارد.
+          همه برگشتی‌های محب این تراکنش اینجا است. ستون شرح سیاح نشان می‌دهد همین ردیف در مغایرت سیاح هم پیدا شده یا نه.
+          تایید یعنی ردیف رفع شده و به جدول اصلی می‌رود. حذف یعنی از پرداخت کنار می‌رود. خطای محب در هر دو حالت می‌ماند و ستون وضعیت نتیجه را نشان می‌دهد.
         </p>
         <div className="requests-table moheb-grid w-full border border-[var(--line)] rounded-xl overflow-x-auto">
           <table className="data text-xs">
             <thead>
               <tr>
-                <th>سیاح</th>
+                <th>اقدام</th>
                 <th>ردیف</th>
+                <th>شبا / حساب</th>
+                <th>مبلغ</th>
+                <th className="moheb-error">شرح محب</th>
+                <th className="moheb-note">علت واقعی / یادداشت</th>
                 <th>پارتیشن</th>
                 <th>نام</th>
                 <th>نام خانوادگی</th>
                 <th>کد ملی</th>
-                <th>شبا / حساب</th>
                 <th>محل / مرکز</th>
                 {family === "yarane" ? <th>استان</th> : null}
                 {family === "yarane" ? <th>تماس</th> : null}
                 {family === "yarane" ? <th>مرحله قبل</th> : null}
-                <th>مبلغ</th>
-                <th className="moheb-error">شرح محب</th>
                 <th>شرح سیاح</th>
-                <th>علت واقعی / یادداشت</th>
                 <th>برچسب</th>
                 <th>وضعیت</th>
-                <th>اقدام</th>
               </tr>
             </thead>
             <tbody>
@@ -1058,34 +1102,55 @@ export function MohebReturnStep({
                 return (
                   <tr key={`moheb-${r.returnId || `${r.rowNo}-${r.nid}-${r.sheba}`}`}>
                     <td>
-                      <SourceMark on={!!sayah} label="سیاح" />
-                      {sayah ? (
-                        <div className="mt-1 text-[10px] text-[var(--ink-soft)]">
-                          {sayah.stayedMismatch ? "مانده" : "رفع‌شده"}
+                      {showingSaved && r.returnId && canManageReturns ? (
+                        <div className="flex items-center justify-center gap-1">
+                          <button
+                            type="button"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-[#e8f6f4] text-[var(--brand)] hover:bg-[#d9efeb] disabled:cursor-not-allowed disabled:opacity-40"
+                            disabled={busy || locked || r.decisionStatus === "approved"}
+                            title={
+                              r.decisionStatus === "approved"
+                                ? "این ردیف رفع شده و برای جدول اصلی تایید شده است"
+                                : "تایید و افزودن به نوشتن جدول اصلی"
+                            }
+                            aria-label={`تایید برگشتی ردیف ${r.rowNo}`}
+                            onClick={() => void decideSavedRow(r, "approved")}
+                          >
+                            <ApproveIcon />
+                          </button>
+                          <button
+                            type="button"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-[var(--bad)] hover:bg-[var(--surface-2)] disabled:cursor-not-allowed disabled:opacity-40"
+                            disabled={busy || locked || r.decisionStatus === "removed"}
+                            title={
+                              r.decisionStatus === "removed"
+                                ? "این ردیف از پرداخت حذف شده است"
+                                : "حذف از نوشتن جدول اصلی"
+                            }
+                            aria-label={`حذف برگشتی ردیف ${r.rowNo} از پرداخت`}
+                            onClick={() => void decideSavedRow(r, "removed")}
+                          >
+                            <RemoveIcon />
+                          </button>
                         </div>
-                      ) : null}
+                      ) : r.decisionStatus === "approved" || r.decisionStatus === "removed" ? (
+                        mohebStatusLabel(r, !!(havalehSent || havalehDone))
+                      ) : (
+                        "—"
+                      )}
                     </td>
                     <td>{faNum(r.rowNo)}</td>
-                    <td>{r.partNo ? faNum(r.partNo) : "—"}</td>
-                    <td>{r.firstName || "—"}</td>
-                    <td>{r.lastName || "—"}</td>
-                    <td dir="ltr">{r.nid || "—"}</td>
                     <td dir="ltr">{r.sheba || r.account || "—"}</td>
-                    <td>{r.supplyOrCenter || "—"}</td>
-                    {family === "yarane" ? <td>{r.province || "—"}</td> : null}
-                    {family === "yarane" ? <td>{contactText(r)}</td> : null}
-                    {family === "yarane" ? <td>{r.reviewStep || "—"}</td> : null}
                     <td dir="ltr">{r.money == null ? "—" : faNum(r.money)}</td>
                     <td className="moheb-error">{r.errorText || "—"}</td>
-                    <td>{sayah ? sayah.reason || sayah.label || "مغایرت سیاح" : "—"}</td>
-                    <td className="min-w-[14rem]">
+                    <td className="moheb-note">
                       {showingSaved && r.returnId ? (
                         <input
                           aria-label={`علت واقعی برگشتی ردیف ${r.rowNo}`}
                           className="w-full min-w-[12rem] rounded-lg border border-[var(--line)] bg-transparent px-2 py-1.5 text-xs"
                           maxLength={400}
                           value={commentDrafts[r.returnId] ?? r.resolveNote ?? ""}
-                          disabled={!canManageReturns || busy || locked}
+                          disabled={!canManageReturns || busy || locked || savingCommentId === r.returnId}
                           placeholder="علت واقعی برگشتی"
                           onChange={(e) => {
                             const returnId = r.returnId;
@@ -1095,102 +1160,38 @@ export function MohebReturnStep({
                               [returnId]: e.target.value,
                             }));
                           }}
+                          onBlur={() => {
+                            const draft = (commentDrafts[r.returnId!] ?? r.resolveNote ?? "").trim();
+                            if (draft !== (r.resolveNote ?? "").trim()) void saveReturnComment(r);
+                          }}
                         />
                       ) : (
                         r.resolveNote || "—"
                       )}
                     </td>
+                    <td>{r.partNo ? faNum(r.partNo) : "—"}</td>
+                    <td>{r.firstName || "—"}</td>
+                    <td>{r.lastName || "—"}</td>
+                    <td dir="ltr">{r.nid || "—"}</td>
+                    <td>{r.supplyOrCenter || "—"}</td>
+                    {family === "yarane" ? <td>{r.province || "—"}</td> : null}
+                    {family === "yarane" ? <td>{contactText(r)}</td> : null}
+                    {family === "yarane" ? <td>{r.reviewStep || "—"}</td> : null}
+                    <td>{sayah ? sayah.reason || sayah.label || "مغایرت سیاح" : "—"}</td>
                     <td>{r.label || "—"}</td>
                     <td>
                       {!showingSaved
                         ? "پیش‌نمایش"
                         : mohebDetermined(r)
-                          ? r.decisionStatus === "approved"
-                            ? "تایید شده"
-                            : r.decisionStatus === "removed"
-                              ? "حذف شده"
-                              : "رفع شده"
+                          ? mohebStatusLabel(r, !!(havalehSent || havalehDone))
                           : "تعیین نشده"}
-                    </td>
-                    <td>
-                      {showingSaved && r.returnId && canManageReturns ? (
-                        <div className="flex items-center justify-center gap-1">
-                          {r.matched ? (
-                            <>
-                              <button
-                                type="button"
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-[#e8f6f4] text-[var(--brand)] hover:bg-[#d9efeb] disabled:cursor-not-allowed disabled:opacity-40"
-                                disabled={busy || locked || r.decisionStatus === "approved"}
-                                title={
-                                  r.decisionStatus === "approved"
-                                    ? "این ردیف تایید شده است"
-                                    : "تایید و افزودن به جدول اصلی"
-                                }
-                                aria-label={`تایید برگشتی ردیف ${r.rowNo}`}
-                                onClick={() => void decideSavedRow(r, "approved")}
-                              >
-                                <ApproveIcon />
-                              </button>
-                              <button
-                                type="button"
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-[var(--bad)] hover:bg-[var(--surface-2)] disabled:cursor-not-allowed disabled:opacity-40"
-                                disabled={busy || locked || r.decisionStatus === "removed"}
-                                title={
-                                  r.decisionStatus === "removed"
-                                    ? "این ردیف از جدول اصلی حذف شده است"
-                                    : "حذف پرداخت از جدول اصلی"
-                                }
-                                aria-label={`حذف برگشتی ردیف ${r.rowNo} از جدول اصلی`}
-                                onClick={() => void decideSavedRow(r, "removed")}
-                              >
-                                <RemoveIcon />
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn btn-ghost text-xs"
-                              disabled={busy || locked || r.resolveStatus === "resolved"}
-                              onClick={() => void markMohebResolved(r)}
-                            >
-                              تعیین شد
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-[var(--brand)] hover:bg-[#e8f6f4] disabled:cursor-not-allowed disabled:opacity-40"
-                            disabled={
-                              busy ||
-                              locked ||
-                              savingCommentId === r.returnId ||
-                              (commentDrafts[r.returnId] ?? r.resolveNote ?? "").trim() ===
-                                (r.resolveNote ?? "").trim()
-                            }
-                            title="ذخیره توضیح علت برگشتی"
-                            aria-label={`ذخیره توضیح علت برگشتی ردیف ${r.rowNo}`}
-                            onClick={() => void saveReturnComment(r)}
-                          >
-                            {savingCommentId === r.returnId ? (
-                              <LoadingSpinner size="sm" inline />
-                            ) : (
-                              <CommentIcon />
-                            )}
-                          </button>
-                        </div>
-                      ) : r.decisionStatus === "approved" ? (
-                        "تایید شده"
-                      ) : r.decisionStatus === "removed" ? (
-                        "از جدول اصلی حذف شد"
-                      ) : (
-                        "—"
-                      )}
                     </td>
                   </tr>
                 );
               })}
               {!mohebPageRows.length ? (
                 <tr>
-                  <td colSpan={family === "yarane" ? 18 : 15}>
+                  <td colSpan={family === "yarane" ? 17 : 14}>
                     {previewed ? "برگشتی محب برای این تراکنش نیست" : "پس از بارگذاری فایل خطا، برگشتی‌های محب اینجا می‌آیند"}
                   </td>
                 </tr>

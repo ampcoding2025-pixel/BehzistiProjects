@@ -1055,9 +1055,9 @@ export async function labApproveYarane(trId: number) {
 
 /**
  * Safe cancel / revert for a یارانه txn:
- * 1) clear Key2/Key3 (finance gate)
- * 2) DELETE PayedMakeOvers for TrId
- * 3) DELETE header MakeOverTransactions (default)
+ * 1) DELETE draft and live pay rows, then stop if either table still has rows
+ * 2) DELETE Moheb returns, multi-supply persons, and panel review tables
+ * 3) clear Key2/Key3 and DELETE header MakeOverTransactions (default)
  */
 export async function labCancelYaraneTransaction(
   trId: number,
@@ -1071,6 +1071,18 @@ export async function labCancelYaraneTransaction(
   const pool = await getWritePool();
   const started = Date.now();
 
+  const hdr = await pool
+    .request()
+    .input("id", sql.BigInt, trId)
+    .query(`
+      SELECT Id, Title, Key2, Key3
+      FROM dbo.MakeOverTransactions WITH (NOLOCK)
+      WHERE Id = @id
+    `);
+  if (!hdr.recordset[0]) {
+    throw new Error(`تراکنش #${trId} یافت نشد`);
+  }
+
   if (isCalcDraftEnabled()) {
     try {
       await labExecProc("ClearYaraneDraft", { trId });
@@ -1078,9 +1090,6 @@ export async function labCancelYaraneTransaction(
       /* empty draft ok */
     }
   }
-  const { deleteMohebReturns } = await import("@/lib/lab/moheb-return");
-  await deleteMohebReturns("yarane", trId);
-  await deleteSavedMultiSupplyPersons(trId);
   const draftDel = await pool
     .request()
     .input("id", sql.Int, trId)
@@ -1094,18 +1103,6 @@ export async function labCancelYaraneTransaction(
       SELECT @cnt AS cnt;
     `);
   const draftDeleted = Number(draftDel.recordset?.[0]?.cnt || 0);
-
-  const hdr = await pool
-    .request()
-    .input("id", sql.BigInt, trId)
-    .query(`
-      SELECT Id, Title, Key2, Key3
-      FROM dbo.MakeOverTransactions WITH (NOLOCK)
-      WHERE Id = @id
-    `);
-  if (!hdr.recordset[0]) {
-    throw new Error(`تراکنش #${trId} یافت نشد`);
-  }
   const beforePayed = Number(
     (
       await pool
@@ -1139,25 +1136,52 @@ export async function labCancelYaraneTransaction(
     ? delPayed.rowsAffected.reduce((a, b) => a + b, 0)
     : Number(delPayed.rowsAffected || 0);
 
+  const left = Number(
+    (
+      await pool
+        .request()
+        .input("id", sql.Int, trId)
+        .query(`
+          SELECT COUNT_BIG(*) AS c
+          FROM dbo.PayedMakeOvers WITH (NOLOCK)
+          WHERE TransactionId = @id
+        `)
+    ).recordset[0]?.c || 0,
+  );
+  if (left > 0) {
+    throw new Error(
+      `لغو ناقص: هنوز ${left} ردیف جدول اصلی مانده — برگشتی‌ها و هدر حذف نشد`,
+    );
+  }
+  const draftLeft = Number(
+    (
+      await pool
+        .request()
+        .input("id", sql.Int, trId)
+        .query(`
+          DECLARE @c bigint = 0;
+          IF OBJECT_ID(N'dbo.PayedMakeOvers_Draft', N'U') IS NOT NULL
+            SELECT @c = COUNT_BIG(*)
+            FROM dbo.PayedMakeOvers_Draft WITH (NOLOCK)
+            WHERE TransactionId = @id;
+          SELECT @c AS c;
+        `)
+    ).recordset[0]?.c || 0,
+  );
+  if (draftLeft > 0) {
+    throw new Error(
+      `لغو ناقص: هنوز ${draftLeft} ردیف پیش‌نویس مانده — برگشتی‌ها و هدر حذف نشد`,
+    );
+  }
+
+  const { deleteMohebReturns } = await import("@/lib/lab/moheb-return");
+  await deleteMohebReturns("yarane", trId);
+  await deleteSavedMultiSupplyPersons(trId);
+  const { deleteTxnPanelArtifacts } = await import("@/lib/lab/txn-panel-cleanup");
+  await deleteTxnPanelArtifacts("yarane", trId);
+
   let headerDeleted = false;
   if (deleteHeader) {
-    const left = Number(
-      (
-        await pool
-          .request()
-          .input("id", sql.Int, trId)
-          .query(`
-            SELECT COUNT_BIG(*) AS c
-            FROM dbo.PayedMakeOvers WITH (NOLOCK)
-            WHERE TransactionId = @id
-          `)
-      ).recordset[0]?.c || 0,
-    );
-    if (left > 0) {
-      throw new Error(
-        `لغو ناقص: هنوز ${left} ردیف PayedMakeOvers مانده — هدر حذف نشد`,
-      );
-    }
     const delHdr = await pool
       .request()
       .input("id", sql.BigInt, trId)

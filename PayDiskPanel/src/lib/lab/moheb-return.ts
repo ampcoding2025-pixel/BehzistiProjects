@@ -1975,8 +1975,199 @@ async function enrichYaraneMohebRows(
   const pool = await getReadPool();
   const centers = new Map<
     string,
-    { province: string; tel: string; address: string; email: string; nid: string; shebas: string[] }
+    {
+      title: string;
+      province: string;
+      tel: string;
+      address: string;
+      email: string;
+      nid: string;
+      shebas: string[];
+    }
   >();
+  const payIds = [
+    ...new Set(rows.map((row) => Number(row.payRowId) || 0).filter((id) => id > 0)),
+  ];
+  if (payIds.length) {
+    const idList = payIds.join(",");
+    const payReq = pool.request();
+    payReq.timeout = 120_000;
+    payReq.input("id", sql.Int, trId);
+    const payRs = await payReq.query(`
+      SELECT Id, CONVERT(nvarchar(20), CenterId) AS CenterId, 0 AS Src
+      FROM dbo.PayedMakeOvers_Draft WITH (NOLOCK)
+      WHERE TransactionId = @id AND Id IN (${idList})
+      UNION ALL
+      SELECT Id, CONVERT(nvarchar(20), CenterId) AS CenterId, 1 AS Src
+      FROM dbo.PayedMakeOvers WITH (NOLOCK)
+      WHERE TransactionId = @id AND Id IN (${idList})
+      ORDER BY Src
+    `);
+    const centerByPayId = new Map<number, string>();
+    for (const item of payRs.recordset as Array<Record<string, unknown>>) {
+      const payId = Number(item.Id) || 0;
+      const centerId = String(item.CenterId ?? "").trim();
+      if (payId > 0 && centerId && !centerByPayId.has(payId)) {
+        centerByPayId.set(payId, centerId);
+      }
+    }
+    for (const row of rows) {
+      const payId = Number(row.payRowId) || 0;
+      const centerId = payId ? centerByPayId.get(payId) : "";
+      if (centerId) row.centerId = centerId;
+    }
+  }
+  const titleRows = rows.filter((row) => !centerIdFromMohebRow(row));
+  const titles = [
+    ...new Set(
+      titleRows
+        .map((row) => String(row.supplyOrCenter || "").trim())
+        .filter((title) => title && !/^\d+$/.test(title)),
+    ),
+  ];
+  if (titles.length) {
+    const titleReq = pool.request();
+    titleReq.timeout = 120_000;
+    const titleRs = await titleReq.query(`
+      SELECT
+        CONVERT(nvarchar(20), cntr.CenterId) AS CenterId,
+        LTRIM(RTRIM(ISNULL(cntr.CenterTitle, N''))) AS CenterTitle
+      FROM dbo.Center AS cntr WITH (NOLOCK)
+      WHERE LTRIM(RTRIM(ISNULL(cntr.CenterTitle, N''))) IN (${titles
+        .map((title) => `N'${title.replace(/'/g, "''")}'`)
+        .join(",")})
+    `);
+    const idsByTitle = new Map<string, string[]>();
+    for (const item of titleRs.recordset as Array<Record<string, unknown>>) {
+      const title = String(item.CenterTitle ?? "").trim();
+      const centerId = String(item.CenterId ?? "").trim();
+      if (!title || !centerId) continue;
+      const list = idsByTitle.get(title) || [];
+      list.push(centerId);
+      idsByTitle.set(title, list);
+    }
+    for (const row of titleRows) {
+      const title = String(row.supplyOrCenter || "").trim();
+      const hits = idsByTitle.get(title) || [];
+      if (hits.length === 1) row.centerId = hits[0];
+    }
+  }
+  const shebaRows = rows.filter((row) => !centerIdFromMohebRow(row));
+  const shebas = [
+    ...new Set(shebaRows.map((row) => shebaKey(row.sheba || row.account)).filter(Boolean)),
+  ];
+  if (shebas.length) {
+    const shebaReq = pool.request();
+    shebaReq.timeout = 120_000;
+    shebaReq.input("id", sql.Int, trId);
+    const shebaPred = `(
+      UPPER(REPLACE(${YARANE_SHEBA_SQL}, N' ', N'')) IN (${sqlInList(shebas)})
+      OR UPPER(REPLACE(LTRIM(RTRIM(ISNULL(cntr.Account, N''))), N' ', N'')) IN (${sqlInList(shebas)})
+      OR UPPER(REPLACE(LTRIM(RTRIM(ISNULL(cntr.IBN, N''))), N' ', N'')) IN (${sqlInList(shebas)})
+      OR UPPER(REPLACE(LTRIM(RTRIM(ISNULL(p.CenterAccount, N''))), N' ', N'')) IN (${sqlInList(shebas)})
+    )`;
+    const shebaRs = await shebaReq.query(`
+      SELECT
+        CONVERT(nvarchar(20), cntr.CenterId) AS CenterId,
+        LTRIM(RTRIM(ISNULL(cntr.CenterTitle, N''))) AS CenterTitle,
+        LTRIM(RTRIM(ISNULL(pr.ProvinceTitle, N''))) AS Province,
+        ${YARANE_SHEBA_SQL} AS Sheba,
+        LTRIM(RTRIM(ISNULL(cntr.Account, N''))) AS Account,
+        LTRIM(RTRIM(ISNULL(cntr.IBN, N''))) AS IBN,
+        LTRIM(RTRIM(ISNULL(p.CenterAccount, N''))) AS CenterAccount,
+        SUM(CONVERT(bigint, ISNULL(p.UniverseSubsidy, 0))) AS Money
+      FROM dbo.PayedMakeOvers_Draft AS p WITH (NOLOCK)
+      INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON cntr.CenterId = p.CenterId
+      LEFT JOIN dbo.City AS cit WITH (NOLOCK) ON cit.CityId = cntr.CityID
+      LEFT JOIN dbo.Province AS pr WITH (NOLOCK) ON pr.ProvinceId = cit.ProvinceId
+      WHERE p.TransactionId = @id AND ${shebaPred}
+      GROUP BY
+        cntr.CenterId, cntr.CenterTitle, pr.ProvinceTitle,
+        cntr.Account, cntr.IBN, p.CenterAccount
+      UNION ALL
+      SELECT
+        CONVERT(nvarchar(20), cntr.CenterId) AS CenterId,
+        LTRIM(RTRIM(ISNULL(cntr.CenterTitle, N''))) AS CenterTitle,
+        LTRIM(RTRIM(ISNULL(pr.ProvinceTitle, N''))) AS Province,
+        ${YARANE_SHEBA_SQL} AS Sheba,
+        LTRIM(RTRIM(ISNULL(cntr.Account, N''))) AS Account,
+        LTRIM(RTRIM(ISNULL(cntr.IBN, N''))) AS IBN,
+        LTRIM(RTRIM(ISNULL(p.CenterAccount, N''))) AS CenterAccount,
+        SUM(CONVERT(bigint, ISNULL(p.UniverseSubsidy, 0))) AS Money
+      FROM dbo.PayedMakeOvers AS p WITH (NOLOCK)
+      INNER JOIN dbo.Center AS cntr WITH (NOLOCK) ON cntr.CenterId = p.CenterId
+      LEFT JOIN dbo.City AS cit WITH (NOLOCK) ON cit.CityId = cntr.CityID
+      LEFT JOIN dbo.Province AS pr WITH (NOLOCK) ON pr.ProvinceId = cit.ProvinceId
+      WHERE p.TransactionId = @id AND ${shebaPred}
+        AND NOT EXISTS (
+          SELECT 1 FROM dbo.PayedMakeOvers_Draft AS d WITH (NOLOCK)
+          WHERE d.TransactionId = @id
+        )
+      GROUP BY
+        cntr.CenterId, cntr.CenterTitle, pr.ProvinceTitle,
+        cntr.Account, cntr.IBN, p.CenterAccount
+    `);
+    type ShebaCenterHit = { title: string; province: string; money: number };
+    const disketteHits = new Map<string, Map<string, ShebaCenterHit>>();
+    const looseHits = new Map<string, Map<string, ShebaCenterHit>>();
+    const addHit = (
+      bag: Map<string, Map<string, ShebaCenterHit>>,
+      key: string,
+      centerId: string,
+      hit: ShebaCenterHit,
+    ) => {
+      if (!key || !shebas.includes(key)) return;
+      const centersForSheba = bag.get(key) || new Map<string, ShebaCenterHit>();
+      const prev = centersForSheba.get(centerId);
+      centersForSheba.set(centerId, {
+        title: hit.title || prev?.title || "",
+        province: hit.province || prev?.province || "",
+        money: (prev?.money || 0) + hit.money,
+      });
+      bag.set(key, centersForSheba);
+    };
+    for (const item of shebaRs.recordset as Array<Record<string, unknown>>) {
+      const centerId = String(item.CenterId ?? "").trim();
+      if (!centerId) continue;
+      const hit = {
+        title: String(item.CenterTitle ?? "").trim(),
+        province: String(item.Province ?? "").trim(),
+        money: Number(item.Money) || 0,
+      };
+      addHit(disketteHits, shebaKey(item.Sheba), centerId, hit);
+      const looseKeys = new Set(
+        [item.Account, item.IBN, item.CenterAccount].map((raw) => shebaKey(raw)).filter(Boolean),
+      );
+      for (const key of looseKeys) addHit(looseHits, key, centerId, hit);
+    }
+    for (const row of shebaRows) {
+      const key = shebaKey(row.sheba || row.account);
+      if (!key) continue;
+      const hits = disketteHits.get(key)?.size ? disketteHits.get(key)! : looseHits.get(key);
+      if (!hits?.size) continue;
+      const money = Number(row.money) || 0;
+      const moneyHits = [...hits.entries()].filter(([, hit]) => hit.money === money);
+      const chosen =
+        hits.size === 1
+          ? [...hits.entries()][0]
+          : moneyHits.length === 1
+            ? moneyHits[0]
+            : undefined;
+      if (chosen) {
+        const [centerId, hit] = chosen;
+        row.centerId = centerId;
+        if (!String(row.supplyOrCenter || "").trim()) {
+          row.supplyOrCenter = hit.title ? `${centerId} · ${hit.title}` : centerId;
+        }
+        if (hit.province) row.province = hit.province;
+        continue;
+      }
+      const provinces = [
+        ...new Set([...hits.values()].map((hit) => hit.province).filter(Boolean)),
+      ];
+      if (provinces.length === 1) row.province = provinces[0];
+    }
+  }
   if (payTable) {
     const centerIds = [
       ...new Set(rows.map((row) => centerIdFromMohebRow(row)).filter(Boolean)),
@@ -2006,6 +2197,7 @@ async function enrichYaraneMohebRows(
     const rs = await req.query(`
       SELECT
         CONVERT(nvarchar(20), cntr.CenterId) AS CenterId,
+        LTRIM(RTRIM(ISNULL(cntr.CenterTitle, N''))) AS CenterTitle,
         LTRIM(RTRIM(ISNULL(pr.ProvinceTitle, N''))) AS Province,
         LTRIM(RTRIM(ISNULL(cntr.Tel, N''))) AS Tel,
         LTRIM(RTRIM(ISNULL(cntr.Address, N''))) AS Address,
@@ -2020,13 +2212,56 @@ async function enrichYaraneMohebRows(
       WHERE p.TransactionId = @id
         ${scopePred ? `AND (${scopePred})` : ""}
       GROUP BY
-        cntr.CenterId, pr.ProvinceTitle, cntr.Tel, cntr.Address, cntr.Email,
+        cntr.CenterId, cntr.CenterTitle, pr.ProvinceTitle, cntr.Tel, cntr.Address, cntr.Email,
         cntr.NationalId, cntr.Account, cntr.IBN
     `);
     for (const row of rs.recordset as Array<Record<string, unknown>>) {
       const id = String(row.CenterId ?? "").trim();
       if (!id) continue;
       centers.set(id, {
+        title: contactPart(row.CenterTitle),
+        province: contactPart(row.Province),
+        tel: contactPart(row.Tel),
+        address: contactPart(row.Address),
+        email: contactPart(row.Email),
+        nid: digits(row.NationalId),
+        shebas: [extractSheba(row.Account), extractSheba(row.IBN)].filter(Boolean),
+      });
+    }
+  }
+  const missingCenterIds = [
+    ...new Set(
+      rows
+        .map((row) => centerIdFromMohebRow(row))
+        .filter((id) => id && !centers.has(id)),
+    ),
+  ];
+  if (missingCenterIds.length) {
+    const centerReq = pool.request();
+    centerReq.timeout = 120_000;
+    const centerRs = await centerReq.query(`
+      SELECT
+        CONVERT(nvarchar(20), cntr.CenterId) AS CenterId,
+        LTRIM(RTRIM(ISNULL(cntr.CenterTitle, N''))) AS CenterTitle,
+        LTRIM(RTRIM(ISNULL(pr.ProvinceTitle, N''))) AS Province,
+        LTRIM(RTRIM(ISNULL(cntr.Tel, N''))) AS Tel,
+        LTRIM(RTRIM(ISNULL(cntr.Address, N''))) AS Address,
+        LTRIM(RTRIM(ISNULL(cntr.Email, N''))) AS Email,
+        LTRIM(RTRIM(ISNULL(cntr.NationalId, N''))) AS NationalId,
+        LTRIM(RTRIM(ISNULL(cntr.Account, N''))) AS Account,
+        LTRIM(RTRIM(ISNULL(cntr.IBN, N''))) AS IBN
+      FROM dbo.Center AS cntr WITH (NOLOCK)
+      LEFT JOIN dbo.City AS cit WITH (NOLOCK) ON cit.CityId = cntr.CityID
+      LEFT JOIN dbo.Province AS pr WITH (NOLOCK) ON pr.ProvinceId = cit.ProvinceId
+      WHERE CONVERT(nvarchar(20), cntr.CenterId) IN (${missingCenterIds
+        .map((id) => `N'${id.replace(/'/g, "")}'`)
+        .join(",")})
+    `);
+    for (const row of centerRs.recordset as Array<Record<string, unknown>>) {
+      const id = String(row.CenterId ?? "").trim();
+      if (!id || centers.has(id)) continue;
+      centers.set(id, {
+        title: contactPart(row.CenterTitle),
         province: contactPart(row.Province),
         tel: contactPart(row.Tel),
         address: contactPart(row.Address),
@@ -2050,11 +2285,14 @@ async function enrichYaraneMohebRows(
     }
     const center = centerId ? centers.get(centerId) : undefined;
     row.centerId = centerId;
-    row.province = center?.province || "";
+    row.province = center?.province || row.province || "";
     row.tel = center?.tel || "";
     row.address = center?.address || "";
     row.email = center?.email || "";
     row.reviewStep = centerId ? marks.get(centerId) || "" : "";
+    if (centerId && !String(row.supplyOrCenter || "").trim()) {
+      row.supplyOrCenter = center?.title ? `${centerId} · ${center.title}` : centerId;
+    }
   }
 }
 
@@ -2403,9 +2641,11 @@ export async function applyMohebErrorFile(opts: {
   const { loadDiskettePartitionKeys, partFromFilename, assignMohebParts, markMohebPartsRejected } =
     await import("@/lib/lab/diskette-partition");
   const storedPartition = await loadDiskettePartitionKeys(family, trId).catch(() => null);
+  const { loadMohebPartSize } = await import("@/lib/lab/moheb-part-size");
+  const configuredPartSize = await loadMohebPartSize();
   const partSize = Math.max(
     0,
-    Math.floor(Number(storedPartition?.partSize || opts.partSize) || 0),
+    Math.floor(Number(storedPartition?.partSize || configuredPartSize) || 0),
   );
   const partNo = Math.max(0, Math.floor(Number(opts.partNo) || 0));
   const joinOpts: DisketteJoinOpts = {
@@ -2750,7 +2990,49 @@ export async function decideMohebReturnRow(opts: {
   if (!targetAllowsWrites()) throw new Error("ثبت اقدام برگشتی محب روی این پایگاه مجاز نیست");
   await ensureMohebReturnSchema();
 
+  const liveHas =
+    opts.family === "mostamari"
+      ? await mostamariLiveHasRows(trId)
+      : await yaraneLiveHasRows(trId);
+
   const pool = await getWritePool();
+  const found = await pool
+    .request()
+    .input("returnId", sql.BigInt, returnId)
+    .input("family", sql.NVarChar, opts.family)
+    .input("trId", sql.Int, trId)
+    .query(`
+      SELECT Matched, PayRowId
+      FROM ${RETURN_TABLE} WITH (NOLOCK)
+      WHERE Id = @returnId AND Family = @family AND TransactionId = @trId
+    `);
+  const foundRow = found.recordset[0] as
+    | { Matched?: boolean; PayRowId?: number | null }
+    | undefined;
+  if (!foundRow) throw new Error("ردیف برگشتی محب پیدا نشد");
+
+  if (!foundRow.Matched || foundRow.PayRowId == null) {
+    await pool
+      .request()
+      .input("returnId", sql.BigInt, returnId)
+      .input("family", sql.NVarChar, opts.family)
+      .input("trId", sql.Int, trId)
+      .input("decision", sql.NVarChar, opts.decision)
+      .input("actor", sql.NVarChar, String(opts.actor || "").slice(0, 100))
+      .query(`
+        UPDATE ${RETURN_TABLE}
+        SET DecisionStatus = @decision, DecisionBy = @actor
+        WHERE Id = @returnId AND Family = @family AND TransactionId = @trId
+      `);
+    return {
+      affected: 0,
+      message:
+        opts.decision === "approved"
+          ? "ردیف رفع شد. این برگشتی به لیست پرداخت وصل نیست و خطای محب نگه داشته شد"
+          : "ردیف از پرداخت حذف شد و خطای محب در سابقه ماند",
+    };
+  }
+
   const req = pool.request();
   req.timeout = 180_000;
   req.input("returnId", sql.BigInt, returnId);
@@ -2758,6 +3040,7 @@ export async function decideMohebReturnRow(opts: {
   req.input("trId", sql.Int, trId);
   req.input("decision", sql.NVarChar, opts.decision);
   req.input("actor", sql.NVarChar, String(opts.actor || "").slice(0, 100));
+  req.input("writeLive", sql.Bit, liveHas ? 1 : 0);
 
   let actionSql: string;
   if (opts.family === "yarane") {
@@ -2790,7 +3073,7 @@ export async function decideMohebReturnRow(opts: {
 
       IF @decision = N'approved'
       BEGIN
-        IF @fromDraft = 1
+        IF @writeLive = 1 AND @fromDraft = 1
         BEGIN
           INSERT INTO ${YARANE_LIVE} (
             PersonId, UserRegistrarId, RegistrationDateTime,
@@ -2837,7 +3120,7 @@ export async function decideMohebReturnRow(opts: {
           SET @affected = @@ROWCOUNT;
         END
       END
-      ELSE
+      ELSE IF @writeLive = 1
       BEGIN
         DELETE FROM ${YARANE_LIVE}
         WHERE TransactionId = @trId AND CenterId = @centerId;
@@ -2856,7 +3139,7 @@ export async function decideMohebReturnRow(opts: {
 
       IF @decision = N'approved'
       BEGIN
-        IF @fromDraft = 1
+        IF @writeLive = 1 AND @fromDraft = 1
         BEGIN
           INSERT INTO ${MOSTAMARI_LIVE} (
             PersonId, FamilyCount, SupplyLocationId, BankId,
@@ -2879,13 +3162,13 @@ export async function decideMohebReturnRow(opts: {
             );
           SET @affected = @@ROWCOUNT;
         END
-        ELSE IF NOT EXISTS (
+        ELSE IF @writeLive = 1 AND NOT EXISTS (
           SELECT 1 FROM ${MOSTAMARI_LIVE} WITH (UPDLOCK, HOLDLOCK)
           WHERE Id = @payRowId AND TransactionId = @trId
         )
           THROW 50000, N'ردیف پرداخت در پیش‌نویس یا جدول اصلی پیدا نشد', 1;
       END
-      ELSE
+      ELSE IF @writeLive = 1
       BEGIN
         IF @fromDraft = 1
         BEGIN
@@ -2945,8 +3228,12 @@ export async function decideMohebReturnRow(opts: {
     affected,
     message:
       opts.decision === "approved"
-        ? `ردیف تایید شد و ${affected.toLocaleString("fa-IR")} ردیف به جدول اصلی افزوده شد`
-        : `${affected.toLocaleString("fa-IR")} ردیف از جدول اصلی حذف شد و برگشتی در تاریخچه ماند`,
+        ? liveHas
+          ? `ردیف رفع شد و ${affected.toLocaleString("fa-IR")} ردیف به جدول اصلی افزوده شد. خطای محب نگه داشته شد`
+          : "ردیف رفع شد و در پیش‌نویس و دانلود دیسکت می‌آید. نوشتن جدول اصلی با ارسال حواله محب انجام می‌شود. خطای محب نگه داشته شد"
+        : liveHas
+          ? `${affected.toLocaleString("fa-IR")} ردیف از پرداخت حذف شد و خطای محب در سابقه ماند`
+          : "ردیف از پرداخت حذف شد و خطای محب در سابقه ماند",
   };
 }
 

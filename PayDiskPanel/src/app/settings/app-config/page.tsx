@@ -9,6 +9,7 @@ export default function AppConfigPage() {
   const [users, setUsers] = useState<Record<string, unknown>[]>([]);
   const [secrets, setSecrets] = useState<Record<string, unknown>[]>([]);
   const [settings, setSettings] = useState<Record<string, unknown>[]>([]);
+  const [mohebPartSize, setMohebPartSize] = useState(19500);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,6 +28,11 @@ export default function AppConfigPage() {
       setUsers((data.users || []) as Record<string, unknown>[]);
       setSecrets((data.secrets || []) as Record<string, unknown>[]);
       setSettings((data.settings || []) as Record<string, unknown>[]);
+      const partRes = await fetch("/api/settings/moheb-part-size");
+      const partData = await partRes.json().catch(() => ({}));
+      if (partRes.ok && partData.ok && Number(partData.partSize) > 0) {
+        setMohebPartSize(Math.floor(Number(partData.partSize)));
+      }
     } catch {
       setError("خطای شبکه");
     } finally {
@@ -37,6 +43,31 @@ export default function AppConfigPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  async function saveMohebPartSize() {
+    setBusy(true);
+    setMsg(null);
+    setError(null);
+    try {
+      const res = await fetch("/api/settings/moheb-part-size", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ partSize: mohebPartSize }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        setError(data.message || "ذخیره اندازه پارتیشن ناموفق بود");
+        return;
+      }
+      setMohebPartSize(Math.floor(Number(data.partSize) || mohebPartSize));
+      setMsg(data.message || "ذخیره شد");
+      await load();
+    } catch {
+      setError("خطای شبکه");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function seedSecrets() {
     setBusy(true);
@@ -158,6 +189,33 @@ export default function AppConfigPage() {
               return undefined;
             }}
           />
+        </div>
+
+        <div className="panel p-5 space-y-3">
+          <h2 className="font-semibold">اندازه پارتیشن محب</h2>
+          <p className="text-xs text-[var(--ink-soft)] leading-6">
+            پیش‌فرض دانلود قالب محب. کاربران این عدد را در دانلود عوض نمی‌کنند.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="number"
+              min={1}
+              max={20000}
+              className="w-32 rounded-lg border border-[var(--line)] px-2 py-1.5 bg-white"
+              value={mohebPartSize || ""}
+              onChange={(e) =>
+                setMohebPartSize(Math.max(0, Math.floor(Number(e.target.value) || 0)))
+              }
+            />
+            <button
+              type="button"
+              className="btn btn-primary text-xs"
+              disabled={busy || mohebPartSize < 1}
+              onClick={() => void saveMohebPartSize()}
+            >
+              ذخیره
+            </button>
+          </div>
         </div>
 
         <div className="panel p-5 space-y-3">

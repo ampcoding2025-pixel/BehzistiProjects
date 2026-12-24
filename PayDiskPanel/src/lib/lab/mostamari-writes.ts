@@ -1952,7 +1952,6 @@ export async function labCancelMostamariTransaction(
   if (!hdr.recordset[0]) {
     throw new Error(`تراکنش #${trId} یافت نشد`);
   }
-  const returnsDeleted = await deleteMohebReturns("mostamari", trId);
   const draftDel = await pool
     .request()
     .input("id", sql.Int, trId)
@@ -1989,6 +1988,42 @@ export async function labCancelMostamariTransaction(
   const payedDeleted = Array.isArray(delPayed.rowsAffected)
     ? delPayed.rowsAffected.reduce((a, b) => a + b, 0)
     : Number(delPayed.rowsAffected || 0);
+
+  const left = Number(
+    (
+      await pool
+        .request()
+        .input("id", sql.Int, trId)
+        .query(`
+          SELECT COUNT_BIG(*) AS c
+          FROM dbo.PayedContinusPayment WITH (NOLOCK)
+          WHERE TransactionId = @id
+        `)
+    ).recordset[0]?.c || 0,
+  );
+  const draftLeft = Number(
+    (
+      await pool
+        .request()
+        .input("id", sql.Int, trId)
+        .query(`
+          DECLARE @c bigint = 0;
+          IF OBJECT_ID(N'dbo.PayedContinusPayment_Draft', N'U') IS NOT NULL
+            SELECT @c = COUNT_BIG(*)
+            FROM dbo.PayedContinusPayment_Draft WITH (NOLOCK)
+            WHERE TransactionId = @id;
+          SELECT @c AS c;
+        `)
+    ).recordset[0]?.c || 0,
+  );
+  if (left > 0 || draftLeft > 0) {
+    throw new Error(
+      `لغو ناقص: هنوز ${left} ردیف جدول اصلی و ${draftLeft} ردیف پیش‌نویس مانده — برگشتی‌ها و هدر حذف نشد`,
+    );
+  }
+  const returnsDeleted = await deleteMohebReturns("mostamari", trId);
+  const { deleteTxnPanelArtifacts } = await import("@/lib/lab/txn-panel-cleanup");
+  await deleteTxnPanelArtifacts("mostamari", trId);
 
   let headerDeleted = false;
   if (deleteHeader) {

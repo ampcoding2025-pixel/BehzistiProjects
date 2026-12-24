@@ -1,5 +1,30 @@
 export type KnowledgeSource = "faq" | "circular" | "law";
 
+/** Publication lifecycle for governed knowledge (RFP knowledge ops). */
+export type KnowledgeLifecycleStatus =
+  | "draft"
+  | "in_review"
+  | "approved"
+  | "published"
+  | "deprecated"
+  | "revoked";
+
+export type KnowledgeGovernance = {
+  status: KnowledgeLifecycleStatus;
+  version?: string;
+  documentNumber?: string;
+  issuer?: string;
+  effectiveFrom?: string;
+  effectiveTo?: string;
+  categoryIds?: string[];
+  owner?: string;
+  reviewedAt?: string;
+  publishedAt?: string;
+  revokedAt?: string;
+  /** Historical / unvalidated imports (e.g. Didban) */
+  validity?: "authoritative" | "available_unvalidated" | "unknown";
+};
+
 export type KnowledgeDoc = {
   id: string;
   source: KnowledgeSource;
@@ -8,12 +33,34 @@ export type KnowledgeDoc = {
   tags: string[];
   /** Apps that can use this doc; empty / ["*"] = all apps */
   appIds?: string[];
+  /** Document-category ACL (empty = unrestricted within app scope) */
+  categoryIds?: string[];
+  governance: KnowledgeGovernance;
   meta?: Record<string, string>;
 };
 
 export type RetrievedChunk = {
   doc: KnowledgeDoc;
   score: number;
+  /** 0-based index within the parent doc after traditional chunking */
+  chunkIndex?: number;
+  /** Matched passage (preferred over full `doc.text` for answers/context) */
+  chunkText?: string;
+};
+
+/** Structured citation returned with answers (RFP-grade fields when present). */
+export type AnswerCitation = {
+  id: string;
+  title: string;
+  source: KnowledgeSource;
+  score: number;
+  documentNumber?: string;
+  issuer?: string;
+  version?: string;
+  date?: string;
+  status: KnowledgeLifecycleStatus;
+  validity?: KnowledgeGovernance["validity"];
+  excerpt?: string;
 };
 
 export type ChatRole = "user" | "assistant" | "system" | "agent";
@@ -23,8 +70,12 @@ export type ChatMessage = {
   role: ChatRole;
   content: string;
   createdAt: string;
-  sources?: Array<{ id: string; title: string; source: KnowledgeSource; score: number }>;
+  sources?: AnswerCitation[];
   confidence?: number;
+  /** Optional process chart (e.g. ICF commission workflow) */
+  workflow?: import("@/lib/workflows").WorkflowChart | null;
+  /** Live Didban request progress (passed / current / remaining steps) */
+  requestProgress?: import("@/lib/didban/cookie-workflow").RequestProgress | null;
 };
 
 export type SessionStatus = "bot" | "waiting_agent" | "with_agent" | "closed";
@@ -42,9 +93,39 @@ export type AccessPermission =
   | "closeConversation"
   | "manageTeam"
   | "manageDepartment"
-  | "manageSettings";
+  | "manageSettings"
+  /** Knowledge governance: edit drafts / OCR review */
+  | "knowledgeReview"
+  /** Knowledge governance: approve in_review → approved */
+  | "knowledgeApprove"
+  /** Knowledge governance: publish / deprecate / revoke */
+  | "knowledgePublish"
+  /** App admin: assign roles to SSO users */
+  | "manageUsers";
 
 export type MemberAccess = Record<AccessPermission, boolean>;
+
+/**
+ * One node in a department's organizational hierarchy.
+ * Access/sharing cascades: ancestors see descendants' shared files;
+ * sharing to a node grants that node and its subtree.
+ */
+export type DepartmentOrgNode = {
+  id: string;
+  parentId: string | null;
+  name: string;
+  /** Optional title/role label for this level (e.g. مدیر کل، کارشناس) */
+  title?: string;
+  /**
+   * Org unit kind for chart shapes/colors
+   * (ORGANIZATION | GENERAL_DEPT | DEPUTY | DEPARTMENT | OFFICE | GROUP | CENTER | …)
+   */
+  kind?: string;
+  /** Agent / SSO keys assigned to this node */
+  memberIds?: string[];
+  /** Sort order among siblings */
+  sortOrder?: number;
+};
 
 export type Department = {
   id: string;
@@ -54,6 +135,8 @@ export type Department = {
   aiEnabled?: boolean;
   /** Colleague ids that belong to this department (can overlap across departments) */
   memberIds?: string[];
+  /** Organizational hierarchy for access & file sharing within the department */
+  orgTree?: DepartmentOrgNode[];
 };
 
 export type Team = {
@@ -61,6 +144,26 @@ export type Team = {
   departmentId: string;
   name: string;
   description?: string;
+  /** Team admin agent/SSO keys (can share files for the team) */
+  adminIds?: string[];
+  /** Members (agent ids / SSO keys) */
+  memberIds?: string[];
+  /** Extra departments this cross-department team spans */
+  linkedDepartmentIds?: string[];
+};
+
+/** Who a knowledge upload is shared with */
+export type KnowledgeShareTarget = {
+  /** `all` = every authenticated user can see the file */
+  type: "user" | "team" | "role" | "department" | "org_node" | "all";
+  id: string;
+  label?: string;
+  /** Owning department when type is org_node (for display + ACL resolve) */
+  departmentId?: string;
+  /** For org_node: grant this node only, or node+subtree (default subtree) */
+  cascade?: "node" | "subtree" | "ancestors";
+  sharedAt?: string;
+  sharedBy?: string;
 };
 
 export type LiveAgent = {
@@ -115,10 +218,18 @@ export type ChatSession = {
   teamName?: string;
   /** How this conversation was assigned */
   assignedBy?: "manual" | "automatic" | "claim";
+  /**
+   * Bearer for public widget read/continue (Phase 1).
+   * Required on GET/POST unless caller is an authenticated operator.
+   */
+  accessKey?: string;
+  /** Runtime state for chat skills (collect, tickets, …) */
+  skillState?: import("@/lib/skills/types").SessionSkillState;
 };
 
 export type ChatApiResponse = {
   sessionId: string;
+  accessKey?: string;
   message: ChatMessage;
   status: SessionStatus;
   handoffSuggested: boolean;

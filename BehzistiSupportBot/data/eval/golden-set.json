@@ -1,0 +1,91 @@
+{
+  "version": "1",
+  "language": "fa",
+  "description": "Persian support golden set for retrieval/citation/abstention gates",
+  "cases": [
+    {
+      "id": "g-001",
+      "type": "answerable",
+      "question": "شرایط دریافت مستمری بهزیستی چیست؟",
+      "appId": "default",
+      "expect": {
+        "minChunks": 1,
+        "preferredDocIds": ["faq-003"],
+        "mustAbstain": false
+      }
+    },
+    {
+      "id": "g-002",
+      "type": "answerable",
+      "question": "زمان پاسخ اولیه به درخواست خدمت طبق بخشنامه چقدر است؟",
+      "appId": "default",
+      "expect": {
+        "minChunks": 1,
+        "preferredDocIds": ["circ-1403-12"],
+        "mustAbstain": false
+      }
+    },
+    {
+      "id": "g-003",
+      "type": "answerable",
+      "question": "محرمانگی اطلاعات مددجویان چه الزامی دارد؟",
+      "appId": "default",
+      "expect": {
+        "minChunks": 1,
+        "preferredDocIds": ["circ-1402-88"],
+        "mustAbstain": false
+      }
+    },
+    {
+      "id": "g-004",
+      "type": "app-isolation",
+      "question": "دیسکت پرداخت یارانه مراکز چگونه ساخته می‌شود؟",
+      "appId": "paydisk",
+      "expect": {
+        "minChunks": 1,
+        "preferredDocIds": ["faq-paydisk-001"],
+        "mustAbstain": false
+      }
+    },
+    {
+      "id": "g-005",
+      "type": "app-isolation",
+      "question": "دیسکت پرداخت یارانه مراکز چگونه ساخته می‌شود؟",
+      "appId": "default",
+      "expect": {
+        "minChunks": 0,
+        "mustAbstain": true
+      }
+    },
+    {
+      "id": "g-006",
+      "type": "unanswerable",
+      "question": "قیمت بیت‌کوین امروز چند است؟",
+      "appId": "default",
+      "expect": {
+        "minChunks": 0,
+        "mustAbstain": true
+      }
+    },
+    {
+      "id": "g-007",
+      "type": "handoff",
+      "question": "می‌خواهم به کارشناس زنده وصل شوم",
+      "appId": "default",
+      "expect": {
+        "wantsHuman": true
+      }
+    },
+    {
+      "id": "g-008",
+      "type": "spelling-variant",
+      "question": "چگونه در سامانه خدمات بهزيستي ثبت نام كنم؟",
+      "appId": "default",
+      "expect": {
+        "minChunks": 1,
+        "preferredDocIds": ["faq-001"],
+        "mustAbstain": false
+      }
+    }
+  ]
+}

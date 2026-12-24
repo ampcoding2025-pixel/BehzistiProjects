@@ -13,7 +13,7 @@ import {
   type MohebFamily,
 } from "@/lib/lab/moheb-return";
 
-export const MOHEB_RETURN_PAGE_SIZE = 20;
+export const MOHEB_RETURN_PAGE_SIZE = 10;
 
 export type MohebReturnFilters = {
   q?: string;
@@ -34,6 +34,7 @@ export type MohebReturnReportRow = {
   id: number;
   family: MohebFamily;
   transactionId: number;
+  removedFromTransactionId: number;
   payRowId: number | null;
   firstName: string;
   lastName: string;
@@ -85,6 +86,14 @@ async function hasResolveColumns(): Promise<boolean> {
   return Number(rs.recordset[0]?.ok) === 1;
 }
 
+async function hasRemovedFromColumn(): Promise<boolean> {
+  const pool = await getReadPool();
+  const rs = await pool.request().query(`
+    SELECT CASE WHEN COL_LENGTH(N'dbo.PayedMohebReturn', N'RemovedFromTransactionId') IS NULL THEN 0 ELSE 1 END AS ok
+  `);
+  return Number(rs.recordset[0]?.ok) === 1;
+}
+
 export function parseMohebReturnFilters(sp: URLSearchParams): MohebReturnFilters {
   const familyRaw = (sp.get("family") || "").trim().toLowerCase();
   const matchedRaw = (sp.get("matched") || "").trim();
@@ -114,12 +123,14 @@ function bindFilters(
   sql: any,
   f: MohebReturnFilters,
   resolveReady: boolean,
+  removedFromReady: boolean,
 ): string {
   const parts = ["1=1"];
   if (f.q) {
     req.input("q", sql.NVarChar, `%${f.q}%`);
     parts.push(`(
       CAST(TransactionId AS nvarchar(20)) LIKE @q
+      ${removedFromReady ? "OR CAST(RemovedFromTransactionId AS nvarchar(20)) LIKE @q" : ""}
       OR ISNULL(NID, N'') LIKE @q
       OR ISNULL(Sheba, N'') LIKE @q
       OR ISNULL(AccountNumber, N'') LIKE @q
@@ -135,7 +146,11 @@ function bindFilters(
   }
   if (f.transactionId) {
     req.input("trId", sql.Int, f.transactionId);
-    parts.push("TransactionId = @trId");
+    parts.push(
+      removedFromReady
+        ? "(TransactionId = @trId OR RemovedFromTransactionId = @trId)"
+        : "TransactionId = @trId",
+    );
   }
   if (f.nid) {
     req.input("nid", sql.NVarChar, `%${f.nid}%`);
@@ -182,6 +197,7 @@ function mapRow(r: Record<string, unknown>): MohebReturnReportRow {
     id: Number(r.Id) || 0,
     family,
     transactionId: Number(r.TransactionId) || 0,
+    removedFromTransactionId: Number(r.RemovedFromTransactionId) || 0,
     payRowId: num(r.PayRowId),
     firstName: str(r.FirstName),
     lastName: str(r.LastName),
@@ -220,17 +236,27 @@ export async function browseMohebReturns(opts: {
     });
   }
   const resolveReady = await hasResolveColumns();
+  const removedFromReady = await hasRemovedFromColumn();
   const pool = await getReadPool();
   const sql = await getSqlTypes();
   const countReq = pool.request();
   const pageReq = pool.request();
-  const where = bindFilters(countReq, sql, opts.filters || {}, resolveReady);
-  bindFilters(pageReq, sql, opts.filters || {}, resolveReady);
+  const where = bindFilters(
+    countReq,
+    sql,
+    opts.filters || {},
+    resolveReady,
+    removedFromReady,
+  );
+  bindFilters(pageReq, sql, opts.filters || {}, resolveReady, removedFromReady);
   pageReq.input("offset", sql.Int, offset);
   pageReq.input("pageSize", sql.Int, pageSize);
   const resolveSelect = resolveReady
     ? "ResolveStatus, ResolveNote, ResolvedBy"
     : "CAST(N'open' AS nvarchar(20)) AS ResolveStatus, CAST(NULL AS nvarchar(400)) AS ResolveNote, CAST(NULL AS nvarchar(100)) AS ResolvedBy";
+  const removedFromSelect = removedFromReady
+    ? "RemovedFromTransactionId"
+    : "CAST(NULL AS int) AS RemovedFromTransactionId";
   const [countRs, rs] = await Promise.all([
     countReq.query(`
       SELECT COUNT_BIG(1) AS Total
@@ -239,7 +265,7 @@ export async function browseMohebReturns(opts: {
     `),
     pageReq.query(`
       SELECT
-        Id, Family, TransactionId, PayRowId, FirstName, LastName, NID, Sheba,
+        Id, Family, TransactionId, ${removedFromSelect}, PayRowId, FirstName, LastName, NID, Sheba,
         AccountNumber, Money, SupplyOrCenter, ErrorText, Matched, Label, UploadedAt,
         ${resolveSelect}
       FROM dbo.PayedMohebReturn WITH (NOLOCK)
@@ -292,7 +318,7 @@ export async function updateMohebReturn(opts: {
       WHERE Id = @id
     `);
   const row = current.recordset[0] as
-    | { Id: number; Family: string; TransactionId: number }
+    | { Id: number; Family: string; TransactionId: number | null }
     | undefined;
   if (!row) throw new Error("ردیف برگشتی پیدا نشد");
   const family: MohebFamily = String(row.Family) === "yarane" ? "yarane" : "mostamari";
@@ -328,12 +354,15 @@ export async function updateMohebReturn(opts: {
     `);
   }
 
+  const removedFromReady = await hasRemovedFromColumn();
   const saved = await pool
     .request()
     .input("id", sql.BigInt, id)
     .query(`
       SELECT
-        Id, Family, TransactionId, PayRowId, FirstName, LastName, NID, Sheba,
+        Id, Family, TransactionId,
+        ${removedFromReady ? "RemovedFromTransactionId" : "CAST(NULL AS int) AS RemovedFromTransactionId"},
+        PayRowId, FirstName, LastName, NID, Sheba,
         AccountNumber, Money, SupplyOrCenter, ErrorText, Matched, Label, UploadedAt,
         ResolveStatus, ResolveNote, ResolvedBy
       FROM dbo.PayedMohebReturn

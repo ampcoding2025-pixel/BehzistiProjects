@@ -9,6 +9,7 @@ import type { MohebReturnReportRow } from "@/lib/reports/moheb-returns";
 
 const COLS = [
   "transactionId",
+  "removedFromTransactionId",
   "family",
   "firstName",
   "lastName",
@@ -23,6 +24,7 @@ const COLS = [
 
 const TITLES: Record<(typeof COLS)[number], string> = {
   transactionId: "تراکنش",
+  removedFromTransactionId: "حذف‌شده از تراکنش",
   family: "خانواده",
   firstName: "نام",
   lastName: "نام خانوادگی",
@@ -78,7 +80,7 @@ export function MohebReturnsPanel({
       try {
         const params = new URLSearchParams({
           page: String(opts?.page ?? page),
-          pageSize: "20",
+          pageSize: "10",
         });
         if (q.trim()) params.set("q", q.trim());
         if (family) params.set("family", family);
@@ -107,7 +109,7 @@ export function MohebReturnsPanel({
         const nextDrafts: Record<number, { trId: string; note: string }> = {};
         for (const row of next) {
           nextDrafts[row.id] = {
-            trId: String(row.transactionId || ""),
+            trId: row.transactionId ? String(row.transactionId) : "",
             note: row.resolveNote || "",
           };
         }
@@ -156,7 +158,10 @@ export function MohebReturnsPanel({
   }
 
   async function saveRow(row: MohebReturnReportRow, resolve: boolean) {
-    const draft = drafts[row.id] || { trId: String(row.transactionId), note: row.resolveNote };
+    const draft = drafts[row.id] || {
+      trId: row.transactionId ? String(row.transactionId) : "",
+      note: row.resolveNote,
+    };
     setSavingId(row.id);
     setError(null);
     setMsg(null);
@@ -166,7 +171,7 @@ export function MohebReturnsPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: row.id,
-          transactionId: Number(draft.trId),
+          ...(Number(draft.trId) > 0 ? { transactionId: Number(draft.trId) } : {}),
           resolveStatus: resolve ? "resolved" : row.resolveStatus === "resolved" ? "open" : row.resolveStatus,
           resolveNote: draft.note,
         }),
@@ -194,7 +199,7 @@ export function MohebReturnsPanel({
           <span dir="ltr" className="text-xs">
             dbo.PayedMohebReturn
           </span>
-          . شماره تراکنش را می‌توان اصلاح کرد و بعد از پیگیری، ردیف را رفع‌شده علامت زد.
+          . ردیف وصل‌نشده از تراکنش جدا می‌شود و شماره همان تراکنش در ستون حذف‌شده می‌ماند تا بعدا مشخص شود به کدام تراکنش تعلق دارد. شماره تراکنش را می‌توان اصلاح کرد و بعد از پیگیری، ردیف را رفع‌شده علامت زد.
         </p>
       </div>
 
@@ -302,6 +307,7 @@ export function MohebReturnsPanel({
           if (col === "sheba") return r.sheba || r.account || "—";
           if (col === "resolveStatus") return r.resolveStatus === "resolved" ? "رفع شده" : "باز";
           if (col === "transactionId") {
+            if (!r.transactionId) return "—";
             const href =
               r.family === "yarane"
                 ? `/request/new?family=yarane&trId=${r.transactionId}`
@@ -312,6 +318,10 @@ export function MohebReturnsPanel({
               </Link>
             );
           }
+          if (col === "removedFromTransactionId") {
+            if (!r.removedFromTransactionId) return "—";
+            return `#${r.removedFromTransactionId.toLocaleString("fa-IR")}`;
+          }
           return undefined;
         }}
       />
@@ -320,7 +330,10 @@ export function MohebReturnsPanel({
         <div className="space-y-2">
           <h3 className="text-sm font-semibold">تراکنش و رفع ردیف‌های همین صفحه</h3>
           {rows.map((row) => {
-            const draft = drafts[row.id] || { trId: String(row.transactionId), note: "" };
+            const draft = drafts[row.id] || {
+              trId: row.transactionId ? String(row.transactionId) : "",
+              note: "",
+            };
             return (
               <div
                 key={row.id}

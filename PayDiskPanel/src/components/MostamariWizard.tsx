@@ -362,6 +362,16 @@ export function MostamariWizard() {
     useState<MostamariExportFormat>("moheb-xlsx");
   const [exportBusy, setExportBusy] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [mohebWriteOpen, setMohebWriteOpen] = useState(false);
+  const [mohebPaySummary, setMohebPaySummary] = useState<{
+    unresolvedCount: number;
+    unresolvedMoney: number;
+    excludedRows: number;
+    excludedMoney: number;
+    payableRows: number;
+    payableMoney: number;
+  } | null>(null);
+  const mohebWriteConfirmed = useRef(false);
   const [bankModalOpen, setBankModalOpen] = useState(false);
   const [ibnChecked, setIbnChecked] = useState(false);
   const [ibnPage, setIbnPage] = useState(1);
@@ -830,7 +840,7 @@ export function MostamariWizard() {
     setExportBusy(true);
     setMsg(`دانلود «${fmtLabel}» (${scopeLabel}) شروع شد…`);
     const mohebXlsx = format === "moheb-xlsx";
-    const url = `/api/wizard/mostamari/export?trId=${trId}&format=${encodeURIComponent(format)}&ibn=${encodeURIComponent(ibnScope)}${mohebXlsx ? "&bundle=zip&partSize=20000" : ""}`;
+    const url = `/api/wizard/mostamari/export?trId=${trId}&format=${encodeURIComponent(format)}&ibn=${encodeURIComponent(ibnScope)}${mohebXlsx ? "&bundle=zip&partSize=19500" : ""}`;
     const fallback = mohebXlsx
       ? `mostamari-moheb-${trId}-parts.zip`
       : format === "person-report"
@@ -1023,6 +1033,33 @@ export function MostamariWizard() {
       .catch(() => setIsAdmin(false));
   }, [applyAllowedTypes]);
 
+  async function restoreShebaReview(id: number) {
+    try {
+      const [preRes, sayahRes] = await Promise.all([
+        fetch("/api/sayah/mostamari-preprocess", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "load", trId: id }),
+        }),
+        fetch("/api/sayah/mostamari-review", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "load", trId: id }),
+        }),
+      ]);
+      const pre = await preRes.json().catch(() => null);
+      const sayah = await sayahRes.json().catch(() => null);
+      if (pre?.ok && pre.saved) setPreprocessSaved(true);
+      if (sayah?.ok && sayah.preprocessSaved) setPreprocessSaved(true);
+      if (sayah?.ok && sayah.saved) {
+        setSayahChecked(true);
+        setSayahGateOk(!!sayah.gateOk);
+      }
+    } catch {
+      /* saved review flags stay unset until the step reloads them */
+    }
+  }
+
   const loadTxn = useCallback(async (id: number) => {
     setLoadingTxn(true);
     setError(null);
@@ -1046,6 +1083,10 @@ export function MostamariWizard() {
       }
       const h = data.header;
       setTrId(Number(h.Id));
+      setPreprocessSaved(false);
+      setSayahChecked(false);
+      setSayahGateOk(false);
+      void restoreShebaReview(Number(h.Id));
       setListLoaded(false);
       setListActionActive(null);
       setListRows([]);
@@ -1247,7 +1288,7 @@ export function MostamariWizard() {
     void (async () => {
       try {
         const res = await fetch(
-          `/api/wizard/moheb-return?family=mostamari&trId=${trId}`,
+          `/api/wizard/moheb-return?family=mostamari&trId=${trId}&summary=0`,
         );
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ok) {
@@ -1580,6 +1621,7 @@ export function MostamariWizard() {
               case "sayahMatch":
                 return (
                   !!skipped.sayahMatch ||
+                  sayahChecked ||
                   sayahGateOk ||
                   alreadyCalculated ||
                   approved
@@ -1952,10 +1994,7 @@ export function MostamariWizard() {
                 : "همه اشخاص حقیقی واجد شرایط این تراکنش، نه نمونه، با کد ملی و شبا بررسی می‌شوند."
             }
             onPrev={() => setStep("shebaPreprocess")}
-            nextDisabled={
-              !sayahChecked ||
-              (!sayahGateOk && !isAdmin && !skipped.sayahMatch && !approvedLocked)
-            }
+            nextDisabled={!sayahChecked && !skipped.sayahMatch && !approvedLocked}
             onNext={() => {
               if (!sayahGateOk && isAdmin && !approvedLocked) {
                 setSkipped((s) => ({ ...s, sayahMatch: true }));
@@ -2171,9 +2210,9 @@ export function MostamariWizard() {
               </div>
             </div>
           ) : null}
-          {!sayahGateOk && !skipped.sayahMatch && payedRows <= 0 ? (
+          {!sayahChecked && !skipped.sayahMatch && payedRows <= 0 ? (
             <div className="rounded-xl bg-[#fff8e6] text-[#8a6d1d] px-4 py-3 text-sm">
-              ابتدا مرحلهٔ «تطبیق شبا» را با موفقیت انجام دهید (یا از آن مرحله برگردید).
+              ابتدا مرحلهٔ «تطبیق شبا» را ذخیره کنید (یا از آن مرحله برگردید).
             </div>
           ) : null}
           <NavButtons
@@ -2192,7 +2231,7 @@ export function MostamariWizard() {
               !labOk ||
               calcRunning ||
               approvedLocked ||
-              (!sayahGateOk &&
+              (!sayahChecked &&
                 !skipped.sayahMatch &&
                 !alreadyCalculated &&
                 payedRows <= 0)
@@ -2872,6 +2911,7 @@ export function MostamariWizard() {
             family="mostamari"
             trId={trId}
             locked={navLocked}
+            requirePartitionRecheck={!approved}
             onPrev={goPrev}
             onNext={goNext}
             cancelButton={cancelTxnBtn}
@@ -3085,6 +3125,7 @@ export function MostamariWizard() {
             </button>
             {!approved ? (
               <button
+                id="mostamari-approve-btn"
                 type="button"
                 className="btn btn-primary"
                 disabled={
@@ -3106,6 +3147,35 @@ export function MostamariWizard() {
                       setError("قبل از تایید باید محاسبه نوشته شده باشد.");
                       return;
                     }
+                    if (!mohebWriteConfirmed.current) {
+                      try {
+                        const res = await fetch(
+                          `/api/wizard/moheb-return?family=mostamari&trId=${trId}`,
+                        );
+                        const summaryData = await res.json().catch(() => ({}));
+                        const summary = summaryData?.paySummary;
+                        if (
+                          res.ok &&
+                          summaryData.ok &&
+                          summary &&
+                          Number(summary.unresolvedCount || 0) > 0
+                        ) {
+                          setMohebPaySummary({
+                            unresolvedCount: Number(summary.unresolvedCount || 0),
+                            unresolvedMoney: Number(summary.unresolvedMoney || 0),
+                            excludedRows: Number(summary.excludedRows || 0),
+                            excludedMoney: Number(summary.excludedMoney || 0),
+                            payableRows: Number(summary.payableRows || 0),
+                            payableMoney: Number(summary.payableMoney || 0),
+                          });
+                          setMohebWriteOpen(true);
+                          return;
+                        }
+                      } catch {
+                        /* approve can continue if the Moheb summary cannot be read */
+                      }
+                    }
+                    mohebWriteConfirmed.current = false;
                     const data = await post({
                       action: "approve",
                       trId,
@@ -3572,6 +3642,83 @@ export function MostamariWizard() {
               >
                 {busy ? <LoadingSpinner size="sm" inline /> : null}
                 بله، ایجاد کن
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {mohebWriteOpen && mohebPaySummary ? (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mostamari-moheb-write-title"
+          onClick={() => setMohebWriteOpen(false)}
+        >
+          <div
+            className="panel w-full max-w-lg p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3
+              id="mostamari-moheb-write-title"
+              className="font-[family-name:var(--font-display)] text-xl"
+            >
+              برگشتی‌های تعیین‌نشده محب
+            </h3>
+            <p className="text-sm leading-7">
+              {mohebPaySummary.unresolvedCount.toLocaleString("fa-IR")} برگشتی محب تعیین نشده باقی مانده است.
+              این ردیف‌ها می‌مانند و از پرداخت کنار گذاشته می‌شوند. برای رفع مشکل باید وضعیت هر کدام را تعیین کنید.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-[var(--line)] p-3">
+                <div className="text-xs text-[var(--ink-soft)]">مبلغ برگشتی تعیین‌نشده</div>
+                <div className="font-semibold mt-1">
+                  {mohebPaySummary.unresolvedMoney.toLocaleString("fa-IR")}
+                </div>
+              </div>
+              <div className="rounded-xl border border-[var(--line)] p-3">
+                <div className="text-xs text-[var(--ink-soft)]">ردیف کنارگذاشته‌شده</div>
+                <div className="font-semibold mt-1">
+                  {mohebPaySummary.excludedRows.toLocaleString("fa-IR")}
+                </div>
+              </div>
+              <div className="rounded-xl border border-[var(--line)] p-3">
+                <div className="text-xs text-[var(--ink-soft)]">ردیف قابل پرداخت</div>
+                <div className="font-semibold mt-1">
+                  {mohebPaySummary.payableRows.toLocaleString("fa-IR")}
+                </div>
+              </div>
+              <div className="rounded-xl border border-[var(--line)] p-3">
+                <div className="text-xs text-[var(--ink-soft)]">مبلغ قابل پرداخت</div>
+                <div className="font-semibold mt-1">
+                  {mohebPaySummary.payableMoney.toLocaleString("fa-IR")}
+                </div>
+              </div>
+            </div>
+            <p className="text-sm text-[var(--ink-soft)] leading-7">
+              پس از کنار گذاشتن خطاهای تعیین‌نشده محب،{" "}
+              {mohebPaySummary.payableRows.toLocaleString("fa-IR")} ردیف به مبلغ{" "}
+              {mohebPaySummary.payableMoney.toLocaleString("fa-IR")} پرداخت می‌شود.
+            </p>
+            <div className="flex flex-wrap gap-2 justify-end">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setMohebWriteOpen(false)}
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  mohebWriteConfirmed.current = true;
+                  setMohebWriteOpen(false);
+                  document.getElementById("mostamari-approve-btn")?.click();
+                }}
+              >
+                ادامه و نوشتن در جدول اصلی
               </button>
             </div>
           </div>

@@ -527,7 +527,7 @@ export async function labReviewYarane(
   requireLab();
   const pool = await getWritePool();
   const page = clampPage(opts?.page ?? 1);
-  const pageSize = clampPageSize(opts?.pageSize ?? 15);
+  const pageSize = clampPageSize(opts?.pageSize ?? 10);
   const offset = (page - 1) * pageSize;
   const includeSample = opts?.includeSample !== false;
 
@@ -706,7 +706,7 @@ export async function labYaranePersonList(
   const ibnPred = yaraneIbnScopeSql(ibnScope);
   const pool = await getReadPool();
   const page = clampPage(opts?.page ?? 1);
-  const pageSize = clampPageSize(opts?.pageSize ?? 25);
+  const pageSize = clampPageSize(opts?.pageSize ?? 10);
   const offset = (page - 1) * pageSize;
   const started = Date.now();
 
@@ -805,7 +805,7 @@ export async function labYaraneThresholds(
   }
   const pool = await getReadPool();
   const page = clampPage(opts?.page ?? 1);
-  const pageSize = clampPageSize(opts?.pageSize ?? 25);
+  const pageSize = clampPageSize(opts?.pageSize ?? 10);
   const offset = (page - 1) * pageSize;
   const started = Date.now();
 
@@ -933,14 +933,13 @@ export async function labListExporMarakez(trId: number, fileName?: string) {
  */
 export async function labApproveYarane(trId: number) {
   requireLab();
-  const review = await labReviewYarane(trId, { pageSize: 5 });
+  let review = await labReviewYarane(trId, { pageSize: 5 });
   if (!review.readyToApprove) {
     throw new Error("بدون ردیف محاسبه نمی‌توان تایید کرد");
   }
 
   // Promote draft → live PayedMakeOvers before Key2 / diskette (Armaghan path needs live).
-  // If live rows were written earlier, do not rewrite them here. Saved Moheb
-  // returns are removed only after the operator confirms.
+  // Merge missing draft rows when live already contains partial row-level approvals.
   let mohebLivePending = 0;
   await moveSupply2MultiSupplyPersons(trId);
   if (isCalcDraftEnabled() && (await yaraneDraftHasRows(trId))) {
@@ -950,11 +949,16 @@ export async function labApproveYarane(trId: number) {
     if (liveAlready) {
       const { excludeSavedMohebFromLive } = await import("@/lib/lab/moheb-return");
       await excludeSavedMohebFromLive("yarane", trId);
+    }
+    // Custom promote skips Moheb returns and supply-2 people saved as
+    // multi-supply, and leaves already-approved live rows untouched.
+    await promoteDraftExcludingMoheb("yarane", trId);
+    if (liveAlready) {
       mohebLivePending = await countLiveMohebMatches("yarane", trId);
-    } else {
-      // Custom promote skips Moheb returns and supply-2 people saved as
-      // multi-supply. PromoteYaraneDraft copies every draft row.
-      await promoteDraftExcludingMoheb("yarane", trId);
+      review = await labReviewYarane(trId, { pageSize: 5 });
+      if (!review.readyToApprove) {
+        throw new Error("پس از ادغام ردیف‌ها، مورد قابل تاییدی برای این تراکنش نمانده است");
+      }
     }
   }
 

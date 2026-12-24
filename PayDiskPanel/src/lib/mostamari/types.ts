@@ -112,7 +112,6 @@ export const MOSTAMARI_STEP_CATALOG: Record<MostamariStepId, MostamariStepDef> =
     id: "moheb",
     label: "سامانه محب",
     labelEn: "Moheb",
-    optional: true,
   },
   finalApprove: {
     id: "finalApprove",

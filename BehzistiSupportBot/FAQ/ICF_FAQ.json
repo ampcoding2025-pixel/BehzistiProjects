@@ -1,0 +1,780 @@
+{
+  "title": "ICF Medical Commission Guide — FAQ",
+  "description": "Source-grounded FAQ extracted from ICF_Doc.pdf and the accompanying Persian ICF code workbook.",
+  "language": "en",
+  "source_languages": [
+    "fa",
+    "en"
+  ],
+  "sources": [
+    {
+      "file": "ICF_Doc.pdf",
+      "description": "150-page guide to the International Classification of Functioning, Disability and Health and medical commissions.",
+      "page_numbering": "PDF page numbers; printed page labels may differ by one or more pages."
+    },
+    {
+      "file": "کدهایICF.xlsx",
+      "sheet": "Sheet1",
+      "description": "Two-column code/title lookup: icidhcode and ICFcode_Title; 1,458 non-empty code entries."
+    }
+  ],
+  "notes": [
+    "Answers are based only on the supplied files; they are not independent medical or legal advice.",
+    "The guide is a 1393 (2014–2015) publication. Confirm current administrative rules before operational use.",
+    "For code-specific lookup, use the accompanying workbook; the FAQ intentionally does not duplicate all 1,458 code rows.",
+    "PDF page references point to the supplied PDF. Some form pages are scanned or have imperfect text extraction; form-specific field details should be checked visually against the original pages."
+  ],
+  "faq": [
+    {
+      "id": "ICF-WF-002",
+      "category": "Workflow",
+      "question": "What is the ICF disability assessment workflow?",
+      "answer": "Assessment starts from the health condition, then body structure/function, activity, participation and environmental factors, ending with disability type and severity.",
+      "source": {
+        "pdf_pages": [
+          6,
+          7,
+          14
+        ],
+        "workflowId": "icf-assessment-workflow"
+      }
+    },
+    {
+      "id": "ICF-WF-001",
+      "category": "Workflow",
+      "question": "What is the ICF medical commission workflow?",
+      "answer": "Documents are reviewed first by the county commission. Appeals or undecidable cases go to the provincial commission; specialized cases escalate to the national commission before a final decision.",
+      "source": {
+        "pdf_pages": [
+          50,
+          51,
+          52
+        ],
+        "workflowId": "icf-commission-workflow"
+      }
+    },
+    {
+      "id": "ICF-001",
+      "category": "Basics",
+      "question": "What is ICF?",
+      "answer": "ICF is the International Classification of Functioning, Disability and Health. The guide uses it to describe body structures and functions, daily activities, participation, and environmental factors when classifying disability and determining its severity.",
+      "source": {
+        "pdf_pages": [
+          6,
+          7
+        ]
+      }
+    },
+    {
+      "id": "ICF-002",
+      "category": "Basics",
+      "question": "What is the purpose of this guide?",
+      "answer": "It provides a standardized framework for medical commissions to identify the type of disability-related impairment and determine its severity, using ICF concepts and codes.",
+      "source": {
+        "pdf_pages": [
+          3,
+          6,
+          38,
+          50
+        ]
+      }
+    },
+    {
+      "id": "ICF-003",
+      "category": "Definitions",
+      "question": "Does health mean only the absence of disease?",
+      "answer": "No. The guide defines a health condition as physical, mental, social, and spiritual well-being, not merely the absence of disease, disorder, injury, or trauma.",
+      "source": {
+        "pdf_pages": [
+          14
+        ]
+      }
+    },
+    {
+      "id": "ICF-004",
+      "category": "Definitions",
+      "question": "What is body function?",
+      "answer": "Body function means the physiological functions of the body, including biological functions of cells, tissues, and organs.",
+      "source": {
+        "pdf_pages": [
+          14
+        ]
+      }
+    },
+    {
+      "id": "ICF-005",
+      "category": "Definitions",
+      "question": "What is body structure?",
+      "answer": "Body structure refers to anatomical parts of the body, such as limbs, organs, and their components.",
+      "source": {
+        "pdf_pages": [
+          14
+        ]
+      }
+    },
+    {
+      "id": "ICF-006",
+      "category": "Definitions",
+      "question": "What does activity mean?",
+      "answer": "Activity means carrying out one or more tasks in everyday life.",
+      "source": {
+        "pdf_pages": [
+          14
+        ]
+      }
+    },
+    {
+      "id": "ICF-007",
+      "category": "Definitions",
+      "question": "What is capacity in ICF?",
+      "answer": "Capacity is the ability to perform tasks or activities in a standardized environment, such as a clinic, hospital, laboratory, or research center.",
+      "source": {
+        "pdf_pages": [
+          14
+        ]
+      }
+    },
+    {
+      "id": "ICF-008",
+      "category": "Definitions",
+      "question": "What is performance in ICF?",
+      "answer": "Performance is the ability to carry out tasks in the person's current living environment, influenced by environmental facilitators such as assistive devices or an adapted environment.",
+      "source": {
+        "pdf_pages": [
+          15
+        ]
+      }
+    },
+    {
+      "id": "ICF-009",
+      "category": "Definitions",
+      "question": "What is participation?",
+      "answer": "Participation means involvement in life situations and the person's social roles.",
+      "source": {
+        "pdf_pages": [
+          15
+        ]
+      }
+    },
+    {
+      "id": "ICF-010",
+      "category": "Definitions",
+      "question": "What is functioning?",
+      "answer": "Functioning covers three levels: anatomical/body structure and physiological function, everyday activities, and social participation.",
+      "source": {
+        "pdf_pages": [
+          15
+        ]
+      }
+    },
+    {
+      "id": "ICF-011",
+      "category": "Definitions",
+      "question": "What is disability according to the guide?",
+      "answer": "Disability is the result of dysfunction, limitation, or loss at one or more of these levels: body structure/function, daily activities, and social participation.",
+      "source": {
+        "pdf_pages": [
+          15
+        ]
+      }
+    },
+    {
+      "id": "ICF-012",
+      "category": "Definitions",
+      "question": "What are contextual factors?",
+      "answer": "Contextual factors include physical, social, attitudinal, and cultural environments, as well as personal factors that affect disability, health, and functioning.",
+      "source": {
+        "pdf_pages": [
+          15
+        ]
+      }
+    },
+    {
+      "id": "ICF-013",
+      "category": "Definitions",
+      "question": "What is the difference between environmental and personal factors?",
+      "answer": "Environmental factors are external influences that may facilitate or hinder functioning. Personal factors include characteristics such as age, sex, habits, and lifestyle.",
+      "source": {
+        "pdf_pages": [
+          15
+        ]
+      }
+    },
+    {
+      "id": "ICF-014",
+      "category": "ICF coding",
+      "question": "What are the four ICF components used in the coding structure?",
+      "answer": "The components are body structures (s), body functions (b), activities and participation (d), and environmental factors (e).",
+      "source": {
+        "pdf_pages": [
+          18
+        ]
+      }
+    },
+    {
+      "id": "ICF-015",
+      "category": "ICF coding",
+      "question": "How many first-level chapters does each ICF component have?",
+      "answer": "The guide lists 8 chapters for body structures (s1–s8), 8 for body functions (b1–b8), 9 for activities and participation (d1–d9), and 5 for environmental factors (e1–e5).",
+      "source": {
+        "pdf_pages": [
+          18
+        ]
+      }
+    },
+    {
+      "id": "ICF-016",
+      "category": "ICF coding",
+      "question": "What do the second, third, and fourth ICF coding levels represent?",
+      "answer": "The second level uses two-digit codes to specify a chapter category. The third and fourth levels use one-digit codes to add progressively more detail. The guide recommends the ICF reference or ICF Browser for detailed coding.",
+      "source": {
+        "pdf_pages": [
+          18,
+          19
+        ]
+      }
+    },
+    {
+      "id": "ICF-017",
+      "category": "ICF coding",
+      "question": "Which ICF body-structure and body-function chapters are considered by the commissions described in the guide?",
+      "answer": "The guide says the commissions consider chapters 1, 2, 3, and 7: mental functions/nervous system; sensory functions and pain; voice and speech; and neuromusculoskeletal functions.",
+      "source": {
+        "pdf_pages": [
+          19,
+          20,
+          38
+        ]
+      }
+    },
+    {
+      "id": "ICF-018",
+      "category": "ICF coding",
+      "question": "What does the ICF code prefix b mean?",
+      "answer": "The prefix b identifies body functions (physiological functions).",
+      "source": {
+        "pdf_pages": [
+          18,
+          19
+        ]
+      }
+    },
+    {
+      "id": "ICF-019",
+      "category": "ICF coding",
+      "question": "What does the ICF code prefix s mean?",
+      "answer": "The prefix s identifies body structures (anatomical structures).",
+      "source": {
+        "pdf_pages": [
+          18,
+          20
+        ]
+      }
+    },
+    {
+      "id": "ICF-020",
+      "category": "ICF coding",
+      "question": "What does the ICF code prefix d mean?",
+      "answer": "The prefix d identifies activities and participation, including everyday tasks and social roles.",
+      "source": {
+        "pdf_pages": [
+          18,
+          22
+        ]
+      }
+    },
+    {
+      "id": "ICF-021",
+      "category": "ICF coding",
+      "question": "What does the ICF code prefix e mean?",
+      "answer": "The prefix e identifies environmental factors that can facilitate or hinder a person's functioning.",
+      "source": {
+        "pdf_pages": [
+          18,
+          24
+        ]
+      }
+    },
+    {
+      "id": "ICF-022",
+      "category": "Activities and participation",
+      "question": "What are the nine activity and participation chapters?",
+      "answer": "They cover: learning and applying knowledge (d1); general tasks and demands (d2); communication (d3); mobility (d4); self-care (d5); domestic life (d6); interpersonal interactions (d7); major life areas such as education and employment (d8); and community, social, and civic life (d9).",
+      "source": {
+        "pdf_pages": [
+          22,
+          23
+        ]
+      }
+    },
+    {
+      "id": "ICF-023",
+      "category": "Environmental factors",
+      "question": "What are the five environmental-factor chapters?",
+      "answer": "They cover products and technology (e1); natural environment and human-made environmental changes (e2); support and relationships (e3); attitudes (e4); and services, systems, and policies (e5).",
+      "source": {
+        "pdf_pages": [
+          24
+        ]
+      }
+    },
+    {
+      "id": "ICF-024",
+      "category": "Environmental factors",
+      "question": "Are environmental-factor codes mandatory in the medical commission assessment?",
+      "answer": "No. The guide says their use is not mandatory in the medical commissions for identifying disability type and severity, but they are necessary in rehabilitation committees when determining a person's support needs.",
+      "source": {
+        "pdf_pages": [
+          24
+        ]
+      }
+    },
+    {
+      "id": "ICF-025",
+      "category": "Disability types",
+      "question": "What are the disability groups currently considered by the commissions in this guide?",
+      "answer": "The guide identifies four main areas: mental impairment (including intellectual, neurodevelopmental, psychotic, and neurocognitive disorders); sensory impairment (visual and hearing); voice and speech impairment; and movement impairment (orthopedic and neurological origins).",
+      "source": {
+        "pdf_pages": [
+          38,
+          66
+        ]
+      }
+    },
+    {
+      "id": "ICF-026",
+      "category": "Disability types",
+      "question": "What are the disability-type codes listed in the guide?",
+      "answer": "The guide's table lists: 11 intellectual disorders (ID); 12 neurodevelopmental disorders (NDD); 13 psychotic disorders (PD); 14 neurocognitive disorders (NCD); 21 visual impairment (VI); 22 hearing impairment (HI); 30 voice and speech (V&S); 71 musculoskeletal (MS); and 72 neuromusculoskeletal (NMS).",
+      "source": {
+        "pdf_pages": [
+          66,
+          67
+        ]
+      }
+    },
+    {
+      "id": "ICF-027",
+      "category": "Severity",
+      "question": "What are the four overall disability-severity levels in the guide?",
+      "answer": "The guide's severity table lists four levels: 1 mild, 2 moderate, 3 severe, and 4 very severe.",
+      "source": {
+        "pdf_pages": [
+          67
+        ]
+      }
+    },
+    {
+      "id": "ICF-028",
+      "category": "Severity",
+      "question": "What information is considered when determining disability severity?",
+      "answer": "The commission considers: (1) the health condition or medical diagnosis already documented by a physician; (2) impairment in body structure or physiological function; and (3) difficulty or limitation in capacity/performance in daily activities and social participation. Severity is not determined from impairment alone.",
+      "source": {
+        "pdf_pages": [
+          38,
+          39
+        ]
+      }
+    },
+    {
+      "id": "ICF-029",
+      "category": "Commission process",
+      "question": "Is diagnosing the underlying disease the commission's responsibility?",
+      "answer": "No. The guide states that medical diagnosis of the disease is not the responsibility of the disability-type and severity commission. Medical records and diagnoses should be prepared by physicians before the case is presented.",
+      "source": {
+        "pdf_pages": [
+          50,
+          51
+        ]
+      }
+    },
+    {
+      "id": "ICF-030",
+      "category": "Commission process",
+      "question": "What is the main task of the medical commission?",
+      "answer": "Its main task is to identify the type of impairment resulting from the disease or disorder and determine disability severity based on the combined extent of anatomical/physiological impairment and limitations in everyday functioning.",
+      "source": {
+        "pdf_pages": [
+          50
+        ]
+      }
+    },
+    {
+      "id": "ICF-031",
+      "category": "Severity",
+      "question": "How is severity determined in the ICF approach?",
+      "answer": "Severity reflects the overall extent of the problem: the extent of impairment in anatomical and physiological levels together with limitations in the capacity and performance of everyday activities and participation. Recognized outcome-measure tools may be used to document functional limitations.",
+      "source": {
+        "pdf_pages": [
+          39,
+          41
+        ]
+      }
+    },
+    {
+      "id": "ICF-032",
+      "category": "Commission structure",
+      "question": "Who makes up the county-level medical commission?",
+      "answer": "The county commission consists of the county welfare organization's rehabilitation deputy or responsible officer, one general practitioner, and two to three rehabilitation experts (preferably with master's degrees). At least three members are required for a formal meeting.",
+      "source": {
+        "pdf_pages": [
+          51
+        ]
+      }
+    },
+    {
+      "id": "ICF-033",
+      "category": "Commission structure",
+      "question": "Who makes up the provincial-level medical commission?",
+      "answer": "The provincial commission consists of the rehabilitation deputy, a general practitioner, and three to four rehabilitation experts (preferably with master's degrees). At least five members are required for a formal meeting.",
+      "source": {
+        "pdf_pages": [
+          52
+        ]
+      }
+    },
+    {
+      "id": "ICF-034",
+      "category": "Commission structure",
+      "question": "Who makes up the national medical commission?",
+      "answer": "The national commission consists of the commission chair, a relevant specialist physician, four to five senior rehabilitation experts, and an authorized representative of the organization's leadership (preferably from the security unit). At least seven members are required for a formal meeting.",
+      "source": {
+        "pdf_pages": [
+          53,
+          54
+        ]
+      }
+    },
+    {
+      "id": "ICF-035",
+      "category": "Commission structure",
+      "question": "What happens when a case involves a psychotic disorder?",
+      "answer": "For a commission formed to assess psychotic disorders, the guide requires a psychiatrist to be present as a principal member.",
+      "source": {
+        "pdf_pages": [
+          51,
+          52,
+          54
+        ]
+      }
+    },
+    {
+      "id": "ICF-036",
+      "category": "Commission process",
+      "question": "What are the county commission's responsibilities?",
+      "answer": "It reviews completed case files and supporting documents, checks that the person has been examined by a specialist physician, assesses and records disability type and severity using form 3, and refers appeals or cases it cannot decide to the provincial commission.",
+      "source": {
+        "pdf_pages": [
+          51,
+          52
+        ]
+      }
+    },
+    {
+      "id": "ICF-037",
+      "category": "Commission process",
+      "question": "What are the provincial commission's responsibilities?",
+      "answer": "It reviews appeals and complaints about county commission decisions, supervises county commissions, and refers specialized or undecidable cases to the national commission with reasons.",
+      "source": {
+        "pdf_pages": [
+          52,
+          53
+        ]
+      }
+    },
+    {
+      "id": "ICF-038",
+      "category": "Commission process",
+      "question": "What are the national commission's responsibilities?",
+      "answer": "It reviews cases referred by provincial commissions, supervises provincial and county commissions, handles complaints about provincial commissions, updates relevant instructions, and provides ongoing training.",
+      "source": {
+        "pdf_pages": [
+          53,
+          54
+        ]
+      }
+    },
+    {
+      "id": "ICF-039",
+      "category": "Assessment tools",
+      "question": "Which tools may be used to assess mental/intellectual and developmental functioning?",
+      "answer": "The guide mentions Wechsler scales, the Stanford–Binet test, adaptive-skills measures such as the Vineland social maturity scale and Lambert adaptive behavior scale, and developmental assessment tools.",
+      "source": {
+        "pdf_pages": [
+          39
+        ]
+      }
+    },
+    {
+      "id": "ICF-040",
+      "category": "Assessment tools",
+      "question": "What is the GAF scale used for in psychotic disorders?",
+      "answer": "The Global Assessment of Functioning (GAF) is assessed by a psychiatrist in specialized hospitals or psychiatric wards. The guide says a GAF assessment performed within the preceding year is valid for commission review.",
+      "source": {
+        "pdf_pages": [
+          40
+        ]
+      }
+    },
+    {
+      "id": "ICF-041",
+      "category": "Assessment tools",
+      "question": "Which tools may be used to assess independence in movement-related disabilities?",
+      "answer": "If the commission requests additional assessment, the guide lists the Barthel Index, WHO-DAS II, Functional Independence Measure (FIM), Katz ADL, and Lawton & Brody. It notes that the Barthel Index is practical, quick, and suitable for assessing functional independence.",
+      "source": {
+        "pdf_pages": [
+          41
+        ]
+      }
+    },
+    {
+      "id": "ICF-042",
+      "category": "Assessment tools",
+      "question": "Which daily tasks are included in the Barthel assessment described in the guide?",
+      "answer": "The guide lists ten tasks: personal hygiene, toileting, bathing, eating, drinking, dressing, bowel control, bladder control, mobility/transfers, and climbing stairs. The total is assessed on a 100-point scale.",
+      "source": {
+        "pdf_pages": [
+          41
+        ]
+      }
+    },
+    {
+      "id": "ICF-043",
+      "category": "Assessment tools",
+      "question": "What special consideration applies when assessing children under six for movement impairment?",
+      "answer": "The guide says the child's motor-development growth chart should be considered.",
+      "source": {
+        "pdf_pages": [
+          41
+        ]
+      }
+    },
+    {
+      "id": "ICF-044",
+      "category": "Assessment tools",
+      "question": "How are voice, speech, and language impairments assessed?",
+      "answer": "After medical diagnosis, speech-language pathologists assess the impairment using specialized tests appropriate to the type of problem. Language assessment includes sentence length, syntax, morphology, word finding, semantics, pragmatics, and auditory comprehension; speech assessment includes articulation and fluency; voice assessment includes quality, intensity, pitch, and resonance.",
+      "source": {
+        "pdf_pages": [
+          42,
+          43
+        ]
+      }
+    },
+    {
+      "id": "ICF-045",
+      "category": "Assessment tools",
+      "question": "Are regional accents counted when assessing speech impairment?",
+      "answer": "No. The guide states that regional accents are not considered in the assessment. For children, the normal speech and language development chart must be considered.",
+      "source": {
+        "pdf_pages": [
+          43
+        ]
+      }
+    },
+    {
+      "id": "ICF-046",
+      "category": "Assessment tools",
+      "question": "Which hearing tests and documents must accompany a referral?",
+      "answer": "The guide requires an audiology report including PTA, SRT, SDS, and impedance testing. If the person cannot cooperate with these tests, ABR and other necessary tests should be performed and their results submitted.",
+      "source": {
+        "pdf_pages": [
+          43
+        ]
+      }
+    },
+    {
+      "id": "ICF-047",
+      "category": "Assessment tools",
+      "question": "What should accompany a visual-impairment referral?",
+      "answer": "The person should bring a visual assessment report and a functional assessment scale.",
+      "source": {
+        "pdf_pages": [
+          45
+        ]
+      }
+    },
+    {
+      "id": "ICF-048",
+      "category": "ICF qualifiers",
+      "question": "What does the b-code qualifier describe?",
+      "answer": "For body-function (b) codes, the qualifier describes the extent or magnitude of impairment.",
+      "source": {
+        "pdf_pages": [
+          25,
+          26,
+          27
+        ]
+      }
+    },
+    {
+      "id": "ICF-049",
+      "category": "ICF qualifiers",
+      "question": "What do the s-code qualifiers describe?",
+      "answer": "For body-structure (s) codes, the qualifiers describe the extent of impairment, the nature of the impairment, and its anatomical location.",
+      "source": {
+        "pdf_pages": [
+          25,
+          26,
+          28,
+          29
+        ]
+      }
+    },
+    {
+      "id": "ICF-050",
+      "category": "ICF qualifiers",
+      "question": "What do the d-code qualifiers describe?",
+      "answer": "For activity and participation (d) codes, the qualifiers describe limitations in performance and capacity. The first qualifier is performance in the current environment; the second is capacity in a standardized environment.",
+      "source": {
+        "pdf_pages": [
+          25,
+          26,
+          31,
+          32
+        ]
+      }
+    },
+    {
+      "id": "ICF-051",
+      "category": "ICF qualifiers",
+      "question": "What do the e-code qualifiers describe?",
+      "answer": "For environmental-factor (e) codes, the qualifier indicates whether the factor is a barrier or a facilitator. A plus sign (+) is used when the factor is a facilitator.",
+      "source": {
+        "pdf_pages": [
+          25,
+          26,
+          33,
+          34
+        ]
+      }
+    },
+    {
+      "id": "ICF-052",
+      "category": "ICF qualifiers",
+      "question": "What are the ICF impairment qualifier levels?",
+      "answer": "The guide lists: 0 no impairment (0–4%); 1 mild (5–24%); 2 moderate (25–50%); 3 severe (51–74%); 4 very severe (75–95%); 5 complete (96–100%); 8 not specified; and 9 not applicable. The percentage is based on involvement over the preceding 3–6 months during active/waking hours.",
+      "source": {
+        "pdf_pages": [
+          27
+        ]
+      }
+    },
+    {
+      "id": "ICF-053",
+      "category": "ICF qualifiers",
+      "question": "What are the ICF activity/participation limitation qualifier levels?",
+      "answer": "The guide lists: 0 no limitation (0–4%); 1 mild (5–24%); 2 moderate (25–50%); 3 severe (51–74%); 4 very severe (75–95%); 5 complete (96–100%); 8 not specified; and 9 not applicable. The percentage concerns functional limitations over the preceding 3–6 months during active/waking hours.",
+      "source": {
+        "pdf_pages": [
+          31
+        ]
+      }
+    },
+    {
+      "id": "ICF-054",
+      "category": "ICF qualifiers",
+      "question": "How are facilitators and barriers coded for environmental factors?",
+      "answer": "The guide uses qualifier levels 0–5 and the special values 8 (not specified) and 9 (not applicable). Facilitators are marked with a plus sign, such as +2 for a moderate facilitator; barriers are coded without the plus sign, such as 2 for a moderate barrier.",
+      "source": {
+        "pdf_pages": [
+          33,
+          34
+        ]
+      }
+    },
+    {
+      "id": "ICF-055",
+      "category": "ICF code examples",
+      "question": "What is an example of an ICF code for walking?",
+      "answer": "The guide gives walking as d4 50 (component d, chapter 4 for mobility, second-level code 50). Further third- or fourth-level detail may be added when needed.",
+      "source": {
+        "pdf_pages": [
+          23
+        ]
+      }
+    },
+    {
+      "id": "ICF-056",
+      "category": "ICF code examples",
+      "question": "What is an example of an ICF code for employment?",
+      "answer": "The guide gives employment as d8 50 (component d, chapter 8 for major life areas, second-level code 50). More detailed levels may be added when required.",
+      "source": {
+        "pdf_pages": [
+          23
+        ]
+      }
+    },
+    {
+      "id": "ICF-057",
+      "category": "ICF code examples",
+      "question": "What does the code e1101 represent in the guide's example?",
+      "answer": "It represents an environmental factor under e1 (products and technology), code 10 for food and medication received, and third-level code 1 for the person's use of medication.",
+      "source": {
+        "pdf_pages": [
+          24
+        ]
+      }
+    },
+    {
+      "id": "ICF-058",
+      "category": "ICF code examples",
+      "question": "What example does the guide give for body structure coding?",
+      "answer": "For an ankle structure, it gives s7 50 2: s identifies body structure; chapter 7 is the neuromusculoskeletal system; 50 identifies lower-limb anatomy; and 2 identifies the ankle. Qualifiers can then describe extent, nature, and anatomical location.",
+      "source": {
+        "pdf_pages": [
+          20,
+          30
+        ]
+      }
+    },
+    {
+      "id": "ICF-059",
+      "category": "Code workbook",
+      "question": "What does the Excel workbook contain?",
+      "answer": "The accompanying workbook is a two-column ICF code lookup table with 1,458 non-empty code entries in the data rows: 'icidhcode' and 'ICFcode_Title'. It groups codes under body functions (b), activities and participation (d), environmental factors (e), and body structures (s), with chapter-level headings and Persian titles.",
+      "source": {
+        "excel_sheet": [
+          "Sheet1"
+        ]
+      }
+    },
+    {
+      "id": "ICF-060",
+      "category": "Code workbook",
+      "question": "How should I look up a code in the Excel workbook?",
+      "answer": "Search the 'icidhcode' column for the code (for example, b1100 or d450) and read its corresponding Persian description from 'ICFcode_Title'. The workbook is a code/title reference; it does not itself assign a disability severity to a person.",
+      "source": {
+        "excel_sheet": [
+          "Sheet1"
+        ]
+      }
+    },
+    {
+      "id": "ICF-061",
+      "category": "Severity",
+      "question": "Does an ICF impairment score alone determine disability severity?",
+      "answer": "No. The guide explicitly says that the impairment level alone does not determine the person's overall disability severity. The commission must also consider limitations in functioning, daily activities, and participation.",
+      "source": {
+        "pdf_pages": [
+          39
+        ]
+      }
+    },
+    {
+      "id": "ICF-062",
+      "category": "Assessment rules",
+      "question": "How many d-codes should be considered when measuring functional limitation in the specified impairment areas?",
+      "answer": "For movement and mental impairment, the guide states that functional limitation should be coded using at least three relevant d-codes. Similar minimums are also specified for speech, hearing, and visual impairment in their respective sections.",
+      "source": {
+        "pdf_pages": [
+          40,
+          41,
+          43,
+          44,
+          45
+        ]
+      }
+    }
+  ]
+}

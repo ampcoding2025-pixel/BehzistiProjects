@@ -1,14 +1,9 @@
 import { NextResponse } from "next/server";
 import { invalidateKnowledgeCache, loadKnowledge } from "@/lib/knowledge";
+import { corsPreflight, withCors as applyCors } from "@/lib/http/cors";
+import { requireAuth } from "@/lib/http/authz";
 
 export const runtime = "nodejs";
-
-function withCors(res: NextResponse) {
-  res.headers.set("Access-Control-Allow-Origin", "*");
-  res.headers.set("Access-Control-Allow-Methods", "GET,OPTIONS");
-  res.headers.set("Access-Control-Allow-Headers", "Content-Type, X-App-Id, Authorization");
-  return res;
-}
 
 /** Map UI tab ids → corpus source */
 function resolveSourceFilter(raw: string | null): "faq" | "circular" | "law" | "url" | "all" {
@@ -20,11 +15,15 @@ function resolveSourceFilter(raw: string | null): "faq" | "circular" | "law" | "
   return "all";
 }
 
-export async function OPTIONS() {
-  return withCors(new NextResponse(null, { status: 204 }));
+export async function OPTIONS(req: Request) {
+  return corsPreflight(req);
 }
 
 export async function GET(req: Request) {
+  const withCors = (res: NextResponse) => applyCors(req, res);
+  const auth = await requireAuth(req);
+  if (!auth.ok) return auth.error;
+
   const { searchParams } = new URL(req.url);
   const appId = searchParams.get("appId") || req.headers.get("x-app-id") || undefined;
   const sourceFilter = resolveSourceFilter(searchParams.get("source"));
@@ -37,7 +36,8 @@ export async function GET(req: Request) {
 
   // Always reload folder contents so new JSON files appear after Refresh.
   invalidateKnowledgeCache();
-  const docs = await loadKnowledge();
+  const locale = (searchParams.get("locale") || "fa").trim() || "fa";
+  const docs = await loadKnowledge({ locale });
   const scoped = docs.filter((d) => {
     if (corpus === "didban" && !d.id.startsWith("didban-faq-")) return false;
     if (!appId) return true;
@@ -72,6 +72,16 @@ export async function GET(req: Request) {
       const [questionLine, ...rest] = d.text.split("\n");
       const question = questionLine?.trim() || d.title;
       const answerPreview = rest.join("\n").trim().slice(0, 160);
+      const corpus =
+        d.id.startsWith("didban-") || d.meta?.corpus === "didban"
+          ? "didban"
+          : d.id.startsWith("ICF") ||
+              d.id.startsWith("icf-") ||
+              d.meta?.corpus === "icf"
+            ? "icf"
+            : d.id.startsWith("armaghan-") || d.meta?.corpus === "armaghan"
+              ? "armaghan"
+              : "general";
       return {
         id: d.id,
         title: d.title,
@@ -79,7 +89,16 @@ export async function GET(req: Request) {
         answerPreview,
         tags: d.tags,
         category: d.meta?.category || "",
-        corpus: d.id.startsWith("didban-") ? "didban" : "general",
+        corpus,
+        sourceTag: corpus,
+        sourceLabel:
+          corpus === "didban"
+            ? "دیده‌بان"
+            : corpus === "icf"
+              ? "ICF"
+              : corpus === "armaghan"
+                ? "ارمغان"
+                : "دانشنامه",
       };
     });
 
@@ -99,6 +118,9 @@ export async function GET(req: Request) {
         title: d.title,
         tags: d.tags,
         meta: d.meta,
+        appIds: d.appIds,
+        categoryIds: d.categoryIds,
+        governance: d.governance,
       })),
     }),
   );

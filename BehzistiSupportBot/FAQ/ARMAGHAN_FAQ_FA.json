@@ -1,0 +1,169 @@
+{
+  "title": "ارمغان — طراحی پایگاه و گردش یارانه مراکز",
+  "description": "پرسش و پاسخ بر اساس طرح واقعی پایگاه DB_Mostamary روی سرور ۱۰.۱.۰.۱۵۵ (جداول MakeOver* / PayedMakeOvers / MakeOverTransactions). فقط‌خواندنی؛ برای پشتیبانی و آموزش اپراتور.",
+  "language": "fa",
+  "faq": [
+    {
+      "id": "armaghan-db-001",
+      "category": "ارمغان — پایگاه",
+      "categoryIds": ["armaghan", "faq", "paydisk"],
+      "tags": ["ارمغان", "DB_Mostamary", "۱۰.۱.۰.۱۵۵", "پایگاه"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "پایگاه ارمغان چیست و روی کدام سرور است؟",
+      "answer": "سامانه ارمغان برای مدیریت یارانه/کمک‌هزینه مراکز و پرونده‌های MakeOver از پایگاه SQL Server به نام DB_Mostamary روی سرور ۱۰.۱.۰.۱۵۵ استفاده می‌کند. این پایگاه صدها جدول دارد (مراکز، افراد، مستمری، یارانه، بانک و …). بخش اصلی یارانه دوره‌ای مراکز حول جداول MakeOverTransactions، PayedMakeOvers، MakeOver، MakeOverRequest و MakeOverSupplyLocation است. دسترسی پشتیبانی در چت فقط‌خواندنی است."
+    },
+    {
+      "id": "armaghan-db-002",
+      "category": "ارمغان — پایگاه",
+      "categoryIds": ["armaghan", "faq"],
+      "tags": ["جدول", "طرح", "MakeOver"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "جداول اصلی یارانه ارمغان کدام‌اند؟",
+      "answer": "هسته گردش یارانه مراکز:\n۱) MakeOverTransactions — هدر تراکنش/پرونده یارانه (شماره، عنوان، تاریخ، Key1/Key2/Key3).\n۲) PayedMakeOvers — ردیف‌های محاسبه‌شده افراد/مراکز برای همان تراکنش (مبالغ، محل تأمین، مرکز، شخص).\n۳) PayedMakeOvers_Draft — پیش‌نویس محاسبه قبل از قطعی‌شدن.\n۴) MakeOver — سوابق/ردیف‌های پایه یارانه افراد.\n۵) MakeOverRequest — درخواست ثبت/پذیرش یارانه.\n۶) MakeOverSupplyLocation — محل‌های تأمین بودجه یارانه (نوع یارانه).\n۷) MakeOverActivity — نوع فعالیت/خدمت.\n۸) MakeOverDefinitions — تعریف پردازشگرهای ویژه (مثل CBR شهری/روستایی).\n۹) Center / CenterAccount / Bank — مرکز، حساب یارانه، بانک.\n۱۰) Person — فرد ذی‌نفع."
+    },
+    {
+      "id": "armaghan-wf-001",
+      "category": "ارمغان — گردش‌کار",
+      "categoryIds": ["armaghan", "faq", "paydisk"],
+      "tags": ["گردش‌کار", "مرحله", "تراکنش", "Key2", "Key3"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "مراحل یک پرونده یارانه در ارمغان چیست؟",
+      "answer": "مسیر عملیاتی رایج برای یک تراکنش MakeOverTransactions:\n۱) ثبت تراکنش — ردیف هدر با Title/Date/Description ساخته می‌شود (Keyها معمولاً خالی).\n۲) محاسبه — ردیف‌ها در PayedMakeOvers (یا ابتدا Draft) برای افراد/مراکز نوشته می‌شود.\n۳) تهیه لیست افراد — پس از آماده‌شدن خروجی لیست/CSV، فیلد Key2 پر می‌شود (نام فایل دیسکت/لیست).\n۴) مرحله بانک — پس از آماده‌سازی دیسکت بانکی، فیلد Key3 پر می‌شود.\nتا وقتی Key3 خالی است، پرونده از نظر بانک «انجام‌نشده» است؛ پر بودن Key2 یعنی لیست افراد ثبت شده است."
+    },
+    {
+      "id": "armaghan-wf-002",
+      "category": "ارمغان — گردش‌کار",
+      "categoryIds": ["armaghan", "faq"],
+      "tags": ["Key1", "Key2", "Key3", "پرچم"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "Key1 و Key2 و Key3 در MakeOverTransactions چه معنایی دارند؟",
+      "answer": "روی جدول MakeOverTransactions سه فیلد پرچم/توکن وجود دارد:\n• Key1 — معمولاً در ایجاد اولیه خالی می‌ماند؛ در جریان‌های محاسبه/کلید ممکن است GUID یا مقدار سیستمی بگیرد (نباید شناسه محل تأمین را در آن نوشت).\n• Key2 — نشانهٔ آماده‌بودن «لیست افراد»؛ اغلب نام فایل CSV خروجی (مثل …-Marakez-CSV-Zihesab-{Id}.csv) است.\n• Key3 — نشانهٔ مرحله بانک/دیسکت؛ اگر پر باشد ارسال بانکی انجام‌شده یا علامت‌گذاری شده است.\nدستیار پشتیبانی از روی تعداد ردیف PayedMakeOvers و پر/خالی بودن Key2 و Key3 مرحله فعلی را برچسب می‌زند: ثبت تراکنش ← محاسبه ← تهیه لیست ← بانک."
+    },
+    {
+      "id": "armaghan-wf-003",
+      "category": "ارمغان — گردش‌کار",
+      "categoryIds": ["armaghan", "faq", "paydisk"],
+      "tags": ["شماره تراکنش", "پرونده", "چت"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "چطور درباره یک پرونده واقعی ارمغان در چت سؤال کنم؟",
+      "answer": "می‌توانید بپرسید «یک نمونه پرونده واقعی ارمغان بده» تا آخرین تراکنش محاسبه‌شده از DB_Mostamary خوانده شود، یا شماره تراکنش را بدهید (مثلاً ۸۷۰). دستیار عنوان، تاریخ، شرح، مرحله، تعداد ردیف افراد، تعداد محل تأمین و جمع یارانه را فقط‌خواندنی نشان می‌دهد. سؤال‌های پیگیری مثل «چند نفر است؟»، «لیست افراد ثبت شده؟»، «مرحله بانک انجام شده؟» روی همان پرونده معنا دارند."
+    },
+    {
+      "id": "armaghan-tbl-001",
+      "category": "ارمغان — جداول",
+      "categoryIds": ["armaghan", "faq"],
+      "tags": ["MakeOverTransactions", "هدر", "تراکنش"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "جدول MakeOverTransactions چیست؟",
+      "answer": "هدر هر دوره/پرونده یارانه است. ستون‌های مهم: Id (شماره تراکنش)، Title (عنوان فارسی دوره)، Date (تاریخ دوره)، Description (شرح کوتاه، گاهی با کد محل مثل #101)، Registrar / RegistrationDateTime، Acceptor، و Key1/Key2/Key3. همه ردیف‌های محاسبه‌شده در PayedMakeOvers با TransactionId به این Id وصل می‌شوند. در نمونه زنده حدود ۸۰۰+ تراکنش وجود دارد."
+    },
+    {
+      "id": "armaghan-tbl-002",
+      "category": "ارمغان — جداول",
+      "categoryIds": ["armaghan", "faq"],
+      "tags": ["PayedMakeOvers", "محاسبه", "مبلغ"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "جدول PayedMakeOvers چیست و چه فیلدهایی دارد؟",
+      "answer": "ردیف قطعی محاسبه‌شده برای یک تراکنش یارانه است (ده‌ها میلیون ردیف تاریخی). فیلدهای کلیدی: TransactionId → MakeOverTransactions.Id، PersonId، CenterId، MakeOverSupplyLocationId (محل تأمین)، MakeOverActivityId، DefenitionId، FromDate، LocalSubsidy (یارانه محلی)، UniverseSubsidy (یارانه کشوری/عمومی — مبنای جمع در گزارش‌ها)، NewUniversalSubsidy، Mosharekat (مشارکت)، IsNoName / IsSpecial، CenterAccount، BankId، UserRegistrarId، RegistrationDateTime. نسخه پیش‌نویس همان ساختار را در PayedMakeOvers_Draft با ستون DraftAt دارد."
+    },
+    {
+      "id": "armaghan-tbl-003",
+      "category": "ارمغان — جداول",
+      "categoryIds": ["armaghan", "faq"],
+      "tags": ["MakeOver", "MakeOverRequest", "درخواست"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "تفاوت MakeOver و MakeOverRequest چیست؟",
+      "answer": "MakeOverRequest مسیر درخواست/پذیرش یارانه برای فرد در مرکز است (ثبت‌کننده، پذیرنده، تاریخ پذیرش، شماره ثبت، قرارداد، IsFinal و …). MakeOver ردیف پایه/جاری یارانه فرد با مبالغ LocalSubsidy/UniverseSubsidy و ارجاع به محل تأمین و فعالیت است. هنگام «محاسبه تراکنش»، بر اساس این سوابق و قواعد دوره، ردیف‌های PayedMakeOvers برای یک MakeOverTransactions تولید می‌شوند. درخواست‌های قطع یا ابطال جداگانه در MakeOverFireRequests ثبت می‌شوند."
+    },
+    {
+      "id": "armaghan-tbl-004",
+      "category": "ارمغان — جداول",
+      "categoryIds": ["armaghan", "faq"],
+      "tags": ["محل تأمین", "MakeOverSupplyLocation", "بودجه"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "محل تأمین (MakeOverSupplyLocation) چیست؟",
+      "answer": "هر نوع یارانه مراکز یک «محل تأمین» دارد؛ جدول MakeOverSupplyLocation حدود ۸۰ ردیف دارد با عنوان فارسی، کلیدواژه لاتین (مثل YaraneShabane، rozaneh، etyad-DIC) و GroupId. مثال‌ها: یارانه مراکز شبانهروزی توانبخشی، روزانه معلولان ذهنی، DIC، سرپناه شبانه اعتیاد، مراقبت در منزل، همکار دفتر زنان. در PayedMakeOvers ستون MakeOverSupplyLocationId مشخص می‌کند ردیف از کدام بودجه/نوع یارانه است. جدول عمومی SupplyLocation نیز برای سقف/قواعد پرداخت‌های دیگر (غیر فقط MakeOver) استفاده می‌شود."
+    },
+    {
+      "id": "armaghan-tbl-005",
+      "category": "ارمغان — جداول",
+      "categoryIds": ["armaghan", "faq"],
+      "tags": ["فعالیت", "MakeOverActivity", "خدمت"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "MakeOverActivity چه نقشی دارد؟",
+      "answer": "کاتالوگ نوع فعالیت/خدمت یارانه است (۱۰۰+ عنوان)، مثلاً نگهداری معلولین، یارانه مراکز روزانه توانبخشی، یارانه معتادین متجاهر، صبا، یک وعده غذای گرم روستا مهد. در ردیف‌های MakeOver / Request / PayedMakeOvers با MakeOverActivityId به این کاتالوگ وصل می‌شود و در کنار محل تأمین، نوع خدمت را مشخص می‌کند."
+    },
+    {
+      "id": "armaghan-tbl-006",
+      "category": "ارمغان — جداول",
+      "categoryIds": ["armaghan", "faq", "paydisk"],
+      "tags": ["MakeOverDefinitions", "CBR", "پردازشگر"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "MakeOverDefinitions و MakeOverProcessJobs برای چیست؟",
+      "answer": "MakeOverDefinitions تعریف پردازشگرهای پارامتری است (نمونه زنده: CBR شهری و CBR روستایی با ProcessorKey=CBR و SupplyLocationId مربوط). شامل MonthlyLimit، روز شروع/پایان ماه، ParametersJson و InputSchemaJson. MakeOverProcessJobs صف/وضعیت کارهای پس‌زمینه (مثل Hangfire) برای یک TransactionId است: Status، AttemptCount، RecordCount، ExcelFileName، ErrorMessage، DefinitionId. برای عیب‌یابی محاسبه ناموفق یا گیر کردن job مفید است."
+    },
+    {
+      "id": "armaghan-amt-001",
+      "category": "ارمغان — مبالغ",
+      "categoryIds": ["armaghan", "faq"],
+      "tags": ["UniverseSubsidy", "LocalSubsidy", "جمع یارانه"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "UniverseSubsidy و LocalSubsidy چه فرقی دارند؟",
+      "answer": "در ردیف‌های MakeOver و PayedMakeOvers:\n• LocalSubsidy = سهم/یارانه محلی.\n• UniverseSubsidy = یارانه کشوری/عمومی (معمولاً مبنای «جمع یارانه» در خلاصه پرونده).\n• NewUniversalSubsidy = نسخه/مقدار جدیدتر یارانه عمومی در برخی محاسبات.\n• Mosharekat = مبلغ مشارکت.\nجمع یارانه یک تراکنش در گزارش‌های پشتیبانی معمولاً SUM(UniverseSubsidy) روی PayedMakeOvers همان TransactionId است."
+    },
+    {
+      "id": "armaghan-org-001",
+      "category": "ارمغان — مراکز و بانک",
+      "categoryIds": ["armaghan", "faq"],
+      "tags": ["مرکز", "حساب", "بانک", "CenterAccount"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "ارتباط مرکز، حساب و بانک در یارانه ارمغان چگونه است؟",
+      "answer": "هر ردیف محاسبه‌شده CenterId دارد و به جدول Center وصل می‌شود. حساب‌های بانکی مراکز در CenterAccount نگه داشته می‌شوند (AccountNumber، BankId، IsForSubsidy). کاتالوگ بانک در جدول Bank است (BankTitle، BIN، RegexTester برای اعتبار شبا/حساب). در PayedMakeOvers ممکن است CenterAccount و BankId روی ردیف هم کپی شوند. BankReturn برای نتیجه/برگشت بانکی فایل‌های واریز استفاده می‌شود و با گردش Key3 مرتبط است."
+    },
+    {
+      "id": "armaghan-cmp-001",
+      "category": "ارمغان — مفاهیم",
+      "categoryIds": ["armaghan", "faq", "paydisk"],
+      "tags": ["مستمری", "ContinusPayment", "یارانه مراکز"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "یارانه مراکز ارمغان با مستمری چه تفاوتی دارد؟",
+      "answer": "یارانه MakeOver معمولاً کمک به مراکز/خدمات دوره‌ای (شبانهروزی، روزانه، اعتیاد، زنان، …) است و با تراکنش MakeOverTransactions و ردیف PayedMakeOvers مدیریت می‌شود. مستمری و پرداخت‌های مستمر خانواده‌محور بیشتر در جداولی مانند ContinusPayment / PayedContinusPayment و مسیرهای مرتبط است. هر دو در DB_Mostamary هستند ولی گردش، کلیدها (Key2/Key3) و خروجی دیسکت یارانه مراکز مخصوص MakeOver است. پنل PayDisk روی همین جداول MakeOver برای آزمایش/عملیات کنترل‌شده کار می‌کند."
+    },
+    {
+      "id": "armaghan-cmp-002",
+      "category": "ارمغان — مفاهیم",
+      "categoryIds": ["armaghan", "faq", "paydisk"],
+      "tags": ["PayDisk", "دیسکت", "فقط‌خواندنی"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "رابطه PayDisk با ارمغان چیست؟",
+      "answer": "PayDiskPanel ابزار عملیاتی/آزمایشگاهی روی همان پایگاه ارمغان (و در صورت نیاز رپلیکا) است: ایجاد تراکنش آزمایشی، اجرای محاسبه، علامت Key2/Key3، و خروجی لیست/دیسکت. دستیار پشتیبانی بهزیستی به ارمغان فقط‌خواندنی وصل می‌شود تا نمونه پرونده و وضعیت مرحله را بدون تغییر داده نشان دهد. رمز اتصال ترجیحاً با ARMAGHAN_SQL_PASSWORD_B64 تنظیم می‌شود."
+    },
+    {
+      "id": "armaghan-ops-001",
+      "category": "ارمغان — پشتیبانی",
+      "categoryIds": ["armaghan", "faq"],
+      "tags": ["لیست افراد", "بانک", "عیب‌یابی"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "اگر محاسبه شده ولی لیست افراد یا بانک انجام نشده یعنی چه؟",
+      "answer": "اگر برای TransactionId در PayedMakeOvers ردیف وجود دارد ولی Key2 خالی است، محاسبه انجام شده و هنوز خروجی/ثبت «لیست افراد» نشده است. اگر Key2 پر و Key3 خالی است، لیست آماده است و مرحله بانک مانده است. اگر Key3 هم پر باشد، از نظر پرچم‌های ارمغان مرحله بانک علامت خورده است. برای خطای محاسبه یا job، جدول MakeOverProcessJobs (Status، ErrorMessage، ExcelFileName) را در محیط عملیاتی بررسی کنید؛ در چت پشتیبانی فقط خلاصه فقط‌خواندنی نمایش داده می‌شود."
+    },
+    {
+      "id": "armaghan-ops-002",
+      "category": "ارمغان — پشتیبانی",
+      "categoryIds": ["armaghan", "faq"],
+      "tags": ["آستانه", "سقف", "استان", "مرکز"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "سقف و آستانه یارانه کجا تعریف می‌شود؟",
+      "answer": "در سطح مرکز: MakeOverCenterThresholds (LimitCount، LimitMoney، Cost2/Cost3 به ازای CenterId و MakeOverSupplyLocationId). در سطح استان: MakeOverProvinceThreshold (بودجه محل تأمین به ازای ProvinceId). خود MakeOverSupplyLocation فیلد Budget دارد. این جداول برای کنترل ظرفیت/مبلغ قبل یا حین تخصیص به کار می‌روند و با ردیف‌های PayedMakeOvers جدا هستند."
+    },
+    {
+      "id": "armaghan-ex-001",
+      "category": "ارمغان — نمونه",
+      "categoryIds": ["armaghan", "faq"],
+      "tags": ["نمونه", "۸۷۰", "واقعی"],
+      "appIds": ["behzisti-portal", "paydisk", "*"],
+      "question": "یک نمونه پرونده واقعی ارمغان چه شکلی است؟",
+      "answer": "مثال خوانده‌شده از پایگاه (تراکنش ۸۷۰): عنوان «یارانه مراکز واحد گذری/سرپناه شبانه همراه با متادون ۱۴۰۵/۹/۱۰»، شرح «#101 · واحد گذری/سرپناه شبانه همراه با متادون»، حدود ۲۶۸ ردیف در PayedMakeOvers، یک محل تأمین، جمع UniverseSubsidy حدود ۴٬۸۶۰٬۳۸۸٬۰۰۰، Key2 پر (فایل CSV لیست)، Key3 خالی → مرحله «تهیه لیست افراد» و بانک هنوز انجام‌نشده. این یک پرونده واقعی MakeOver است نه داده آزمایشی ساختگی."
+    }
+  ]
+}

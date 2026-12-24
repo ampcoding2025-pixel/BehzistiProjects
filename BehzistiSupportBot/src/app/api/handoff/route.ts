@@ -12,22 +12,25 @@ import {
   pickAutomaticAgent,
   resolveOrgLabels,
 } from "@/lib/routing";
+import { corsPreflight, withCors as applyCors } from "@/lib/http/cors";
+import { requireAuth } from "@/lib/http/authz";
+import {
+  buildOperatorContext,
+  canActOnSession,
+  hasPermission,
+  isWithinBusinessHours,
+} from "@/lib/operator-authz";
+import { writeAudit } from "@/lib/audit/log";
 
 export const runtime = "nodejs";
 
-function withCors(res: NextResponse) {
-  res.headers.set("Access-Control-Allow-Origin", "*");
-  res.headers.set("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
-  res.headers.set("Access-Control-Allow-Headers", "Content-Type, X-App-Id, Authorization");
-  return res;
-}
-
-export async function OPTIONS() {
-  return withCors(new NextResponse(null, { status: 204 }));
-}
-
 /** User requests live agent, or agent claims / assigns / replies. */
+export async function OPTIONS(req: Request) {
+  return corsPreflight(req);
+}
+
 export async function POST(req: Request) {
+  const withCors = (res: NextResponse) => applyCors(req, res);
   try {
     const body = (await req.json()) as {
       action: "request" | "claim" | "assign" | "reply" | "close";
@@ -38,6 +41,41 @@ export async function POST(req: Request) {
       departmentId?: string;
       teamId?: string;
     };
+
+    // Operator actions require SSO (mock or real). End-user "request" stays public.
+    let actorId: string | undefined;
+    let actorName: string | undefined;
+    let op = buildOperatorContext({ session: null, bypassed: false }, []);
+
+    if (body.action !== "request") {
+      const auth = await requireAuth(req);
+      if (!auth.ok) return auth.error;
+      const routingForAuth = await getRoutingStore();
+      op = buildOperatorContext(auth, routingForAuth.agents);
+      actorId = auth.session?.user.id || op.agent?.id;
+      actorName = auth.session?.user.displayName || op.agent?.name;
+
+      if (!op.bypassed && !op.agent) {
+        await writeAudit({
+          action: `handoff.${body.action}`,
+          actorId,
+          actorName,
+          resourceType: "chat_session",
+          resourceId: body.sessionId,
+          outcome: "denied",
+          meta: { reason: "operator_not_linked" },
+        }).catch(() => undefined);
+        return withCors(
+          NextResponse.json(
+            {
+              error:
+                "حساب شما به کارشناس پشتیبانی متصل نیست. ایمیل SSO را در پروفایل کارشناس ثبت کنید.",
+            },
+            { status: 403 },
+          ),
+        );
+      }
+    }
 
     if (!body.sessionId || !body.action) {
       return withCors(NextResponse.json({ error: "پارامتر ناقص است" }, { status: 400 }));
@@ -101,19 +139,52 @@ export async function POST(req: Request) {
       return withCors(NextResponse.json(await getSession(body.sessionId)));
     }
 
+    const routing = await getRoutingStore();
+    const withinHours = isWithinBusinessHours(routing.settings.businessHours);
+    const afterHoursOverride = hasPermission(op, "manageSettings");
+
     if (body.action === "claim") {
-      const routing = await getRoutingStore();
+      if (!hasPermission(op, "claimConversation")) {
+        return withCors(
+          NextResponse.json({ error: "مجوز پذیرش گفتگو ندارید" }, { status: 403 }),
+        );
+      }
+      if (!withinHours && !afterHoursOverride) {
+        return withCors(
+          NextResponse.json(
+            { error: "خارج از ساعات پاسخگویی؛ پذیرش گفتگو مجاز نیست" },
+            { status: 403 },
+          ),
+        );
+      }
+
+      // Bind claim to authenticated operator — ignore spoofed agentId from client
       const agent =
-        (body.agentId && routing.agents.find((a) => a.id === body.agentId)) || null;
-      const name = agent?.name || body.agentName?.trim() || "کارشناس بهزیستی";
-      const agentId = agent?.id || body.agentId || "agent-1";
-      const departmentId = agent?.departmentId || session.departmentId;
-      const teamId = agent?.teamId || session.teamId;
+        op.agent ||
+        (op.bypassed && body.agentId
+          ? routing.agents.find((a) => a.id === body.agentId) || null
+          : null);
+      if (!agent) {
+        return withCors(
+          NextResponse.json({ error: "کارشناس احرازشده پیدا نشد" }, { status: 403 }),
+        );
+      }
+
+      if (session.status === "with_agent" && session.agentId && session.agentId !== agent.id) {
+        if (!hasPermission(op, "assignConversation")) {
+          return withCors(
+            NextResponse.json({ error: "این گفتگو قبلاً به کارشناس دیگری اختصاص یافته است" }, { status: 409 }),
+          );
+        }
+      }
+
+      const departmentId = agent.departmentId || session.departmentId;
+      const teamId = agent.teamId || session.teamId;
       const labels = resolveOrgLabels(routing, departmentId, teamId);
 
       await setSessionStatus(body.sessionId, "with_agent", {
-        agentId,
-        agentName: name,
+        agentId: agent.id,
+        agentName: agent.name,
         departmentId,
         departmentName: labels.departmentName,
         teamId,
@@ -122,14 +193,35 @@ export async function POST(req: Request) {
       });
       await appendMessage(body.sessionId, {
         role: "system",
-        content: `${name} گفتگو را پذیرفت${labels.teamName ? ` · ${labels.teamName}` : ""}.`,
+        content: `${agent.name} گفتگو را پذیرفت${labels.teamName ? ` · ${labels.teamName}` : ""}.`,
       });
+      await writeAudit({
+        action: "handoff.claim",
+        actorId,
+        actorName: actorName || agent.name,
+        resourceType: "chat_session",
+        resourceId: body.sessionId,
+        outcome: "ok",
+        meta: { agentId: agent.id },
+      }).catch(() => undefined);
       return withCors(NextResponse.json(await getSession(body.sessionId)));
     }
 
     if (body.action === "assign") {
-      const routing = await getRoutingStore();
-      const agent = routing.agents.find((a) => a.id === body.agentId);
+      if (!hasPermission(op, "assignConversation")) {
+        return withCors(
+          NextResponse.json({ error: "مجوز ارجاع گفتگو ندارید" }, { status: 403 }),
+        );
+      }
+      if (!withinHours && !afterHoursOverride) {
+        return withCors(
+          NextResponse.json(
+            { error: "خارج از ساعات پاسخگویی؛ ارجاع گفتگو مجاز نیست" },
+            { status: 403 },
+          ),
+        );
+      }
+      const agent = routing.agents.find((a) => a.id === body.agentId && !a.deleted);
       if (!agent) {
         return withCors(NextResponse.json({ error: "کارشناس پیدا نشد" }, { status: 404 }));
       }
@@ -147,10 +239,32 @@ export async function POST(req: Request) {
         role: "system",
         content: `گفتگو به‌صورت دستی به ${agent.name} (${labels.teamName || labels.departmentName || "پشتیبانی"}) ارجاع شد.`,
       });
+      await writeAudit({
+        action: "handoff.assign",
+        actorId,
+        actorName,
+        resourceType: "chat_session",
+        resourceId: body.sessionId,
+        outcome: "ok",
+        meta: { assigneeId: agent.id },
+      }).catch(() => undefined);
       return withCors(NextResponse.json(await getSession(body.sessionId)));
     }
 
     if (body.action === "reply") {
+      if (!hasPermission(op, "replyConversation")) {
+        return withCors(
+          NextResponse.json({ error: "مجوز پاسخ به گفتگو ندارید" }, { status: 403 }),
+        );
+      }
+      if (!canActOnSession(op, session)) {
+        return withCors(
+          NextResponse.json(
+            { error: "فقط کارشناس مسئول یا سرپرست می‌تواند پاسخ دهد" },
+            { status: 403 },
+          ),
+        );
+      }
       const text = (body.message ?? "").trim();
       if (!text) {
         return withCors(NextResponse.json({ error: "پیام خالی است" }, { status: 400 }));
@@ -167,15 +281,44 @@ export async function POST(req: Request) {
         role: "agent",
         content: text,
       });
+      await writeAudit({
+        action: "handoff.reply",
+        actorId,
+        actorName,
+        resourceType: "chat_session",
+        resourceId: body.sessionId,
+        outcome: "ok",
+      }).catch(() => undefined);
       return withCors(NextResponse.json(await getSession(body.sessionId)));
     }
 
     if (body.action === "close") {
+      if (!hasPermission(op, "closeConversation")) {
+        return withCors(
+          NextResponse.json({ error: "مجوز بستن گفتگو ندارید" }, { status: 403 }),
+        );
+      }
+      if (!canActOnSession(op, session)) {
+        return withCors(
+          NextResponse.json(
+            { error: "فقط کارشناس مسئول یا سرپرست می‌تواند گفتگو را ببندد" },
+            { status: 403 },
+          ),
+        );
+      }
       await setSessionStatus(body.sessionId, "closed");
       await appendMessage(body.sessionId, {
         role: "system",
         content: "گفتگو توسط کارشناس بسته شد. در صورت نیاز می‌توانید سؤال جدیدی بپرسید.",
       });
+      await writeAudit({
+        action: "handoff.close",
+        actorId,
+        actorName,
+        resourceType: "chat_session",
+        resourceId: body.sessionId,
+        outcome: "ok",
+      }).catch(() => undefined);
       return withCors(NextResponse.json(await getSession(body.sessionId)));
     }
 
@@ -187,18 +330,35 @@ export async function POST(req: Request) {
 }
 
 export async function GET(req: Request) {
+  const withCors = (res: NextResponse) => applyCors(req, res);
+  const auth = await requireAuth(req);
+  if (!auth.ok) return auth.error;
+
+  const routing = await getRoutingStore();
+  const op = buildOperatorContext(auth, routing.agents);
+
+  if (!op.bypassed && !op.agent) {
+    return withCors(
+      NextResponse.json(
+        { error: "حساب شما به کارشناس پشتیبانی متصل نیست" },
+        { status: 403 },
+      ),
+    );
+  }
+  if (!hasPermission(op, "viewQueue")) {
+    return withCors(
+      NextResponse.json({ error: "مجوز مشاهده صف ندارید" }, { status: 403 }),
+    );
+  }
+
   const { searchParams } = new URL(req.url);
-  const agentId = searchParams.get("agentId");
   const departmentId = searchParams.get("departmentId");
   const teamId = searchParams.get("teamId");
 
-  const [sessions, routing, mode] = await Promise.all([
-    listSessions(),
-    getRoutingStore(),
-    getDistributionMode(),
-  ]);
+  const [sessions, mode] = await Promise.all([listSessions(), getDistributionMode()]);
 
-  const agent = agentId ? routing.agents.find((a) => a.id === agentId) || null : null;
+  // Always scope to authenticated operator — client agentId query is ignored
+  const agent = op.agent;
   let queue = filterQueueForAgent(sessions, agent, mode);
 
   if (departmentId) {
@@ -208,14 +368,31 @@ export async function GET(req: Request) {
     queue = queue.filter((s) => !s.teamId || s.teamId === teamId);
   }
 
+  const canSeeAll =
+    op.bypassed ||
+    op.agent?.role === "admin" ||
+    hasPermission(op, "manageDepartment") ||
+    hasPermission(op, "manageSettings");
+
   return withCors(
     NextResponse.json({
       sessions: queue,
-      all: sessions,
+      all: canSeeAll ? sessions : queue,
       distributionMode: mode,
       departments: routing.departments,
       teams: routing.teams,
-      agents: routing.agents,
+      agents: canSeeAll
+        ? routing.agents
+        : routing.agents.filter(
+            (a) =>
+              !a.deleted &&
+              (a.id === agent?.id ||
+                a.departmentId === agent?.departmentId ||
+                a.teamId === agent?.teamId),
+          ),
+      operator: agent
+        ? { id: agent.id, name: agent.name, role: agent.role, access: agent.access }
+        : null,
     }),
   );
 }

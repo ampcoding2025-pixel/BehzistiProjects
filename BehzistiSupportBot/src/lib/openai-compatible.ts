@@ -1,3 +1,4 @@
+import { summarizeUploadTableHits } from "./table-facts";
 import type { RetrievedChunk } from "./types";
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -73,18 +74,21 @@ export async function isOpenAiCompatibleReady(
   }
 }
 
-function buildContext(chunks: RetrievedChunk[]): string {
+function buildContext(chunks: RetrievedChunk[], question?: string): string {
   if (!chunks.length) return "(هیچ سند مرتبطی یافت نشد)";
-  return chunks
+  const body = chunks
     .map((c, i) => {
       const label = SOURCE_LABEL[c.doc.source] ?? c.doc.source;
       const validity =
         c.doc.meta?.validity === "available_unvalidated"
           ? " · پاسخ تاریخی؛ اعتبارسنجی‌نشده"
           : "";
-      return `[${i + 1}] (${label}${validity}) ${c.doc.title}\n${c.doc.text}`;
+      const passage = (c.chunkText || c.doc.text || "").trim();
+      return `[${i + 1}] (${label}${validity}) ${c.doc.title}\n${passage}`;
     })
     .join("\n\n");
+  const facts = question ? summarizeUploadTableHits(question, chunks) : "";
+  return facts ? `${facts}\n\n${body}` : body;
 }
 
 export async function generateWithOpenAiCompatible(args: {
@@ -92,8 +96,16 @@ export async function generateWithOpenAiCompatible(args: {
   chunks: RetrievedChunk[];
   appId?: string;
   config?: OpenAiCompatibleConfig;
+  /** Per-request model override (composer dropdown). */
+  model?: string;
 }): Promise<{ content: string; used: boolean; model?: string; error?: string }> {
-  const config = args.config ?? getOpenAiCompatibleConfig();
+  const base = args.config ?? getOpenAiCompatibleConfig();
+  const override = (args.model || "").trim();
+  const config: OpenAiCompatibleConfig = {
+    ...base,
+    model:
+      override && override.toLowerCase() !== "auto" ? override : base.model,
+  };
   if (!config.enabled) {
     return { content: "", used: false, error: "OpenAI-compatible provider is disabled." };
   }
@@ -101,6 +113,11 @@ export async function generateWithOpenAiCompatible(args: {
   const system = `تو دستیار هوشمند «سامانه هوشمند پاسخگویی و پشتیبانی سازمانی» سازمان بهزیستی کشور هستی.
 فقط به فارسی رسمی و کوتاه پاسخ بده.
 فقط از روی اسناد دانش سازمانی که در اختیار داری پاسخ بده.
+هرگز متن سؤال کاربر را عیناً یا با بازنویسی جزئی به‌عنوان پاسخ برنگردان؛ باید پاسخ واقعی بدهی.
+اگر سند به صورت «سؤال / پاسخ» است، فقط بخش پاسخ را استفاده کن.
+اگر سند بارگذاری‌شده جدول یا موافقتنامه است، عدد دقیق را از همان متن نقل کن.
+اگر «خلاصه ساخت‌یافته جدول» آمده، برای سؤال مجموع اعتبار همان عدد ردیف برنامه را جواب بده و مبلغ یک فعالیت زیرمجموعه را به‌جای مجموع نگذار.
+جمله‌ای را نقل‌قول نکن مگر اینکه عین همان عبارت در سند باشد.
 پاسخ‌های تاریخی دیده‌بان اعتبارسنجی نشده‌اند؛ آن‌ها را قانون یا وضعیت قطعی و جاری معرفی نکن و در صورت استناد، تاریخی‌بودنشان را روشن کن.
 اگر اسناد کافی نیست یا مطمئن نیستی، صریح بگو نمی‌دانم و پیشنهاد اتصال به کارشناس زنده بده.
 عدد یا قانون قطعی اختراع نکن.
@@ -108,7 +125,7 @@ export async function generateWithOpenAiCompatible(args: {
 دامنه برنامه: ${args.appId || "عمومی"}`;
 
   const user = `اسناد دانش:
-${buildContext(args.chunks)}
+${buildContext(args.chunks, args.question)}
 
 سؤال کاربر:
 ${args.question}`;
@@ -124,7 +141,7 @@ ${args.question}`;
       body: JSON.stringify({
         model: config.model,
         temperature: 0.2,
-        max_tokens: 1024,
+        max_tokens: 1536,
         // Qwen3.5 and similar thinking models otherwise burn the token budget
         // on reasoning and return empty content via Ollama's /v1 API.
         reasoning_effort: "none",

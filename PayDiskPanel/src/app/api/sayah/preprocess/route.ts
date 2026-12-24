@@ -7,6 +7,7 @@ import {
 } from "@/lib/sayah/yarane-sheba-review";
 import { loadSavedShebaReview, savePreprocessRows } from "@/lib/sayah/sheba-review-store";
 import type { PreprocessReportRow } from "@/lib/sayah/yarane-sheba-review";
+import { recordTrxStep, refreshTrxStepStatus, stepAccessDenied } from "@/lib/lab/trx-steps";
 
 export async function POST(req: Request) {
   const user = await getSessionUser();
@@ -21,9 +22,27 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, message: "trId لازم است" }, { status: 400 });
   }
   const action = String(body?.action || "scan").toLowerCase();
+  const denied = await stepAccessDenied({
+    username: user.username,
+    role: user.role,
+    family: "yarane",
+    stepId: "shebaPreprocess",
+    mode: action === "save" ? "write" : "read",
+  });
+  if (denied) {
+    return NextResponse.json({ ok: false, message: denied }, { status: 403 });
+  }
   try {
     if (action === "load") {
       const saved = await loadSavedShebaReview(trId, "yarane");
+      await recordTrxStep({
+        family: "yarane",
+        transactionId: trId,
+        stepId: "shebaPreprocess",
+        kind: "read",
+        actionName: "load",
+        actor: user.username,
+      });
       return NextResponse.json({
         ok: true,
         trId,
@@ -40,6 +59,15 @@ export async function POST(req: Request) {
         savedBy: user.username,
         rows,
       });
+      await recordTrxStep({
+        family: "yarane",
+        transactionId: trId,
+        stepId: "shebaPreprocess",
+        kind: "update",
+        actionName: "save",
+        actor: user.username,
+      });
+      await refreshTrxStepStatus("yarane", trId, user.username);
       return NextResponse.json({
         ok: true,
         saved,
@@ -47,6 +75,14 @@ export async function POST(req: Request) {
       });
     }
     await ensureActiveTarget();
+    await recordTrxStep({
+      family: "yarane",
+      transactionId: trId,
+      stepId: "shebaPreprocess",
+      kind: "read",
+      actionName: "scan",
+      actor: user.username,
+    });
     const centers = await loadYaraneReviewCenters(trId);
     const rows = buildPreprocessReport(centers);
     return NextResponse.json({

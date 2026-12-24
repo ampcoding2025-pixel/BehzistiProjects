@@ -192,6 +192,7 @@ export async function ensureShebaReviewTables(): Promise<void> {
       await addColumn(MISMATCH_TABLE, "ResolveNote", "ResolveNote nvarchar(400) NULL");
       await addColumn(MISMATCH_TABLE, "ResolvedBy", "ResolvedBy nvarchar(100) NULL");
       await addColumn(MISMATCH_TABLE, "ResolvedAt", "ResolvedAt datetime2 NULL");
+      await addColumn(MISMATCH_TABLE, "SayahFailed", "SayahFailed bit NOT NULL CONSTRAINT DF_SayahMismatch_Failed DEFAULT (0)");
       await pool.request().query(`
         IF NOT EXISTS (
           SELECT 1 FROM sys.indexes
@@ -261,6 +262,94 @@ export async function savePreprocessRows(opts: {
   return opts.rows.length;
 }
 
+export async function clearSayahMismatchRows(
+  trId: number,
+  family: ShebaReviewFamily,
+): Promise<void> {
+  await ensureShebaReviewTables();
+  const pool = await getAppPool();
+  const sql = await getAppSql();
+  const del = pool.request();
+  del.input("trId", sql.Int, trId);
+  del.input("family", sql.NVarChar, family);
+  await del.query(`
+    DELETE FROM ${MISMATCH_TABLE}
+    WHERE TransactionId = @trId AND ${familyMatchSql()}
+  `);
+}
+
+export async function appendSayahMismatchRows(opts: {
+  trId: number;
+  family: ShebaReviewFamily;
+  savedBy: string;
+  rows: SayahReviewRow[];
+}): Promise<number> {
+  await ensureShebaReviewTables();
+  const pool = await getAppPool();
+  const sql = await getAppSql();
+  const mismatches = opts.rows.filter(
+    (row) => row.stayedMismatch || row.resolvedByPreprocess || row.downloadSheba,
+  );
+  for (const row of mismatches) {
+    await insertSayahFinding(opts.trId, opts.family, opts.savedBy, row, true);
+  }
+  return mismatches.length;
+}
+
+function sayahCallFailed(row: SayahReviewRow): boolean {
+  return (
+    row.stayedMismatch &&
+    !row.missingOrBroken &&
+    row.correctedMatched == null &&
+    row.rawMatched == null
+  );
+}
+
+async function insertSayahFinding(
+  trId: number,
+  family: ShebaReviewFamily,
+  savedBy: string,
+  row: SayahReviewRow,
+  replaceSameTitle: boolean,
+) {
+  const pool = await getAppPool();
+  const sql = await getAppSql();
+  const req = pool.request();
+  req.input("trId", sql.Int, trId);
+  req.input("family", sql.NVarChar, family);
+  req.input("centerId", sql.NVarChar, row.centerId.slice(0, 30));
+  req.input("title", sql.NVarChar, row.title.slice(0, 200));
+  req.input("rawNid", sql.NVarChar, row.rawNid.slice(0, 40));
+  req.input("rawSheba", sql.NVarChar, row.rawSheba.slice(0, 60));
+  req.input("nid", sql.NVarChar, row.correctedNid.slice(0, 40));
+  req.input("sheba", sql.NVarChar, row.correctedSheba.slice(0, 40));
+  req.input("download", sql.NVarChar, row.downloadSheba.slice(0, 40));
+  req.input("label", sql.NVarChar, row.label.slice(0, 80));
+  req.input("reason", sql.NVarChar, row.reason.slice(0, 500));
+  req.input("solution", sql.NVarChar, String(row.solution || row.sayahMessage || "").slice(0, 500));
+  req.input("sayah", sql.NVarChar, row.sayahMessage.slice(0, 500));
+  req.input("rawMatched", sql.Int, row.rawMatched == null ? null : row.rawMatched ? 1 : 0);
+  req.input(
+    "correctedMatched",
+    sql.Int,
+    row.correctedMatched == null ? null : row.correctedMatched ? 1 : 0,
+  );
+  req.input("stayed", sql.Int, row.stayedMismatch ? 1 : 0);
+  req.input("failed", sql.Int, sayahCallFailed(row) ? 1 : 0);
+  req.input("savedBy", sql.NVarChar, savedBy.slice(0, 100));
+  const titlePred = replaceSameTitle ? "AND CenterTitle = @title" : "";
+  await req.query(`
+    DELETE FROM ${MISMATCH_TABLE}
+    WHERE TransactionId = @trId AND Family = @family AND CenterId = @centerId ${titlePred};
+    INSERT INTO ${MISMATCH_TABLE}
+      (TransactionId, Family, CenterId, CenterTitle, RawNid, RawSheba, CorrectedNid, CorrectedSheba,
+       DownloadSheba, Label, Reason, Solution, SayahMessage, RawMatched, CorrectedMatched, StayedMismatch, SayahFailed, SavedBy)
+    VALUES
+      (@trId, @family, @centerId, @title, @rawNid, @rawSheba, @nid, @sheba,
+       @download, @label, @reason, @solution, @sayah, @rawMatched, @correctedMatched, @stayed, @failed, @savedBy)
+  `);
+}
+
 export async function saveSayahMismatchRows(opts: {
   trId: number;
   family: ShebaReviewFamily;
@@ -282,36 +371,7 @@ export async function saveSayahMismatchRows(opts: {
     (row) => row.stayedMismatch || row.resolvedByPreprocess || row.downloadSheba,
   );
   for (const row of mismatches) {
-    const req = pool.request();
-    req.input("trId", sql.Int, opts.trId);
-    req.input("family", sql.NVarChar, opts.family);
-    req.input("centerId", sql.NVarChar, row.centerId.slice(0, 30));
-    req.input("title", sql.NVarChar, row.title.slice(0, 200));
-    req.input("rawNid", sql.NVarChar, row.rawNid.slice(0, 40));
-    req.input("rawSheba", sql.NVarChar, row.rawSheba.slice(0, 60));
-    req.input("nid", sql.NVarChar, row.correctedNid.slice(0, 40));
-    req.input("sheba", sql.NVarChar, row.correctedSheba.slice(0, 40));
-    req.input("download", sql.NVarChar, row.downloadSheba.slice(0, 40));
-    req.input("label", sql.NVarChar, row.label.slice(0, 80));
-    req.input("reason", sql.NVarChar, row.reason.slice(0, 500));
-    req.input("solution", sql.NVarChar, String(row.solution || row.sayahMessage || "").slice(0, 500));
-    req.input("sayah", sql.NVarChar, row.sayahMessage.slice(0, 500));
-    req.input("rawMatched", sql.Int, row.rawMatched == null ? null : row.rawMatched ? 1 : 0);
-    req.input(
-      "correctedMatched",
-      sql.Int,
-      row.correctedMatched == null ? null : row.correctedMatched ? 1 : 0,
-    );
-    req.input("stayed", sql.Int, row.stayedMismatch ? 1 : 0);
-    req.input("savedBy", sql.NVarChar, opts.savedBy.slice(0, 100));
-    await req.query(`
-      INSERT INTO ${MISMATCH_TABLE}
-        (TransactionId, Family, CenterId, CenterTitle, RawNid, RawSheba, CorrectedNid, CorrectedSheba,
-         DownloadSheba, Label, Reason, Solution, SayahMessage, RawMatched, CorrectedMatched, StayedMismatch, SavedBy)
-      VALUES
-        (@trId, @family, @centerId, @title, @rawNid, @rawSheba, @nid, @sheba,
-         @download, @label, @reason, @solution, @sayah, @rawMatched, @correctedMatched, @stayed, @savedBy)
-    `);
+    await insertSayahFinding(opts.trId, opts.family, opts.savedBy, row, false);
   }
   await recordReviewSave({
     trId: opts.trId,
@@ -351,6 +411,177 @@ async function recordReviewSave(opts: {
       INSERT (TransactionId, Family, Kind, SavedRowCount, StayedCount, SavedBy)
       VALUES (@trId, @family, @kind, @rowCount, @stayedCount, @savedBy);
   `);
+}
+
+export async function countSayahFindings(
+  trId: number,
+  family: ShebaReviewFamily,
+): Promise<{ findingCount: number; stayedCount: number; failedCount: number; resolvedCount: number }> {
+  await ensureShebaReviewTables();
+  const pool = await getAppPool();
+  const sql = await getAppSql();
+  const req = pool.request();
+  req.input("trId", sql.Int, trId);
+  req.input("family", sql.NVarChar, family);
+  const rs = await req.query(`
+    SELECT
+      COUNT(*) AS findingCount,
+      SUM(CASE WHEN StayedMismatch = 1 THEN 1 ELSE 0 END) AS stayedCount,
+      SUM(CASE WHEN SayahFailed = 1 THEN 1 ELSE 0 END) AS failedCount,
+      SUM(CASE WHEN StayedMismatch = 0 THEN 1 ELSE 0 END) AS resolvedCount
+    FROM ${MISMATCH_TABLE}
+    WHERE TransactionId = @trId AND ${familyMatchSql()}
+  `);
+  const row = rs.recordset[0] as Record<string, unknown> | undefined;
+  return {
+    findingCount: Number(row?.findingCount || 0),
+    stayedCount: Number(row?.stayedCount || 0),
+    failedCount: Number(row?.failedCount || 0),
+    resolvedCount: Number(row?.resolvedCount || 0),
+  };
+}
+
+function mapSavedSayahRow(
+  row: Record<string, unknown>,
+  preprocessIds: Set<string>,
+): SayahReviewRow {
+  const label = String(row.Label || "").trim();
+  const stayedMismatch = Number(row.StayedMismatch) === 1;
+  const centerId = String(row.CenterId || "").trim();
+  return {
+    centerId,
+    title: String(row.CenterTitle || "").trim(),
+    rawNid: String(row.RawNid || "").trim(),
+    rawSheba: String(row.RawSheba || "").trim(),
+    correctedNid: String(row.CorrectedNid || "").trim(),
+    correctedSheba: String(row.CorrectedSheba || "").trim(),
+    downloadSheba: String(row.DownloadSheba || "").trim(),
+    rawMatched: bitOrNull(row.RawMatched),
+    correctedMatched: bitOrNull(row.CorrectedMatched),
+    resolvedByPreprocess: label.includes("پیش‌پردازش"),
+    stayedMismatch,
+    missingOrBroken: label === "ورود داده" || preprocessIds.has(centerId),
+    fromPreprocess: preprocessIds.has(centerId) || label === "ورود داده",
+    label,
+    reason: String(row.Reason || "").trim(),
+    solution: String(row.Solution || "").trim(),
+    sayahMessage: String(row.SayahMessage || "").trim(),
+  };
+}
+
+export async function listSayahFindingsPage(opts: {
+  trId: number;
+  family: ShebaReviewFamily;
+  stayed: boolean;
+  page: number;
+  pageSize: number;
+}): Promise<{ rows: SayahReviewRow[]; total: number }> {
+  await ensureShebaReviewTables();
+  const pool = await getAppPool();
+  const sql = await getAppSql();
+  const page = Math.max(1, Math.floor(opts.page) || 1);
+  const pageSize = Math.min(50, Math.max(1, Math.floor(opts.pageSize) || 10));
+  const offset = (page - 1) * pageSize;
+  const countReq = pool.request();
+  countReq.input("trId", sql.Int, opts.trId);
+  countReq.input("family", sql.NVarChar, opts.family);
+  countReq.input("stayed", sql.Int, opts.stayed ? 1 : 0);
+  const countRs = await countReq.query(`
+    SELECT COUNT(*) AS n
+    FROM ${MISMATCH_TABLE}
+    WHERE TransactionId = @trId AND ${familyMatchSql()} AND StayedMismatch = @stayed
+  `);
+  const total = Number(countRs.recordset[0]?.n || 0);
+  const preReq = pool.request();
+  preReq.input("trId", sql.Int, opts.trId);
+  preReq.input("family", sql.NVarChar, opts.family);
+  const pre = await preReq.query(`
+    SELECT CenterId FROM ${PREPROCESS_TABLE}
+    WHERE TransactionId = @trId AND ${familyMatchSql()}
+  `);
+  const preprocessIds = new Set(
+    (pre.recordset as Array<Record<string, unknown>>).map((row) => String(row.CenterId || "").trim()),
+  );
+  const req = pool.request();
+  req.input("trId", sql.Int, opts.trId);
+  req.input("family", sql.NVarChar, opts.family);
+  req.input("stayed", sql.Int, opts.stayed ? 1 : 0);
+  req.input("offset", sql.Int, offset);
+  req.input("pageSize", sql.Int, pageSize);
+  const rs = await req.query(`
+    SELECT CenterId, CenterTitle, RawNid, RawSheba, CorrectedNid, CorrectedSheba, DownloadSheba,
+           Label, Reason, Solution, SayahMessage, RawMatched, CorrectedMatched, StayedMismatch
+    FROM ${MISMATCH_TABLE}
+    WHERE TransactionId = @trId AND ${familyMatchSql()} AND StayedMismatch = @stayed
+    ORDER BY Id
+    OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
+  `);
+  return {
+    total,
+    rows: (rs.recordset as Array<Record<string, unknown>>).map((row) =>
+      mapSavedSayahRow(row, preprocessIds),
+    ),
+  };
+}
+
+export async function clearSayahFindingsForCenters(
+  trId: number,
+  family: ShebaReviewFamily,
+  centerIds: string[],
+): Promise<void> {
+  const ids = centerIds.map((id) => String(id).trim()).filter(Boolean).slice(0, 40);
+  if (!ids.length) return;
+  await ensureShebaReviewTables();
+  const pool = await getAppPool();
+  const sql = await getAppSql();
+  const req = pool.request();
+  req.input("trId", sql.Int, trId);
+  req.input("family", sql.NVarChar, family);
+  const list = ids.map((id) => `N'${id.replace(/'/g, "")}'`).join(",");
+  await req.query(`
+    DELETE FROM ${MISMATCH_TABLE}
+    WHERE TransactionId = @trId AND Family = @family AND CenterId IN (${list})
+  `);
+}
+
+export async function listFailedSayahCenterIds(
+  trId: number,
+  family: ShebaReviewFamily,
+  limit = 40,
+): Promise<string[]> {
+  await ensureShebaReviewTables();
+  const pool = await getAppPool();
+  const sql = await getAppSql();
+  const req = pool.request();
+  req.input("trId", sql.Int, trId);
+  req.input("family", sql.NVarChar, family);
+  req.input("limit", sql.Int, Math.min(40, Math.max(1, limit)));
+  const rs = await req.query(`
+    SELECT DISTINCT TOP (@limit) CenterId
+    FROM ${MISMATCH_TABLE}
+    WHERE TransactionId = @trId AND ${familyMatchSql()} AND SayahFailed = 1
+    ORDER BY CenterId
+  `);
+  return (rs.recordset as Array<Record<string, unknown>>)
+    .map((row) => String(row.CenterId || "").trim())
+    .filter(Boolean);
+}
+
+export async function markSayahSavedFromStore(opts: {
+  trId: number;
+  family: ShebaReviewFamily;
+  savedBy: string;
+}): Promise<{ saved: number; stayedCount: number }> {
+  const counts = await countSayahFindings(opts.trId, opts.family);
+  await recordReviewSave({
+    trId: opts.trId,
+    family: opts.family,
+    kind: "sayah",
+    rowCount: counts.findingCount,
+    stayedCount: counts.stayedCount,
+    savedBy: opts.savedBy,
+  });
+  return { saved: counts.findingCount, stayedCount: counts.stayedCount };
 }
 
 function bitOrNull(v: unknown): boolean | null {

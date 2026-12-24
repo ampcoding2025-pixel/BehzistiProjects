@@ -139,12 +139,31 @@ const PERSON_SELECT = `
   LTRIM(RTRIM(ibn.IBN)) AS IbnSheba
 `;
 
-async function queryPayPeople(trId: number): Promise<MostamariReviewPerson[]> {
+type ReviewCursor = { personId: number; supplyId: number };
+
+async function queryPayPeople(
+  trId: number,
+  page?: { after?: ReviewCursor | null; limit?: number; ids?: string[] },
+): Promise<MostamariReviewPerson[]> {
   const pool = await getReadPool();
   const payTable = await resolveMostamariPayTable(trId);
   const req = pool.request();
   req.timeout = 180_000;
   req.input("id", sql.Int, trId);
+  const after = page?.after;
+  const limit = page?.limit ? Math.max(1, Math.floor(page.limit)) : 0;
+  if (after) {
+    req.input("afterPerson", sql.BigInt, after.personId);
+    req.input("afterSupply", sql.Int, after.supplyId);
+  }
+  if (limit) req.input("limit", sql.Int, limit);
+  const idPred = page?.ids?.length
+    ? `AND CAST(pay.PersonId AS nvarchar(30)) IN (${page.ids
+        .map((id) => Number(id))
+        .filter((id) => Number.isFinite(id) && id > 0)
+        .slice(0, 200)
+        .join(",") || "0"})`
+    : "";
   const rs = await req.query(`
     SELECT
       pay.SupplyLocationId,
@@ -162,17 +181,41 @@ async function queryPayPeople(trId: number): Promise<MostamariReviewPerson[]> {
       ON ibn.AccountNumber COLLATE DATABASE_DEFAULT
        = pay.AccountNumber COLLATE DATABASE_DEFAULT
     WHERE pay.TransactionId = @id
+      ${
+        after
+          ? "AND (pay.PersonId > @afterPerson OR (pay.PersonId = @afterPerson AND pay.SupplyLocationId > @afterSupply))"
+          : ""
+      }
+      ${idPred}
     ORDER BY pay.PersonId, pay.SupplyLocationId
+    ${limit ? "OFFSET 0 ROWS FETCH NEXT @limit ROWS ONLY" : ""}
   `);
   return (rs.recordset as Record<string, unknown>[]).map(mapPerson);
 }
 
-async function queryEligiblePeople(trId: number): Promise<MostamariReviewPerson[]> {
+async function queryEligiblePeople(
+  trId: number,
+  page?: { after?: ReviewCursor | null; limit?: number; ids?: string[] },
+): Promise<MostamariReviewPerson[]> {
   const supplies = await supplyIdsForTxn(trId);
   if (!supplies.length) return [];
   const pool = await getReadPool();
   const req = pool.request();
   req.timeout = 180_000;
+  const after = page?.after;
+  const limit = page?.limit ? Math.max(1, Math.floor(page.limit)) : 0;
+  if (after) {
+    req.input("afterPerson", sql.BigInt, after.personId);
+    req.input("afterSupply", sql.Int, after.supplyId);
+  }
+  if (limit) req.input("limit", sql.Int, limit);
+  const idPred = page?.ids?.length
+    ? `AND CAST(cp.PersonId AS nvarchar(30)) IN (${page.ids
+        .map((id) => Number(id))
+        .filter((id) => Number.isFinite(id) && id > 0)
+        .slice(0, 200)
+        .join(",") || "0"})`
+    : "";
   const rs = await req.query(`
     SELECT
       cp.PersonId,
@@ -190,9 +233,68 @@ async function queryEligiblePeople(trId: number): Promise<MostamariReviewPerson[
     WHERE cp.ContinusPaymentSupplyLocationId IN (${supplies.join(",")})
       AND ISNULL(p.IsDead, 0) = 0
       AND ISNULL(cp.Money, 0) > 0
+      ${
+        after
+          ? "AND (cp.PersonId > @afterPerson OR (cp.PersonId = @afterPerson AND cp.ContinusPaymentSupplyLocationId > @afterSupply))"
+          : ""
+      }
+      ${idPred}
     ORDER BY cp.PersonId, cp.ContinusPaymentSupplyLocationId
+    ${limit ? "OFFSET 0 ROWS FETCH NEXT @limit ROWS ONLY" : ""}
   `);
   return (rs.recordset as Record<string, unknown>[]).map(mapPerson);
+}
+
+async function mostamariHasPayRows(trId: number): Promise<boolean> {
+  return (
+    (await mostamariLiveHasRows(trId).catch(() => false)) ||
+    (await mostamariDraftHasRows(trId, { force: true }).catch(() => false))
+  );
+}
+
+export async function countMostamariReviewPeople(trId: number): Promise<number> {
+  const hasPay = await mostamariHasPayRows(trId);
+  const pool = await getReadPool();
+  const req = pool.request();
+  req.timeout = 180_000;
+  if (hasPay) {
+    const payTable = await resolveMostamariPayTable(trId);
+    req.input("id", sql.Int, trId);
+    const rs = await req.query(`
+      SELECT COUNT_BIG(*) AS n
+      FROM ${payTable} AS pay WITH (NOLOCK)
+      WHERE pay.TransactionId = @id
+    `);
+    return Number(rs.recordset[0]?.n || 0);
+  }
+  const supplies = await supplyIdsForTxn(trId);
+  if (!supplies.length) return 0;
+  const rs = await req.query(`
+    SELECT COUNT_BIG(*) AS n
+    FROM dbo.ContinusPayment AS cp WITH (NOLOCK)
+    INNER JOIN dbo.Person AS p WITH (NOLOCK) ON p.ID = cp.PersonId
+    WHERE cp.ContinusPaymentSupplyLocationId IN (${supplies.join(",")})
+      AND ISNULL(p.IsDead, 0) = 0
+      AND ISNULL(cp.Money, 0) > 0
+  `);
+  return Number(rs.recordset[0]?.n || 0);
+}
+
+export async function loadMostamariReviewPeoplePage(
+  trId: number,
+  opts?: { afterPersonId?: number; afterSupplyId?: number; limit?: number; ids?: string[] },
+): Promise<MostamariReviewPerson[]> {
+  const hasPay = await mostamariHasPayRows(trId);
+  const after =
+    opts?.afterPersonId && opts.afterPersonId > 0
+      ? { personId: opts.afterPersonId, supplyId: opts.afterSupplyId || 0 }
+      : null;
+  const page = {
+    after,
+    limit: opts?.limit,
+    ids: opts?.ids,
+  };
+  return hasPay ? queryPayPeople(trId, page) : queryEligiblePeople(trId, page);
 }
 
 export async function loadMostamariReviewPeople(
@@ -200,9 +302,7 @@ export async function loadMostamariReviewPeople(
 ): Promise<MostamariReviewPerson[]> {
   const hit = cache.get(trId);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.people;
-  const hasPay =
-    (await mostamariLiveHasRows(trId).catch(() => false)) ||
-    (await mostamariDraftHasRows(trId, { force: true }).catch(() => false));
+  const hasPay = await mostamariHasPayRows(trId);
   const people = hasPay
     ? await queryPayPeople(trId)
     : await queryEligiblePeople(trId);
@@ -311,8 +411,13 @@ function failedResult(err: unknown): SayahMatchResult {
   };
 }
 
+const sayahAnswerCache = new Map<string, SayahMatchResult>();
+
 async function askSayah(nid: string, sheba: string): Promise<SayahMatchResult> {
-  return customerHasShebaId(
+  const key = `${nid}|${sheba}`;
+  const cached = sayahAnswerCache.get(key);
+  if (cached) return cached;
+  const result = await customerHasShebaId(
     {
       accountOwnerType: "1",
       nationalId: nid,
@@ -321,6 +426,11 @@ async function askSayah(nid: string, sheba: string): Promise<SayahMatchResult> {
     },
     { timeoutMs: 12_000, mode: "rest" },
   );
+  if (result.matched != null) {
+    if (sayahAnswerCache.size > 40_000) sayahAnswerCache.clear();
+    sayahAnswerCache.set(key, result);
+  }
+  return result;
 }
 
 async function askRaw(nidRaw: string, shebaRaw: string): Promise<SayahMatchResult | null> {
@@ -527,6 +637,31 @@ async function reviewOne(person: MostamariReviewPerson): Promise<SayahReviewRow 
   };
 }
 
+function failedPersonRow(person: MostamariReviewPerson, err: unknown): SayahReviewRow {
+  const nidRaw = nidForPerson(person);
+  const fix = fieldFix(person, nidRaw, person.shebaRaw);
+  const message = err instanceof Error ? err.message : String(err);
+  return {
+    centerId: person.personId,
+    title: person.supplyId ? `${person.title} · محل ${person.supplyId}` : person.title,
+    rawNid: nidRaw,
+    rawSheba: person.shebaRaw,
+    correctedNid: fix.correctedNid,
+    correctedSheba: fix.correctedSheba,
+    downloadSheba: fix.correctedSheba || person.shebaRaw,
+    rawMatched: null,
+    correctedMatched: null,
+    resolvedByPreprocess: false,
+    stayedMismatch: true,
+    missingOrBroken: fix.broken || fix.issues.length > 0,
+    fromPreprocess: fix.broken || fix.issues.length > 0,
+    label: "سیاح",
+    reason: `پاسخ سیاح نامشخص · ${message}`,
+    solution: "پس از رفع خطای سرویس، تطبیق دوباره اجرا شود",
+    sayahMessage: message,
+  };
+}
+
 export async function reviewMostamariBatch(
   people: MostamariReviewPerson[],
 ): Promise<SayahReviewRow[]> {
@@ -534,7 +669,19 @@ export async function reviewMostamariBatch(
   const concurrency = 4;
   for (let i = 0; i < people.length; i += concurrency) {
     const slice = people.slice(i, i + concurrency);
-    const rows = await Promise.all(slice.map((person) => reviewOne(person)));
+    const rows = await Promise.all(
+      slice.map(async (person) => {
+        try {
+          return await reviewOne(person);
+        } catch {
+          try {
+            return await reviewOne(person);
+          } catch (err) {
+            return failedPersonRow(person, err);
+          }
+        }
+      }),
+    );
     for (const row of rows) if (row) out.push(row);
   }
   return out;

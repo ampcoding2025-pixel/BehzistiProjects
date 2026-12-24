@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FaDataTable } from "@/components/FaDataTable";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
@@ -64,6 +63,15 @@ function matchFa(value: boolean | null): string {
   return "ارسال نشد";
 }
 
+function needsSayahRetry(row: SayahRow): boolean {
+  return (
+    row.stayedMismatch &&
+    !row.missingOrBroken &&
+    row.correctedMatched == null &&
+    row.rawMatched == null
+  );
+}
+
 export function YaraneShebaReviewPanel(props: Props) {
   const [running, setRunning] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -72,6 +80,12 @@ export function YaraneShebaReviewPanel(props: Props) {
   const [preSeen, setPreSeen] = useState(false);
   const [preSaved, setPreSaved] = useState(false);
   const [sayahRows, setSayahRows] = useState<SayahRow[]>([]);
+  const [resolvedPageRows, setResolvedPageRows] = useState<SayahRow[]>([]);
+  const [stayedPageRows, setStayedPageRows] = useState<SayahRow[]>([]);
+  const [resolvedTotal, setResolvedTotal] = useState(0);
+  const [stayedTotal, setStayedTotal] = useState(0);
+  const [failedTotal, setFailedTotal] = useState(0);
+  const [canResume, setCanResume] = useState(false);
   const [sayahDone, setSayahDone] = useState(false);
   const [sayahSaved, setSayahSaved] = useState(false);
   const [progress, setProgress] = useState("");
@@ -121,10 +135,61 @@ export function YaraneShebaReviewPanel(props: Props) {
         const data = await res.json().catch(() => null);
         if (cancelled || !res.ok || !data?.ok) return;
         if (data.preprocessSaved) props.onPreprocessSaved?.(true);
+        if (mostamari) {
+          const job = data.job as { status?: string; checkedCount?: number; totalCount?: number } | undefined;
+          const incomplete =
+            !!job &&
+            (job.status === "running" || job.status === "stopped" || job.status === "error") &&
+            Number(job.checkedCount || 0) < Number(job.totalCount || 0);
+          setCanResume(incomplete);
+          setFailedTotal(Number(data.failedCount || 0));
+          if (job?.status === "running") {
+            const ac = new AbortController();
+            sayahAbort.current = ac;
+            setRunning(true);
+            props.onBusy?.(true);
+            setCenterCount(Number(job.totalCount || 0));
+            try {
+              await watchMostamariScan(ac);
+            } catch (err) {
+              if (!cancelled) {
+                const m = err instanceof Error ? err.message : "تطبیق سیاح ناموفق بود";
+                setMsg(m);
+              }
+            } finally {
+              if (!cancelled) {
+                setRunning(false);
+                props.onBusy?.(false);
+                setProgress("");
+              }
+            }
+            return;
+          }
+          if (!data.saved && job?.status !== "done") return;
+          setResolvedPageRows(Array.isArray(data.resolvedRows) ? data.resolvedRows : []);
+          setStayedPageRows(Array.isArray(data.stayedRows) ? data.stayedRows : []);
+          setResolvedTotal(Number(data.resolvedCount || 0));
+          setStayedTotal(Number(data.stayedCount || 0));
+          setCenterCount(Number(job?.totalCount || 0));
+          setSayahPage(1);
+          setResolvedPage(1);
+          setSayahDone(true);
+          setSayahSaved(!!data.saved);
+          props.onCheckedChange(true);
+          props.onGateChange(!!data.gateOk || (!!data.saved && Number(data.stayedCount || 0) === 0));
+          const stayed = Number(data.stayedCount || 0);
+          setMsg(
+            stayed
+              ? `نتیجه ذخیره‌شده سیاح بارگذاری شد. ${stayed.toLocaleString("fa-IR")} مغایرت مانده است و ادامه ممکن است`
+              : "نتیجه سیاح بارگذاری شد و مغایرت بازی نمانده است",
+          );
+          return;
+        }
         if (!data.saved) return;
         const rows = Array.isArray(data.rows) ? (data.rows as SayahRow[]) : [];
         const stayed = Number(data.stayedCount || 0);
         setSayahRows(rows);
+        setFailedTotal(rows.filter(needsSayahRetry).length);
         setSayahPage(1);
         setResolvedPage(1);
         setSayahDone(true);
@@ -154,6 +219,66 @@ export function YaraneShebaReviewPanel(props: Props) {
     props.onError?.(null);
     setMsg(null);
     try {
+      if (mostamari) {
+        const countRes = await fetch(preprocessUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "count", trId: props.trId }),
+        });
+        const countData = await countRes.json().catch(() => null);
+        if (!countRes.ok || !countData?.ok) {
+          throw new Error(countData?.message || "شمارش اشخاص ناموفق بود");
+        }
+        const total = Number(countData.personCount || 0);
+        setCenterCount(total);
+        const rows: PreprocessRow[] = [];
+        let afterPersonId = 0;
+        let afterSupplyId = 0;
+        let checked = 0;
+        for (;;) {
+          setProgress(
+            `بررسی ورود داده صفحه‌به‌صفحه: ${checked.toLocaleString("fa-IR")} از ${total.toLocaleString("fa-IR")}`,
+          );
+          const res = await fetch(preprocessUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "scan",
+              trId: props.trId,
+              afterPersonId,
+              afterSupplyId,
+              limit: 400,
+            }),
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data?.ok) {
+            throw new Error(data?.message || "بررسی ورود داده ناموفق بود");
+          }
+          rows.push(...(Array.isArray(data.rows) ? data.rows : []));
+          checked += Number(data.checked || 0);
+          afterPersonId = Number(data.nextPersonId || afterPersonId);
+          afterSupplyId = Number(data.nextSupplyId || afterSupplyId);
+          if (data.done) break;
+        }
+        setPreRows(rows);
+        setPrePage(1);
+        setPreSeen(true);
+        setPreSaved(false);
+        props.onPreprocessSaved?.(false);
+        props.onGateChange(false);
+        props.onCheckedChange(false);
+        if (!rows.length && total > 0) {
+          const saved = await persistPreprocess(rows);
+          if (saved) setMsg("ایراد ورود داده پیدا نشد و ادامه فعال است");
+          return;
+        }
+        setMsg(
+          rows.length
+            ? `${rows.length.toLocaleString("fa-IR")} شخص با ایراد ورود داده`
+            : "ایراد ورود داده پیدا نشد",
+        );
+        return;
+      }
       const res = await fetch(preprocessUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -185,11 +310,15 @@ export function YaraneShebaReviewPanel(props: Props) {
         return;
       }
       setMsg(data.message || null);
-    } catch {
-      const m = "خطای شبکه در بررسی ورود داده";
+    } catch (err) {
+      const m =
+        err instanceof Error && err.message
+          ? err.message
+          : "خطای شبکه در بررسی ورود داده";
       setMsg(m);
       props.onError?.(m);
     } finally {
+      setProgress("");
       setRunning(false);
       props.onBusy?.(false);
     }
@@ -236,41 +365,172 @@ export function YaraneShebaReviewPanel(props: Props) {
 
   function stopSayah() {
     sayahAbort.current?.abort();
+    if (mostamari) {
+      void fetch(reviewUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "stop", trId: props.trId }),
+      });
+    }
   }
 
-  async function runSayah() {
+  async function loadMostamariFindingPages(resolvedAt = 1, stayedAt = 1) {
+    const [resolvedRes, stayedRes] = await Promise.all([
+      fetch(reviewUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "page",
+          trId: props.trId,
+          stayed: false,
+          page: resolvedAt,
+          pageSize,
+        }),
+      }),
+      fetch(reviewUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "page",
+          trId: props.trId,
+          stayed: true,
+          page: stayedAt,
+          pageSize,
+        }),
+      }),
+    ]);
+    const resolvedData = await resolvedRes.json().catch(() => null);
+    const stayedData = await stayedRes.json().catch(() => null);
+    if (resolvedData?.ok) {
+      setResolvedPageRows(Array.isArray(resolvedData.rows) ? resolvedData.rows : []);
+      setResolvedTotal(Number(resolvedData.total || 0));
+    }
+    if (stayedData?.ok) {
+      setStayedPageRows(Array.isArray(stayedData.rows) ? stayedData.rows : []);
+      setStayedTotal(Number(stayedData.total || 0));
+    }
+  }
+
+  async function watchMostamariScan(ac: AbortController) {
+    for (;;) {
+      if (ac.signal.aborted) throw new DOMException("stopped", "AbortError");
+      const res = await fetch(reviewUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ac.signal,
+        body: JSON.stringify({ action: "status", trId: props.trId }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.message || "خواندن پیشرفت سیاح ناموفق بود");
+      }
+      const job = data.job as {
+        status?: string;
+        checkedCount?: number;
+        totalCount?: number;
+        stayedCount?: number;
+        failedCount?: number;
+        message?: string;
+      };
+      const checked = Number(job?.checkedCount || 0);
+      const total = Number(job?.totalCount || 0);
+      setCenterCount(total);
+      setFailedTotal(Number(data.failedCount || job?.failedCount || 0));
+      setProgress(
+        `بررسی صفحه‌به‌صفحه همه اشخاص: ${checked.toLocaleString("fa-IR")} از ${total.toLocaleString("fa-IR")}`,
+      );
+      if (job?.status === "done") {
+        await loadMostamariFindingPages(1, 1);
+        setSayahDone(true);
+        setCanResume(false);
+        props.onCheckedChange(true);
+        const stayed = Number(data.stayedCount || job.stayedCount || 0);
+        setStayedTotal(stayed);
+        props.onGateChange(stayed === 0);
+        if (stayed === 0) {
+          setSayahSaved(true);
+          setMsg("پس از آزمون همه اشخاص، مغایرت بازی برای سیاح نماند و ادامه فعال است");
+        } else {
+          setSayahSaved(false);
+          setMsg(`${stayed.toLocaleString("fa-IR")} مغایرت باقی ماند. پس از ذخیره می‌توان ادامه داد`);
+        }
+        return;
+      }
+      if (job?.status === "stopped") {
+        setCanResume(true);
+        setSayahDone(false);
+        setMsg("تطبیق سیاح متوقف شد و از همین نقطه قابل ادامه است");
+        return;
+      }
+      if (job?.status === "error") {
+        setCanResume(true);
+        throw new Error(job.message || "تطبیق سیاح ناموفق بود");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+  }
+
+  async function runSayah(resume = false) {
     sayahAbort.current?.abort();
     const ac = new AbortController();
     sayahAbort.current = ac;
     setRunning(true);
     props.onBusy?.(true);
     props.onError?.(null);
+    setMsg(null);
     setSayahRows([]);
+    setResolvedPageRows([]);
+    setStayedPageRows([]);
     setSayahPage(1);
     setResolvedPage(1);
     setSayahDone(false);
     setSayahSaved(false);
     props.onGateChange(false);
-    const collected: SayahRow[] = [];
-    let offset = 0;
-    let total = centerCount;
+    const batchSize = 20;
+    const workers = 2;
     try {
-      for (;;) {
-        if (ac.signal.aborted) throw new DOMException("stopped", "AbortError");
+      if (mostamari) {
+        const startRes = await fetch(reviewUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: ac.signal,
+          body: JSON.stringify({ action: "start", trId: props.trId, resume }),
+        });
+        const startData = await startRes.json().catch(() => null);
+        if (!startRes.ok || !startData?.ok) {
+          throw new Error(startData?.message || "شروع تطبیق سیاح ناموفق بود");
+        }
+        setCenterCount(Number(startData.job?.totalCount || 0));
+        await watchMostamariScan(ac);
+        return;
+      }
+      const countRes = await fetch(reviewUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ac.signal,
+        body: JSON.stringify({ action: "count", trId: props.trId }),
+      });
+      const countData = await countRes.json().catch(() => null);
+      if (!countRes.ok || !countData?.ok) {
+        throw new Error(countData?.message || "شمارش ردیف‌های تطبیق سیاح ناموفق بود");
+      }
+      const total = Number(countData.centerCount || countData.personCount || 0);
+      setCenterCount(total);
+      const offsets: number[] = [];
+      for (let offset = 0; offset < total; offset += batchSize) offsets.push(offset);
+      const byOffset = new Map<number, SayahRow[]>();
+      let finished = 0;
+      const showProgress = () => {
         setProgress(
-          `بررسی همه ${rowNoun}‌ها: ${offset.toLocaleString("fa-IR")} از ${total.toLocaleString("fa-IR")}`,
+          `بررسی هم‌زمان همه ${rowNoun}‌ها: ${finished.toLocaleString("fa-IR")} از ${total.toLocaleString("fa-IR")}`,
         );
-        let data: {
-          ok?: boolean;
-          message?: string;
-          centerCount?: number;
-          personCount?: number;
-          rows?: SayahRow[];
-          nextOffset?: number;
-          done?: boolean;
-        } | null = null;
+      };
+      showProgress();
+
+      const fetchBatch = async (offset: number) => {
         let lastError = "";
         for (let attempt = 0; attempt < 3; attempt++) {
+          if (ac.signal.aborted) throw new DOMException("stopped", "AbortError");
           try {
             const res = await fetch(reviewUrl, {
               method: "POST",
@@ -280,32 +540,66 @@ export function YaraneShebaReviewPanel(props: Props) {
                 action: "batch",
                 trId: props.trId,
                 offset,
-                limit: 20,
+                limit: batchSize,
               }),
             });
-            data = await res.json().catch(() => null);
-            if (res.ok && data?.ok) break;
+            const data = (await res.json().catch(() => null)) as {
+              ok?: boolean;
+              message?: string;
+              rows?: SayahRow[];
+            } | null;
+            if (res.ok && data?.ok) return Array.isArray(data.rows) ? data.rows : [];
             lastError = data?.message || `تطبیق سیاح ناموفق بود (${res.status})`;
-            data = null;
           } catch (err) {
             if (ac.signal.aborted) throw err;
             lastError = err instanceof Error ? err.message : "خطای شبکه در تطبیق سیاح";
-            data = null;
           }
         }
-        if (!data?.ok) {
-          const m = lastError || "خطای شبکه در تطبیق سیاح";
-          setMsg(m);
-          props.onError?.(m);
-          return;
-        }
-        total = Number(data.centerCount || data.personCount || total);
-        setCenterCount(total);
-        if (Array.isArray(data.rows)) collected.push(...data.rows);
-        setSayahRows([...collected]);
-        offset = Number(data.nextOffset || offset);
-        if (data.done) break;
+        throw new Error(lastError || "خطای شبکه در تطبیق سیاح");
+      };
+
+      const runOffsets = async (queue: number[]) => {
+        const pending = [...queue];
+        const failed: number[] = [];
+        const worker = async () => {
+          for (;;) {
+            if (ac.signal.aborted) throw new DOMException("stopped", "AbortError");
+            const offset = pending.shift();
+            if (offset == null) return;
+            try {
+              const rows = await fetchBatch(offset);
+              byOffset.set(offset, rows);
+              finished += Math.min(batchSize, Math.max(0, total - offset));
+              showProgress();
+            } catch (err) {
+              if (ac.signal.aborted) throw err;
+              failed.push(offset);
+            }
+          }
+        };
+        await Promise.all(
+          Array.from({ length: Math.min(workers, Math.max(1, pending.length)) }, () => worker()),
+        );
+        return failed;
+      };
+
+      let failed = await runOffsets(offsets);
+      if (failed.length && !ac.signal.aborted) {
+        setProgress(
+          `تلاش دوباره برای ${failed.length.toLocaleString("fa-IR")} دسته ناتمام`,
+        );
+        failed = await runOffsets(failed);
       }
+      if (failed.length) {
+        const m = `${failed.length.toLocaleString("fa-IR")} دسته پس از تلاش دوباره ناتمام ماند. تطبیق را دوباره اجرا کنید`;
+        setMsg(m);
+        props.onError?.(m);
+        return;
+      }
+
+      const collected = offsets.flatMap((offset) => byOffset.get(offset) || []);
+      setSayahRows(collected);
+      setFailedTotal(collected.filter(needsSayahRetry).length);
       setSayahDone(true);
       props.onCheckedChange(true);
       const stayed = collected.filter((row) => row.stayedMismatch).length;
@@ -350,11 +644,11 @@ export function YaraneShebaReviewPanel(props: Props) {
     const res = await fetch(reviewUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "save",
-        trId: props.trId,
-        rows,
-      }),
+      body: JSON.stringify(
+        mostamari
+          ? { action: "save", trId: props.trId }
+          : { action: "save", trId: props.trId, rows },
+      ),
     });
     const data = await res.json().catch(() => null);
     if (!res.ok || !data?.ok) {
@@ -366,6 +660,121 @@ export function YaraneShebaReviewPanel(props: Props) {
     setSayahSaved(true);
     props.onCheckedChange(true);
     return true;
+  }
+
+  async function retryFailedSayah() {
+    const ids = mostamari ? [] : sayahRows.filter(needsSayahRetry).map((row) => row.centerId);
+    if (!mostamari && !ids.length) return;
+    if (mostamari && failedTotal <= 0) return;
+    sayahAbort.current?.abort();
+    const ac = new AbortController();
+    sayahAbort.current = ac;
+    setRunning(true);
+    props.onBusy?.(true);
+    props.onError?.(null);
+    setMsg(null);
+    try {
+      if (mostamari) {
+        let remaining = failedTotal;
+        const started = failedTotal;
+        while (remaining > 0) {
+          if (ac.signal.aborted) throw new DOMException("stopped", "AbortError");
+          setProgress(
+            `تلاش دوباره برای ردیف‌های ناموفق: ${(started - remaining).toLocaleString("fa-IR")} از ${started.toLocaleString("fa-IR")}`,
+          );
+          const res = await fetch(reviewUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: ac.signal,
+            body: JSON.stringify({ action: "retry", trId: props.trId }),
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data?.ok) {
+            throw new Error(data?.message || "تلاش دوباره سیاح ناموفق بود");
+          }
+          const next = Number(data.remaining || 0);
+          if (Number(data.checked || 0) === 0 || next >= remaining) {
+            remaining = next;
+            setFailedTotal(remaining);
+            break;
+          }
+          remaining = next;
+          setFailedTotal(remaining);
+        }
+        await loadMostamariFindingPages(resolvedPage, sayahPage);
+        const stayedRes = await fetch(reviewUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "status", trId: props.trId }),
+        });
+        const stayedData = await stayedRes.json().catch(() => null);
+        const stayed = Number(stayedData?.stayedCount || 0);
+        setStayedTotal(stayed);
+        props.onGateChange(false);
+        setSayahSaved(false);
+        props.onCheckedChange(true);
+        setMsg("ردیف‌های ناموفق دوباره بررسی شد. نتیجه را ذخیره کنید");
+        return;
+      }
+      const replaced = new Map<string, SayahRow>();
+      for (let i = 0; i < ids.length; i += 40) {
+        if (ac.signal.aborted) throw new DOMException("stopped", "AbortError");
+        const chunk = ids.slice(i, i + 40);
+        setProgress(
+          `تلاش دوباره برای ردیف‌های ناموفق: ${Math.min(i + chunk.length, ids.length).toLocaleString("fa-IR")} از ${ids.length.toLocaleString("fa-IR")}`,
+        );
+        let lastError = "";
+        let rows: SayahRow[] | null = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const res = await fetch(reviewUrl, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              signal: ac.signal,
+              body: JSON.stringify({ action: "retry", trId: props.trId, ids: chunk }),
+            });
+            const data = await res.json().catch(() => null);
+            if (res.ok && data?.ok) {
+              rows = Array.isArray(data.rows) ? data.rows : [];
+              break;
+            }
+            lastError = data?.message || "تلاش دوباره سیاح ناموفق بود";
+          } catch (err) {
+            if (ac.signal.aborted) throw err;
+            lastError = err instanceof Error ? err.message : "خطای شبکه در تلاش دوباره سیاح";
+          }
+        }
+        if (!rows) throw new Error(lastError || "تلاش دوباره سیاح ناموفق بود");
+        for (const id of chunk) replaced.delete(id);
+        for (const row of rows) replaced.set(row.centerId, row);
+        const retried = new Set(chunk);
+        setSayahRows((prev) => {
+          const kept = prev.filter((row) => !retried.has(row.centerId));
+          return [...kept, ...rows!];
+        });
+      }
+      setSayahRows((prev) => {
+        setFailedTotal(prev.filter(needsSayahRetry).length);
+        return prev;
+      });
+      setSayahSaved(false);
+      props.onCheckedChange(true);
+      setMsg("ردیف‌های ناموفق دوباره بررسی شد. نتیجه را ذخیره کنید");
+    } catch (err) {
+      const stopped = ac.signal.aborted || (err instanceof DOMException && err.name === "AbortError");
+      const m = stopped
+        ? "تلاش دوباره سیاح متوقف شد"
+        : err instanceof Error && err.message
+          ? err.message
+          : "خطای شبکه در تلاش دوباره سیاح";
+      setMsg(m);
+      props.onError?.(stopped ? null : m);
+    } finally {
+      if (sayahAbort.current === ac) sayahAbort.current = null;
+      setProgress("");
+      setRunning(false);
+      props.onBusy?.(false);
+    }
   }
 
   async function saveSayah() {
@@ -385,20 +794,22 @@ export function YaraneShebaReviewPanel(props: Props) {
     }
   }
 
-  const resolvedRows = sayahRows.filter((row) => !row.stayedMismatch);
-  const stayedRows = sayahRows.filter((row) => row.stayedMismatch);
-  const resolved = sayahRows.filter((row) => row.resolvedByPreprocess).length;
-  const shebaFixed = sayahRows.filter(
-    (row) => !row.stayedMismatch && row.label === "شبا",
-  ).length;
-  const ownerFixed = sayahRows.filter(
-    (row) => !row.stayedMismatch && row.label === "نوع مالک",
-  ).length;
-  const stayed = stayedRows.length;
+  const resolvedRows = mostamari ? resolvedPageRows : sayahRows.filter((row) => !row.stayedMismatch);
+  const stayedRows = mostamari ? stayedPageRows : sayahRows.filter((row) => row.stayedMismatch);
+  const resolved = mostamari
+    ? resolvedPageRows.filter((row) => row.resolvedByPreprocess).length
+    : sayahRows.filter((row) => row.resolvedByPreprocess).length;
+  const shebaFixed = mostamari
+    ? 0
+    : sayahRows.filter((row) => !row.stayedMismatch && row.label === "شبا").length;
+  const ownerFixed = mostamari
+    ? 0
+    : sayahRows.filter((row) => !row.stayedMismatch && row.label === "نوع مالک").length;
+  const stayed = mostamari ? stayedTotal : stayedRows.length;
   const fromPreprocess = (row: SayahRow) =>
     !!row.fromPreprocess || !!row.missingOrBroken || !!row.resolvedByPreprocess;
   const sayahTableRows = (rows: SayahRow[], page: number) =>
-    rows.slice((page - 1) * pageSize, page * pageSize).map((row) => ({
+    (mostamari ? rows : rows.slice((page - 1) * pageSize, page * pageSize)).map((row) => ({
       title: `${row.centerId} · ${row.title}`,
       source: fromPreprocess(row) ? "پیش‌پردازش" : "سیاح",
       label: row.label,
@@ -456,6 +867,7 @@ export function YaraneShebaReviewPanel(props: Props) {
             {running ? <LoadingSpinner size="sm" inline /> : null}
             بررسی ورود داده
           </button>
+        {progress ? <p className="text-sm">{progress}</p> : null}
           <button
             type="button"
             className="btn btn-ghost"
@@ -474,12 +886,6 @@ export function YaraneShebaReviewPanel(props: Props) {
           </button>
           {props.beside}
         </div>
-        <Link
-          href={`/reports/sheba-preprocess?trId=${props.trId}&family=${mostamari ? "mostamari" : "yarane"}`}
-          className="btn btn-ghost text-xs"
-        >
-          پیگیری در گزارش پیش‌پردازش
-        </Link>
         {msg ? <p className="text-sm leading-7">{msg}</p> : null}
         {preSeen ? (
           <p className="text-sm text-[var(--ink-soft)]">
@@ -558,14 +964,34 @@ export function YaraneShebaReviewPanel(props: Props) {
           type="button"
           className="btn btn-primary"
           disabled={locked || !preprocessReady}
-          onClick={() => void runSayah()}
+          onClick={() => void runSayah(false)}
         >
           {running ? <LoadingSpinner size="sm" inline /> : null}
           اجرای تطبیق سیاح
         </button>
+        {!running && canResume ? (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={locked || !preprocessReady}
+            onClick={() => void runSayah(true)}
+          >
+            ادامه تطبیق سیاح
+          </button>
+        ) : null}
         {running ? (
           <button type="button" className="btn btn-ghost" onClick={stopSayah}>
             توقف
+          </button>
+        ) : null}
+        {!running && (mostamari ? failedTotal > 0 : sayahRows.some(needsSayahRetry)) ? (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={locked}
+            onClick={() => void retryFailedSayah()}
+          >
+            تلاش دوباره برای ناموفق‌ها
           </button>
         ) : null}
         <button
@@ -586,19 +1012,22 @@ export function YaraneShebaReviewPanel(props: Props) {
         </button>
         {props.beside}
       </div>
-      <Link
-        href={`/reports/sayah-mismatch?trId=${props.trId}&family=${mostamari ? "mostamari" : "yarane"}`}
-        className="btn btn-ghost text-xs"
-      >
-        پیگیری در گزارش مغایرت سیاح
-      </Link>
       {progress ? <p className="text-sm">{progress}</p> : null}
       {msg ? <p className="text-sm leading-7">{msg}</p> : null}
       {sayahDone ? (
         <p className="text-sm leading-7 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2">
-          {centerCount > 0 ? (
+          {mostamari ? (
             <>
-              از {centerCount.toLocaleString("fa-IR")} {mostamari ? "شخص" : "مرکز"}، پس از پیش‌پردازش{" "}
+              از {centerCount.toLocaleString("fa-IR")} شخص،{" "}
+              {resolvedTotal.toLocaleString("fa-IR")} یافته رفع شد و{" "}
+              {stayed.toLocaleString("fa-IR")} مورد همچنان مغایرت دارد.
+              {failedTotal
+                ? ` ${failedTotal.toLocaleString("fa-IR")} مورد پاسخ سیاح نگرفت.`
+                : ""}
+            </>
+          ) : centerCount > 0 ? (
+            <>
+              از {centerCount.toLocaleString("fa-IR")} مرکز، پس از پیش‌پردازش{" "}
               {resolved.toLocaleString("fa-IR")} مورد رفع شد و{" "}
               {shebaFixed.toLocaleString("fa-IR")} مورد با سناریوی شبای دیگر تطبیق
               داشت و {ownerFixed.toLocaleString("fa-IR")} مورد با نوع مالک دیگر
@@ -614,7 +1043,7 @@ export function YaraneShebaReviewPanel(props: Props) {
           )}
         </p>
       ) : null}
-      {sayahDone || sayahRows.length ? (
+      {sayahDone ? (
         <>
           <div className="sheba-review space-y-2">
             <h3 className="text-lg font-[family-name:var(--font-display)]">
@@ -631,10 +1060,13 @@ export function YaraneShebaReviewPanel(props: Props) {
               rows={sayahTableRows(resolvedRows, resolvedPage)}
               empty={sayahDone ? "ردیفی رفع نشد" : "—"}
               page={resolvedPage}
-              totalPages={Math.max(1, Math.ceil(resolvedRows.length / pageSize))}
-              total={resolvedRows.length}
+              totalPages={Math.max(1, Math.ceil((mostamari ? resolvedTotal : resolvedRows.length) / pageSize))}
+              total={mostamari ? resolvedTotal : resolvedRows.length}
               pageSize={pageSize}
-              onPageChange={setResolvedPage}
+              onPageChange={(page) => {
+                setResolvedPage(page);
+                if (mostamari) void loadMostamariFindingPages(page, sayahPage);
+              }}
             />
           </div>
           <div className="sheba-review space-y-2">
@@ -652,10 +1084,13 @@ export function YaraneShebaReviewPanel(props: Props) {
               rows={sayahTableRows(stayedRows, sayahPage)}
               empty={sayahDone ? "مغایرتی نماند" : "—"}
               page={sayahPage}
-              totalPages={Math.max(1, Math.ceil(stayedRows.length / pageSize))}
-              total={stayedRows.length}
+              totalPages={Math.max(1, Math.ceil((mostamari ? stayedTotal : stayedRows.length) / pageSize))}
+              total={mostamari ? stayedTotal : stayedRows.length}
               pageSize={pageSize}
-              onPageChange={setSayahPage}
+              onPageChange={(page) => {
+                setSayahPage(page);
+                if (mostamari) void loadMostamariFindingPages(resolvedPage, page);
+              }}
             />
           </div>
         </>

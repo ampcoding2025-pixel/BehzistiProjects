@@ -370,11 +370,52 @@ function shebaCandidates(center: YaraneReviewCenter): ShebaCandidate[] {
   return out;
 }
 
-export async function reviewCenterBatch(
-  centers: YaraneReviewCenter[],
-): Promise<SayahReviewRow[]> {
-  const out: SayahReviewRow[] = [];
-  for (const center of centers) {
+const SAYAH_REVIEW_CONCURRENCY = 4;
+
+async function mapPool<T, R>(
+  items: T[],
+  concurrency: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    for (;;) {
+      const i = next++;
+      if (i >= items.length) return;
+      out[i] = await fn(items[i]);
+    }
+  }
+  const n = Math.min(Math.max(1, concurrency), Math.max(1, items.length));
+  await Promise.all(Array.from({ length: items.length ? n : 0 }, () => worker()));
+  return out;
+}
+
+function failedCenterRow(center: YaraneReviewCenter, err: unknown): SayahReviewRow {
+  const fix = rawFix(center);
+  const message = err instanceof Error ? err.message : String(err);
+  return {
+    centerId: center.centerId,
+    title: center.title,
+    rawNid: fix.rawNid,
+    rawSheba: fix.rawSheba,
+    correctedNid: fix.correctedNid,
+    correctedSheba: fix.correctedSheba,
+    downloadSheba: fix.correctedSheba || fix.rawSheba,
+    rawMatched: null,
+    correctedMatched: null,
+    resolvedByPreprocess: false,
+    stayedMismatch: true,
+    missingOrBroken: fix.broken || fix.issues.length > 0,
+    fromPreprocess: fix.broken || fix.issues.length > 0,
+    label: "سیاح",
+    reason: `پاسخ سیاح نامشخص · ${message}`,
+    solution: "پس از رفع خطای سرویس، تطبیق دوباره اجرا شود",
+    sayahMessage: message,
+  };
+}
+
+async function reviewOneCenter(center: YaraneReviewCenter): Promise<SayahReviewRow | null> {
     const fix = rawFix(center);
     const missingOrBroken = fix.broken || fix.issues.length > 0;
     let rawResult: SayahMatchResult | null = null;
@@ -533,12 +574,12 @@ export async function reviewCenterBatch(
           .filter(Boolean)
           .join(" · ") || "پاسخ سیاح نامشخص";
     } else {
-      continue;
+      return null;
     }
 
     const stayedMismatch = !resolvedByScenario && !resolvedByOwner && correctedMatched !== true;
     if (!stayedMismatch && !resolvedByScenario && !resolvedByOwner && correctedMatched === true && rawMatched === true && !missingOrBroken) {
-      continue;
+      return null;
     }
 
     const sayahMessage = correctedResult
@@ -556,7 +597,7 @@ export async function reviewCenterBatch(
             ? `پس از پیش‌پردازش با شناسه ${fix.correctedNid} و شبا ${downloadSheba} تطبیق داده شود`
             : reason || "سیاح";
 
-    out.push({
+    return {
       centerId: center.centerId,
       title: center.title,
       rawNid: fix.rawNid,
@@ -574,9 +615,34 @@ export async function reviewCenterBatch(
       reason: reason || "سیاح",
       solution,
       sayahMessage,
-    });
-  }
-  return out;
+    };
+}
+
+export async function loadYaraneReviewCentersByIds(
+  trId: number,
+  centerIds: string[],
+): Promise<YaraneReviewCenter[]> {
+  const wanted = new Set(centerIds.map((id) => String(id).trim()).filter(Boolean));
+  if (!wanted.size) return [];
+  const centers = await loadYaraneReviewCenters(trId);
+  return centers.filter((center) => wanted.has(center.centerId));
+}
+
+export async function reviewCenterBatch(
+  centers: YaraneReviewCenter[],
+): Promise<SayahReviewRow[]> {
+  const rows = await mapPool(centers, SAYAH_REVIEW_CONCURRENCY, async (center) => {
+    try {
+      return await reviewOneCenter(center);
+    } catch {
+      try {
+        return await reviewOneCenter(center);
+      } catch (err) {
+        return failedCenterRow(center, err);
+      }
+    }
+  });
+  return rows.filter((row): row is SayahReviewRow => !!row);
 }
 
 export function summarizeReview(
